@@ -16,7 +16,6 @@ import {
   op_get_ext_import_meta_proto,
   op_internal_log,
   op_main_module,
-  op_node_has_child_ipc_pipe,
   op_ppid,
   op_proto_get_attempted,
   op_proto_set_attempted,
@@ -1156,41 +1155,21 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
     // `Deno` with `Deno` namespace from "./deno.ts".
     ObjectDefineProperty(globalThis, "Deno", core.propReadOnly(finalDenoNs));
 
-    const nodeBootstrapArgs = {
-      usesLocalNodeModulesDir: hasNodeModulesDir,
-      runningOnMainThread: true,
-      argv0,
-      nodeDebug,
-      nodeClusterUniqueId,
-      nodeClusterSchedPolicy,
-      // Stashed so process.ts's self-trigger can call __bootstrapNodeProcess
-      // without reading Deno.* (the no-deno-api-in-polyfills lint counts
-      // Deno.* references in node polyfills; passing them in keeps process.ts
-      // at zero new violations).
-      denoArgs: Deno.args,
-      denoVersion: Deno.version,
-    };
-    if (nodeBootstrap) {
-      nodeBootstrap(nodeBootstrapArgs);
-    } else if (op_node_has_child_ipc_pipe()) {
-      // node-defer: this main process is a forked child with an IPC pipe. It
-      // needs the IPC channel (set up in the full `initialize`) ready
-      // synchronously before its main module calls process.send /
-      // process.on("message"). Run the full node bootstrap EAGERLY (like
-      // workers) -- a forked IPC child is a node process, so the deser win
-      // doesn't apply. node:process first (fully evaluates), then node:module
-      // (its closure captures a finished node:process, so no cold-bootstrap
-      // TDZ), then `initialize`.
-      core.createLazyLoader("node:process")();
-      core.createLazyLoader("node:module")();
-      globalThis.nodeBootstrap(nodeBootstrapArgs);
-    } else {
-      // node-defer: node:module (01_require.js) is `lazy_loaded_esm`, so its
-      // top-level `globalThis.nodeBootstrap = initialize` hasn't run yet and
-      // `nodeBootstrap` is undefined here. Stash the args so node:process and
-      // 01_require.js self-bootstrap from them when first lazily loaded (on
-      // the first node:* use), so non-node programs never pay node bootstrap.
-      internals.__nodeBootstrapArgs = nodeBootstrapArgs;
+    if (nodeCompat) {
+      nodeCompat.bootstrapMain({
+        usesLocalNodeModulesDir: hasNodeModulesDir,
+        runningOnMainThread: true,
+        argv0,
+        nodeDebug,
+        nodeClusterUniqueId,
+        nodeClusterSchedPolicy,
+        // Stashed so process.ts's self-trigger can call __bootstrapNodeProcess
+        // without reading Deno.* (the no-deno-api-in-polyfills lint counts
+        // Deno.* references in node polyfills; passing them in keeps process.ts
+        // at zero new violations).
+        denoArgs: Deno.args,
+        denoVersion: Deno.version,
+      });
     }
   } else {
     // Warmup
@@ -1323,36 +1302,22 @@ function bootstrapWorkerRuntime(
       ? messagePort.deserializeJsMessageData(maybeWorkerMetadata)
       : undefined;
 
-    const nodeBootstrapArgs = {
-      usesLocalNodeModulesDir: hasNodeModulesDir,
-      runningOnMainThread: false,
-      argv0,
-      workerId,
-      maybeWorkerMetadata: workerMetadata,
-      nodeDebug,
-      nodeClusterUniqueId,
-      nodeClusterSchedPolicy,
-      moduleSpecifier: workerType === "node" ? moduleSpecifier : null,
-      // Stashed so process.ts's self-trigger can call __bootstrapNodeProcess
-      // without reading Deno.* (see the main-thread branch above).
-      denoArgs: Deno.args,
-      denoVersion: Deno.version,
-    };
-    if (nodeBootstrap) {
-      nodeBootstrap(nodeBootstrapArgs);
-    } else if (workerType === "node") {
-      // node-defer: node worker_threads need the FULL node bootstrap eagerly:
-      // require, workerData, SharedArrayBuffer, etc. must be ready before the
-      // worker's first line runs. Web workers stay lazy like the main thread
-      // so non-node workers never pay node bootstrap.
-      // Load node:process FIRST (fully evaluates + runs the process bootstrap),
-      // THEN node:module (its closure now captures a fully-evaluated
-      // node:process, avoiding the cold-bootstrap TDZ), then run `initialize`.
-      core.createLazyLoader("node:process")();
-      core.createLazyLoader("node:module")();
-      globalThis.nodeBootstrap(nodeBootstrapArgs);
-    } else {
-      internals.__nodeBootstrapArgs = nodeBootstrapArgs;
+    if (nodeCompat) {
+      nodeCompat.bootstrapWorker({
+        usesLocalNodeModulesDir: hasNodeModulesDir,
+        runningOnMainThread: false,
+        argv0,
+        workerId,
+        maybeWorkerMetadata: workerMetadata,
+        nodeDebug,
+        nodeClusterUniqueId,
+        nodeClusterSchedPolicy,
+        moduleSpecifier: workerType === "node" ? moduleSpecifier : null,
+        // Stashed so process.ts's self-trigger can call __bootstrapNodeProcess
+        // without reading Deno.* (see the main-thread branch above).
+        denoArgs: Deno.args,
+        denoVersion: Deno.version,
+      }, workerType === "node");
     }
   } else {
     // Warmup
@@ -1360,8 +1325,7 @@ function bootstrapWorkerRuntime(
   }
 }
 
-const nodeBootstrap = globalThis.nodeBootstrap;
-delete globalThis.nodeBootstrap;
+const nodeCompat = internals.nodeCompat;
 // node-defer: node:process sets internals.dispatchProcess{Exit,BeforeExit}Event
 // during its bootstrap, which is now deferred to first node:* use -- i.e. AFTER
 // this module evaluates. Capturing the values here would freeze the no-op

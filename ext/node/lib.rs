@@ -472,8 +472,10 @@ deno_core::extension!(deno_node,
   // `deno run` programs never pay for it in the snapshot. An explicit entry
   // here that no eager module imports would land in the module map
   // unevaluated and fail snapshot validation with `NonEvaluatedModules`.
+  esm_entry_point = "ext:deno_node/00_runtime_hooks.js",
   esm = [
     dir "polyfills",
+    "00_runtime_hooks.js",
   ],
   // Keep the rest of the node-polyfill closures (process / module / net /
   // tty / 01_require) out of the eager evaluation graph: their foundational
