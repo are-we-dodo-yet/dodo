@@ -5,7 +5,7 @@ use std::thread;
 
 use deno_core::ModuleSpecifier;
 use deno_core::v8;
-use deno_node::ops::ipc::ChildIpcSerialization;
+use deno_process::ChildIpcSerialization;
 use deno_telemetry::OtelConfig;
 use deno_terminal::colors;
 use serde::Serialize;
