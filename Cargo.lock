@@ -3460,6 +3460,7 @@ dependencies = [
  "deno_signals",
  "libc",
  "netif",
+ "sys_traits",
  "thiserror 2.0.21",
  "tokio",
  "windows-sys 0.61.2",
@@ -3543,6 +3544,7 @@ version = "0.7.0"
 name = "deno_process"
 version = "0.74.0"
 dependencies = [
+ "anyhow",
  "deno_core",
  "deno_error",
  "deno_fs",

@@ -119,6 +119,7 @@ const {
 } = core.loadExtScript("ext:deno_web/01_dom_exception.js");
 import {
   unstableForWindowOrWorkerGlobalScope,
+  webTimerGlobals,
   windowOrWorkerGlobalScope,
 } from "ext:runtime/98_global_scope_shared.js";
 import {
@@ -957,6 +958,7 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
       17: nodeClusterUniqueId,
       18: nodeClusterSchedPolicy,
       19: disableOffscreenCanvas,
+      20: nodeCompatEnabled,
     } = runtimeOptions;
 
     denoNs.build.standalone = standalone;
@@ -1155,7 +1157,9 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
     // `Deno` with `Deno` namespace from "./deno.ts".
     ObjectDefineProperty(globalThis, "Deno", core.propReadOnly(finalDenoNs));
 
-    if (nodeCompat) {
+    if (!nodeCompatEnabled) {
+      removeNodeGlobals();
+    } else if (nodeCompat) {
       nodeCompat.bootstrapMain({
         usesLocalNodeModulesDir: hasNodeModulesDir,
         runningOnMainThread: true,
@@ -1204,6 +1208,7 @@ function bootstrapWorkerRuntime(
       17: nodeClusterUniqueId,
       18: nodeClusterSchedPolicy,
       19: disableOffscreenCanvas,
+      20: nodeCompatEnabled,
     } = runtimeOptions;
 
     denoNs.build.standalone = standalone;
@@ -1302,7 +1307,9 @@ function bootstrapWorkerRuntime(
       ? messagePort.deserializeJsMessageData(maybeWorkerMetadata)
       : undefined;
 
-    if (nodeCompat) {
+    if (!nodeCompatEnabled) {
+      removeNodeGlobals();
+    } else if (nodeCompat) {
       nodeCompat.bootstrapWorker({
         usesLocalNodeModulesDir: hasNodeModulesDir,
         runningOnMainThread: false,
@@ -1326,6 +1333,18 @@ function bootstrapWorkerRuntime(
 }
 
 const nodeCompat = internals.nodeCompat;
+
+function removeNodeGlobals() {
+  if (!nodeCompat) {
+    return;
+  }
+  const keys = ObjectKeys(nodeCompat.globals);
+  for (let i = 0; i < keys.length; i++) {
+    delete globalThis[keys[i]];
+  }
+  ObjectDefineProperties(globalThis, webTimerGlobals);
+}
+
 // node-defer: node:process sets internals.dispatchProcess{Exit,BeforeExit}Event
 // during its bootstrap, which is now deferred to first node:* use -- i.e. AFTER
 // this module evaluates. Capturing the values here would freeze the no-op

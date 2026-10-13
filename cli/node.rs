@@ -17,8 +17,9 @@ pub type CliCjsModuleExportAnalyzer = CjsModuleExportAnalyzer<
   CliNpmResolver,
   CliSys,
 >;
-pub type CliNodeResolver<TSys = CliSys> = deno_runtime::deno_node::NodeResolver<
+pub type CliNodeResolver<TSys = CliSys> = node_resolver::NodeResolver<
   DenoInNpmPackageChecker,
+  DenoIsBuiltInNodeModuleChecker,
   CliNpmResolver<TSys>,
   TSys,
 >;

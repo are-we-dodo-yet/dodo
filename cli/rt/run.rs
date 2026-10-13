@@ -72,8 +72,11 @@ use deno_runtime::WorkerExecutionMode;
 use deno_runtime::WorkerLogLevel;
 use deno_runtime::code_cache::CodeCache;
 use deno_runtime::deno_fs::FileSystem;
+#[cfg(feature = "node")]
 use deno_runtime::deno_node::NodeRequireLoader;
+#[cfg(feature = "node")]
 use deno_runtime::deno_node::create_host_defined_options;
+#[cfg(feature = "node")]
 use deno_runtime::deno_node::ops::module_hooks::LoaderHookRegistry;
 use deno_runtime::deno_permissions::CheckSpecifierKind;
 use deno_runtime::deno_permissions::Permissions;
@@ -95,6 +98,7 @@ use node_resolver::analyze::CjsModuleExportAnalyzer;
 use node_resolver::analyze::NodeCodeTranslator;
 use node_resolver::cache::NodeResolutionSys;
 use node_resolver::errors::PackageJsonLoadError;
+use node_resolver::errors::UnknownBuiltInNodeModuleError;
 use sys_traits::EnvCurrentDir;
 
 use crate::binary::DenoCompileModuleSource;
@@ -117,6 +121,7 @@ struct SharedModuleLoaderState {
   code_cache: Option<Arc<DenoCompileCodeCache>>,
   modules: Arc<StandaloneModules>,
   node_code_translator: Arc<DenoRtNodeCodeTranslator>,
+  node_compat: bool,
   node_resolver: Arc<DenoRtNodeResolver>,
   npm_module_loader: Arc<DenoRtNpmModuleLoader>,
   npm_registry_permission_checker: NpmRegistryReadPermissionChecker<DenoRtSys>,
@@ -156,6 +161,7 @@ impl SharedModuleLoaderState {
 #[derive(Clone)]
 struct EmbeddedModuleLoader {
   shared: Arc<SharedModuleLoaderState>,
+  #[cfg(feature = "node")]
   hook_registry: LoaderHookRegistry,
   permissions: PermissionsContainer,
   /// Whether this loader belongs to a web worker. A worker's main module is
@@ -404,6 +410,11 @@ impl EmbeddedModuleLoader {
           url_or_path.into_url().map_err(JsErrorBox::from_err)
         }),
       Ok(MappedResolution::Normal { specifier, .. }) => {
+        if !self.shared.node_compat && specifier.scheme() == "node" {
+          return Err(JsErrorBox::from_err(UnknownBuiltInNodeModuleError {
+            module_name: specifier.path().to_string(),
+          }));
+        }
         if let Ok(reference) =
           NpmPackageReqReference::from_specifier(&specifier)
         {
@@ -760,6 +771,7 @@ impl ModuleLoader for EmbeddedModuleLoader {
     {
       return self.resolve_inner(raw_specifier, referrer.as_str(), kind);
     }
+    #[cfg(feature = "node")]
     let resolved = if let Some(url) = self.hook_registry.resolve(
       scope,
       raw_specifier,
@@ -770,8 +782,14 @@ impl ModuleLoader for EmbeddedModuleLoader {
     } else {
       self.resolve_inner(raw_specifier, referrer, kind)
     };
+    #[cfg(not(feature = "node"))]
+    let resolved = {
+      let _ = (scope, import_attributes);
+      self.resolve_inner(raw_specifier, referrer, kind)
+    };
     // Stash the full import attributes against the resolved URL so the load
     // hook (which V8 only hands the `type` attribute) can recover them.
+    #[cfg(feature = "node")]
     if let Ok(resolved) = &resolved {
       self
         .hook_registry
@@ -783,7 +801,10 @@ impl ModuleLoader for EmbeddedModuleLoader {
   fn pump_event_loop_during_load(&self) -> bool {
     // Load hooks respond through the async bridge, so the event loop must be
     // pumped during the recursive load or the load deadlocks.
-    self.hook_registry.load_active.get()
+    #[cfg(feature = "node")]
+    return self.hook_registry.load_active.get();
+    #[cfg(not(feature = "node"))]
+    false
   }
 
   fn get_host_defined_options<'s>(
@@ -792,11 +813,12 @@ impl ModuleLoader for EmbeddedModuleLoader {
     name: &str,
   ) -> Option<deno_core::v8::Local<'s, deno_core::v8::Data>> {
     let name = Url::parse(name).ok()?;
+    #[cfg(feature = "node")]
     if self.shared.node_resolver.in_npm_package(&name) {
-      Some(create_host_defined_options(scope))
-    } else {
-      None
+      return Some(create_host_defined_options(scope));
     }
+    let _ = (scope, name);
+    None
   }
 
   fn load(
@@ -917,107 +939,110 @@ impl ModuleLoader for EmbeddedModuleLoader {
     // Only route through hooks for files that are NOT embedded in the binary
     // (i.e., external files that may need transformation like TS stripping).
     // Embedded files load directly from VFS without needing hooks.
-    let is_embedded = if original_specifier.scheme() == "file" {
-      deno_path_util::url_to_file_path(original_specifier)
-        .map(|path| self.shared.vfs.file_entry(&path).is_ok())
-        .unwrap_or(false)
-    } else {
-      // Remote modules in the binary are always embedded
-      self
-        .shared
-        .modules
-        .resolve_specifier(original_specifier)
-        .ok()
-        .flatten()
-        .is_some()
-    };
-    if self.hook_registry.load_active.get()
-      && !options.is_synchronous
-      && !is_embedded
+    #[cfg(feature = "node")]
     {
-      // The hook function itself is synchronous, but this load path has no V8
-      // scope. The async bridge lets the JS event loop run the hook; blocking
-      // here waiting for JS would deadlock the same runtime.
-      let import_attributes = hook_load_import_attributes(
-        &self.hook_registry,
-        original_specifier.as_str(),
-        &options.requested_module_type,
-      );
-      let receiver = self
-        .hook_registry
-        .push_load(original_specifier.to_string(), import_attributes);
-      let this = self.clone();
-      let specifier = original_specifier.clone();
-      let maybe_referrer = maybe_referrer.cloned();
-      let is_dynamic_import = options.is_dynamic_import;
-      let is_synchronous = options.is_synchronous;
-      let requested_module_type = options.requested_module_type.clone();
-      return deno_core::ModuleLoadResponse::Async(
-        async move {
-          let hook_result = match receiver.await {
-            Ok(r) => r,
-            Err(_) => {
-              return Err(JsErrorBox::generic("module load hook cancelled"));
-            }
-          };
-          match hook_result {
-            Ok((Some(source), format, _effective_url)) => {
-              // Hook provided transformed source. Honor a hook-supplied
-              // `format` (Node's hook contract) first, then fall back to
-              // the importer's `with { type: "..." }` attribute, so e.g.
-              // a passthrough hook on a JSON import still parses as JSON.
-              let module_type = pick_hook_module_type(
-                format.as_deref(),
-                &requested_module_type,
-              );
-              Ok(deno_core::ModuleSource::new(
-                module_type,
-                ModuleSourceCode::String(source.into()),
-                &specifier,
-                None,
-              ))
-            }
-            Ok((None, _, effective_url)) => {
-              // Fallthrough: hooks didn't intercept; route through the same
-              // default loader that an un-hooked load would use, so npm
-              // packages and embedded modules resolve correctly. If the
-              // user's load hook chain delegated via `nextLoad(newUrl)`,
-              // fetch source from that URL while keeping the module's
-              // identity at the original specifier (matches Node).
-              let fetch_specifier = effective_url
-                .as_deref()
-                .and_then(|u| deno_core::ModuleSpecifier::parse(u).ok())
-                .filter(|u| u != &specifier);
-              let load_url = fetch_specifier.as_ref().unwrap_or(&specifier);
-              let response = this.load_default(
-                load_url,
-                maybe_referrer.as_ref(),
-                ModuleLoadOptions {
-                  is_dynamic_import,
-                  is_synchronous,
-                  requested_module_type,
-                },
-              );
-              let source = match response {
-                deno_core::ModuleLoadResponse::Sync(r) => r?,
-                deno_core::ModuleLoadResponse::Async(fut) => fut.await?,
-              };
-              if fetch_specifier.is_some() {
-                Ok(deno_core::ModuleSource::new(
-                  source.module_type,
-                  source.code,
-                  &specifier,
-                  source.code_cache,
-                ))
-              } else {
-                Ok(source)
+      let is_embedded = if original_specifier.scheme() == "file" {
+        deno_path_util::url_to_file_path(original_specifier)
+          .map(|path| self.shared.vfs.file_entry(&path).is_ok())
+          .unwrap_or(false)
+      } else {
+        // Remote modules in the binary are always embedded
+        self
+          .shared
+          .modules
+          .resolve_specifier(original_specifier)
+          .ok()
+          .flatten()
+          .is_some()
+      };
+      if self.hook_registry.load_active.get()
+        && !options.is_synchronous
+        && !is_embedded
+      {
+        // The hook function itself is synchronous, but this load path has no V8
+        // scope. The async bridge lets the JS event loop run the hook; blocking
+        // here waiting for JS would deadlock the same runtime.
+        let import_attributes = hook_load_import_attributes(
+          &self.hook_registry,
+          original_specifier.as_str(),
+          &options.requested_module_type,
+        );
+        let receiver = self
+          .hook_registry
+          .push_load(original_specifier.to_string(), import_attributes);
+        let this = self.clone();
+        let specifier = original_specifier.clone();
+        let maybe_referrer = maybe_referrer.cloned();
+        let is_dynamic_import = options.is_dynamic_import;
+        let is_synchronous = options.is_synchronous;
+        let requested_module_type = options.requested_module_type.clone();
+        return deno_core::ModuleLoadResponse::Async(
+          async move {
+            let hook_result = match receiver.await {
+              Ok(r) => r,
+              Err(_) => {
+                return Err(JsErrorBox::generic("module load hook cancelled"));
               }
+            };
+            match hook_result {
+              Ok((Some(source), format, _effective_url)) => {
+                // Hook provided transformed source. Honor a hook-supplied
+                // `format` (Node's hook contract) first, then fall back to
+                // the importer's `with { type: "..." }` attribute, so e.g.
+                // a passthrough hook on a JSON import still parses as JSON.
+                let module_type = pick_hook_module_type(
+                  format.as_deref(),
+                  &requested_module_type,
+                );
+                Ok(deno_core::ModuleSource::new(
+                  module_type,
+                  ModuleSourceCode::String(source.into()),
+                  &specifier,
+                  None,
+                ))
+              }
+              Ok((None, _, effective_url)) => {
+                // Fallthrough: hooks didn't intercept; route through the same
+                // default loader that an un-hooked load would use, so npm
+                // packages and embedded modules resolve correctly. If the
+                // user's load hook chain delegated via `nextLoad(newUrl)`,
+                // fetch source from that URL while keeping the module's
+                // identity at the original specifier (matches Node).
+                let fetch_specifier = effective_url
+                  .as_deref()
+                  .and_then(|u| deno_core::ModuleSpecifier::parse(u).ok())
+                  .filter(|u| u != &specifier);
+                let load_url = fetch_specifier.as_ref().unwrap_or(&specifier);
+                let response = this.load_default(
+                  load_url,
+                  maybe_referrer.as_ref(),
+                  ModuleLoadOptions {
+                    is_dynamic_import,
+                    is_synchronous,
+                    requested_module_type,
+                  },
+                );
+                let source = match response {
+                  deno_core::ModuleLoadResponse::Sync(r) => r?,
+                  deno_core::ModuleLoadResponse::Async(fut) => fut.await?,
+                };
+                if fetch_specifier.is_some() {
+                  Ok(deno_core::ModuleSource::new(
+                    source.module_type,
+                    source.code,
+                    &specifier,
+                    source.code_cache,
+                  ))
+                } else {
+                  Ok(source)
+                }
+              }
+              Err(err) => Err(JsErrorBox::generic(err)),
             }
-            Err(err) => Err(JsErrorBox::generic(err)),
           }
-        }
-        .boxed_local(),
-      );
+          .boxed_local(),
+        );
+      }
     }
 
     self.load_default(original_specifier, maybe_referrer, options)
@@ -1124,7 +1149,7 @@ impl ModuleLoader for EmbeddedModuleLoader {
   }
 }
 
-impl NodeRequireLoader for EmbeddedModuleLoader {
+impl EmbeddedModuleLoader {
   fn ensure_read_permission<'a>(
     &self,
     permissions: &mut PermissionsContainer,
@@ -1197,6 +1222,31 @@ impl NodeRequireLoader for EmbeddedModuleLoader {
     let media_type = MediaType::from_specifier(specifier);
     self.shared.cjs_tracker.is_maybe_cjs(specifier, media_type)
   }
+}
+
+#[cfg(feature = "node")]
+impl NodeRequireLoader for EmbeddedModuleLoader {
+  fn ensure_read_permission<'a>(
+    &self,
+    permissions: &mut PermissionsContainer,
+    path: Cow<'a, Path>,
+  ) -> Result<Cow<'a, Path>, JsErrorBox> {
+    EmbeddedModuleLoader::ensure_read_permission(self, permissions, path)
+  }
+
+  fn load_text_file_lossy(
+    &self,
+    path: &std::path::Path,
+  ) -> Result<FastString, JsErrorBox> {
+    EmbeddedModuleLoader::load_text_file_lossy(self, path)
+  }
+
+  fn is_maybe_cjs(
+    &self,
+    specifier: &Url,
+  ) -> Result<bool, PackageJsonLoadError> {
+    EmbeddedModuleLoader::is_maybe_cjs(self, specifier)
+  }
 
   fn is_maybe_cjs_from_require(
     &self,
@@ -1222,15 +1272,18 @@ impl StandaloneModuleLoaderFactory {
     is_worker: bool,
     maybe_main_module_blob: Option<(ModuleSpecifier, Arc<Blob>)>,
   ) -> CreateModuleLoaderResult {
+    #[cfg(feature = "node")]
     let hook_registry = LoaderHookRegistry::default();
     let loader = Rc::new(EmbeddedModuleLoader {
       shared: self.shared.clone(),
+      #[cfg(feature = "node")]
       hook_registry: hook_registry.clone(),
       permissions,
       is_worker,
       sys: self.sys.clone(),
       maybe_main_module_blob,
     });
+    #[cfg(feature = "node")]
     {
       let loader = loader.clone();
       hook_registry.set_default_resolve(Rc::new(
@@ -1243,8 +1296,13 @@ impl StandaloneModuleLoaderFactory {
       ));
     }
     CreateModuleLoaderResult {
+      #[cfg(feature = "node")]
       module_loader: loader.clone(),
+      #[cfg(not(feature = "node"))]
+      module_loader: loader,
+      #[cfg(feature = "node")]
       node_require_loader: loader,
+      #[cfg(feature = "node")]
       hook_registry: Some(hook_registry),
     }
   }
@@ -1573,10 +1631,11 @@ pub async fn run_with_options(
     }
   };
 
+  let node_compat = !metadata.no_node_compat;
   let has_node_modules_dir = npm_resolver.root_node_modules_path().is_some();
   let node_resolver = Arc::new(NodeResolver::new(
     in_npm_pkg_checker.clone(),
-    DenoIsBuiltInNodeModuleChecker,
+    DenoIsBuiltInNodeModuleChecker::new(node_compat),
     npm_resolver.clone(),
     pkg_json_resolver.clone(),
     node_resolution_sys,
@@ -1617,7 +1676,11 @@ pub async fn run_with_options(
   ));
   let node_code_translator = Arc::new(NodeCodeTranslator::new(
     cjs_module_export_analyzer,
-    node_resolver::analyze::NodeCodeTranslatorMode::ModuleLoader,
+    if node_compat {
+      node_resolver::analyze::NodeCodeTranslatorMode::ModuleLoader
+    } else {
+      node_resolver::analyze::NodeCodeTranslatorMode::NodeCompatDisabled
+    },
   ));
   let workspace_resolver = {
     let import_map = match metadata.workspace_resolver.import_map {
@@ -1697,6 +1760,7 @@ pub async fn run_with_options(
       code_cache: code_cache.clone(),
       modules,
       node_code_translator: node_code_translator.clone(),
+      node_compat,
       node_resolver: node_resolver.clone(),
       npm_module_loader: Arc::new(NpmModuleLoader::new(
         cjs_tracker.clone(),
@@ -1794,6 +1858,7 @@ pub async fn run_with_options(
     argv: metadata.argv,
     log_level: WorkerLogLevel::Info,
     enable_testing_features: false,
+    node_compat,
     has_node_modules_dir,
     inspect_brk: options.inspect_brk,
     inspect_wait: options.inspect_wait,
@@ -2067,6 +2132,7 @@ fn resolve_child_entrypoint(
 /// load hook. V8 only surfaces the `type` attribute at load time, so recover
 /// the full `with { ... }` clause recorded during resolution and make sure
 /// `type` is present for the common JSON/text/bytes case.
+#[cfg(feature = "node")]
 fn hook_load_import_attributes(
   registry: &LoaderHookRegistry,
   specifier: &str,
@@ -2084,6 +2150,7 @@ fn hook_load_import_attributes(
 /// Pick the `ModuleType` for source returned by a `module.registerHooks()`
 /// load hook. Honors a hook-supplied `format` first (Node's hook contract),
 /// then falls back to the importer's `with { type: "..." }` attribute.
+#[cfg(feature = "node")]
 fn pick_hook_module_type(
   format: Option<&str>,
   requested: &deno_core::RequestedModuleType,

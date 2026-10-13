@@ -73,12 +73,13 @@ const {
 const abortSignal = core.loadExtScript("ext:deno_web/03_abort_signal.js");
 const loadLocks = core.createLazyLoader("ext:deno_web/locks.js");
 const nodeCompat = internals.nodeCompat;
-const timerGlobals = nodeCompat?.timerGlobals ?? {
+const webTimerGlobals = {
   clearInterval: core.propWritable(timers.clearInterval),
   clearTimeout: core.propWritable(timers.clearTimeout),
   setInterval: core.propWritable(timers.setInterval),
   setTimeout: core.propWritable(timers.setTimeout),
 };
+const timerGlobals = nodeCompat?.timerGlobals ?? webTimerGlobals;
 const { loadWebGPU } = core.loadExtScript("ext:deno_webgpu/00_init.js");
 import { unstableIds } from "ext:runtime/90_deno_ns.js";
 
@@ -550,4 +551,8 @@ unstableForWindowOrWorkerGlobalScope[unstableIds.rawImports] = {
   ),
 };
 
-export { unstableForWindowOrWorkerGlobalScope, windowOrWorkerGlobalScope };
+export {
+  unstableForWindowOrWorkerGlobalScope,
+  webTimerGlobals,
+  windowOrWorkerGlobalScope,
+};

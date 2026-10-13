@@ -41,12 +41,10 @@ use deno_core::serde_json::json;
 use deno_core::v8;
 use deno_cron::CronHandlerImpl;
 use deno_error::JsErrorClass;
+use deno_ffi::DenoRtNativeAddonLoaderRc;
 use deno_fs::FileSystem;
 use deno_io::Stdio;
 use deno_kv::dynamic::MultiBackendDbHandler;
-use deno_napi::DenoRtNativeAddonLoaderRc;
-use deno_node::ExtNodeSys;
-use deno_node::NodeExtInitServices;
 use deno_permissions::PermissionsContainer;
 use deno_process::NpmProcessStateProviderRc;
 use deno_terminal::colors;
@@ -61,6 +59,7 @@ use deno_web::Transferable;
 use deno_web::create_entangled_message_port;
 use deno_web::serialize_transferables;
 use log::debug;
+use node_resolver::ExtNodeSys;
 use node_resolver::InNpmPackageChecker;
 use node_resolver::NpmPackageFolderResolver;
 
@@ -75,6 +74,7 @@ use crate::shared::runtime;
 use crate::worker::FormatJsErrorFn;
 #[cfg(target_os = "linux")]
 use crate::worker::MEMORY_TRIM_HANDLER_ENABLED;
+use crate::worker::NodeServices;
 #[cfg(target_os = "linux")]
 use crate::worker::SIGUSR2_RX;
 use crate::worker::create_op_metrics;
@@ -378,11 +378,7 @@ pub struct WebWorkerServiceOptions<
   pub main_inspector_session_tx: MainInspectorSessionChannel,
   pub module_loader: Rc<dyn ModuleLoader>,
   pub node_services: Option<
-    NodeExtInitServices<
-      TInNpmPackageChecker,
-      TNpmPackageFolderResolver,
-      TExtNodeSys,
-    >,
+    NodeServices<TInNpmPackageChecker, TNpmPackageFolderResolver, TExtNodeSys>,
   >,
   pub npm_process_state_provider: Option<NpmProcessStateProviderRc>,
   pub permissions: PermissionsContainer,
@@ -590,7 +586,12 @@ impl WebWorker {
         deno_kv::KvConfig::builder().build(),
       ),
       deno_cron::deno_cron::init(Box::new(CronHandlerImpl::create_from_env())),
-      deno_napi::deno_napi::init(services.deno_rt_native_addon_loader.clone()),
+    ];
+    #[cfg(feature = "node")]
+    extensions.push(deno_napi::deno_napi::init(
+      services.deno_rt_native_addon_loader.clone(),
+    ));
+    extensions.extend([
       deno_http::deno_http::init(deno_http::Options {
         no_legacy_abort: options.bootstrap.no_legacy_abort,
         ..Default::default()
@@ -599,6 +600,9 @@ impl WebWorker {
       deno_fs::deno_fs::init(services.fs.clone()),
       deno_os::deno_os::init(Some(deno_os::ExitCode::default())),
       deno_process::deno_process::init(services.npm_process_state_provider),
+    ]);
+    #[cfg(feature = "node")]
+    extensions.extend([
       deno_node_crypto::deno_node_crypto::init(),
       deno_node_sqlite::deno_node_sqlite::init(),
       deno_node::deno_node::init::<
@@ -606,6 +610,8 @@ impl WebWorker {
         TNpmPackageFolderResolver,
         TExtNodeSys,
       >(services.node_services, services.fs),
+    ]);
+    extensions.extend([
       // Runtime ops that are always initialized for WebWorkers
       ops::runtime::deno_runtime::init(options.main_module.clone()),
       ops::worker_host::deno_worker_host::init(
@@ -624,7 +630,7 @@ impl WebWorker {
       ),
       runtime::init(),
       ops::web_worker::deno_web_worker::init(),
-    ];
+    ]);
 
     for extension in &mut extensions {
       if options.startup_snapshot.is_some() {

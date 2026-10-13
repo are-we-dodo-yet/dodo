@@ -37,11 +37,11 @@ use deno_core::v8;
 use deno_cron::CronHandler;
 use deno_cron::CronHandlerImpl;
 use deno_error::JsErrorBox;
+use deno_ffi::DenoRtNativeAddonLoaderRc;
 use deno_fs::FileSystem;
 use deno_io::Stdio;
 use deno_kv::dynamic::MultiBackendDbHandler;
-use deno_napi::DenoRtNativeAddonLoaderRc;
-use deno_node::ExtNodeSys;
+#[cfg(feature = "node")]
 use deno_node::NodeExtInitServices;
 use deno_os::ExitCode;
 use deno_permissions::PermissionsContainer;
@@ -51,6 +51,7 @@ use deno_tls::TlsKeys;
 use deno_web::BlobStoreTrait;
 use deno_web::InMemoryBroadcastChannel;
 use log::debug;
+use node_resolver::ExtNodeSys;
 use node_resolver::InNpmPackageChecker;
 use node_resolver::NpmPackageFolderResolver;
 
@@ -108,14 +109,17 @@ pub fn create_validate_import_attributes_callback(
       // (e.g. `with { type: "x-css" }`). Without this, the builtin
       // validator rejects anything outside the small allow-list before
       // hooks ever get a chance to handle the import.
-      let op_state = JsRuntime::op_state_from(&*scope);
-      if let Ok(op_state) = op_state.try_borrow()
-        && let Some(registry) = op_state
-          .try_borrow::<deno_node::ops::module_hooks::LoaderHookRegistry>(
-        )
-        && registry.hooks_active.get()
+      #[cfg(feature = "node")]
       {
-        return;
+        let op_state = JsRuntime::op_state_from(&*scope);
+        if let Ok(op_state) = op_state.try_borrow()
+          && let Some(registry) =
+            op_state
+              .try_borrow::<deno_node::ops::module_hooks::LoaderHookRegistry>()
+          && registry.hooks_active.get()
+        {
+          return;
+        }
       }
       let valid_attribute = |kind: &str| {
         matches!(kind, "json" | "text")
@@ -213,6 +217,28 @@ impl Drop for MainWorker {
   }
 }
 
+#[cfg(feature = "node")]
+pub type NodeServices<
+  TInNpmPackageChecker,
+  TNpmPackageFolderResolver,
+  TExtNodeSys,
+> = NodeExtInitServices<
+  TInNpmPackageChecker,
+  TNpmPackageFolderResolver,
+  TExtNodeSys,
+>;
+
+#[cfg(not(feature = "node"))]
+pub type NodeServices<
+  TInNpmPackageChecker,
+  TNpmPackageFolderResolver,
+  TExtNodeSys,
+> = std::marker::PhantomData<(
+  TInNpmPackageChecker,
+  TNpmPackageFolderResolver,
+  TExtNodeSys,
+)>;
+
 pub struct WorkerServiceOptions<
   TInNpmPackageChecker: InNpmPackageChecker,
   TNpmPackageFolderResolver: NpmPackageFolderResolver,
@@ -230,11 +256,7 @@ pub struct WorkerServiceOptions<
   /// executed tries to load modules.
   pub module_loader: Rc<dyn ModuleLoader>,
   pub node_services: Option<
-    NodeExtInitServices<
-      TInNpmPackageChecker,
-      TNpmPackageFolderResolver,
-      TExtNodeSys,
-    >,
+    NodeServices<TInNpmPackageChecker, TNpmPackageFolderResolver, TExtNodeSys>,
   >,
   pub npm_process_state_provider: Option<NpmProcessStateProviderRc>,
   pub permissions: PermissionsContainer,
@@ -609,79 +631,84 @@ impl MainWorker {
       .0
       .store(options.enable_raw_imports, Ordering::Relaxed);
 
-    js_runtime
-      .lazy_init_extensions(vec![
-        deno_web::deno_web::args(
-          services.blob_store.clone(),
-          options.bootstrap.location.clone(),
-          true,
-          services.broadcast_channel.clone(),
-        ),
-        deno_fetch::deno_fetch::args(deno_fetch::Options {
-          user_agent: options.bootstrap.user_agent.clone(),
-          root_cert_store_provider: services.root_cert_store_provider.clone(),
-          unsafely_ignore_certificate_errors: options
-            .unsafely_ignore_certificate_errors
-            .clone(),
-          file_fetch_handler: Rc::new(deno_fetch::FsFetchHandler),
-          resolver: services.fetch_dns_resolver,
-          request_builder_hook: Some(request_builder_hook),
-          ..Default::default()
-        }),
-        deno_cache::deno_cache::args(create_cache),
-        deno_websocket::deno_websocket::args(),
-        deno_webstorage::deno_webstorage::args(
+    let mut lazy_extension_args = vec![
+      deno_web::deno_web::args(
+        services.blob_store.clone(),
+        options.bootstrap.location.clone(),
+        true,
+        services.broadcast_channel.clone(),
+      ),
+      deno_fetch::deno_fetch::args(deno_fetch::Options {
+        user_agent: options.bootstrap.user_agent.clone(),
+        root_cert_store_provider: services.root_cert_store_provider.clone(),
+        unsafely_ignore_certificate_errors: options
+          .unsafely_ignore_certificate_errors
+          .clone(),
+        file_fetch_handler: Rc::new(deno_fetch::FsFetchHandler),
+        resolver: services.fetch_dns_resolver,
+        request_builder_hook: Some(request_builder_hook),
+        ..Default::default()
+      }),
+      deno_cache::deno_cache::args(create_cache),
+      deno_websocket::deno_websocket::args(),
+      deno_webstorage::deno_webstorage::args(
+        options.origin_storage_dir.clone(),
+      ),
+      deno_crypto::deno_crypto::args(options.seed),
+      deno_ffi::deno_ffi::args(services.deno_rt_native_addon_loader.clone()),
+      deno_net::deno_net::args(
+        services.root_cert_store_provider.clone(),
+        options.unsafely_ignore_certificate_errors.clone(),
+      ),
+      deno_kv::deno_kv::args(
+        Box::new(MultiBackendDbHandler::remote_or_sqlite(
           options.origin_storage_dir.clone(),
-        ),
-        deno_crypto::deno_crypto::args(options.seed),
-        deno_ffi::deno_ffi::args(services.deno_rt_native_addon_loader.clone()),
-        deno_net::deno_net::args(
-          services.root_cert_store_provider.clone(),
-          options.unsafely_ignore_certificate_errors.clone(),
-        ),
-        deno_kv::deno_kv::args(
-          Box::new(MultiBackendDbHandler::remote_or_sqlite(
-            options.origin_storage_dir.clone(),
-            options.seed,
-            deno_kv::remote::HttpOptions {
-              user_agent: options.bootstrap.user_agent.clone(),
-              root_cert_store_provider: services
-                .root_cert_store_provider
-                .clone(),
-              unsafely_ignore_certificate_errors: options
-                .unsafely_ignore_certificate_errors
-                .clone(),
-              client_cert_chain_and_key: TlsKeys::Null,
-              proxy: None,
-            },
-          )),
-          deno_kv::KvConfig::builder().build(),
-        ),
-        deno_napi::deno_napi::args(
-          services.deno_rt_native_addon_loader.clone(),
-        ),
-        deno_http::deno_http::args(deno_http::Options {
-          no_legacy_abort: options.bootstrap.no_legacy_abort,
-          ..Default::default()
-        }),
-        deno_io::deno_io::args(Some(options.stdio)),
-        deno_fs::deno_fs::args(services.fs.clone()),
-        deno_os::deno_os::args(Some(exit_code.clone())),
-        deno_process::deno_process::args(services.npm_process_state_provider),
-        deno_node::deno_node::args::<
-          TInNpmPackageChecker,
-          TNpmPackageFolderResolver,
-          TExtNodeSys,
-        >(services.node_services, services.fs.clone()),
-        ops::runtime::deno_runtime::args(main_module.clone()),
-        ops::worker_host::deno_worker_host::args(
-          options.create_web_worker_cb.clone(),
-          options.format_js_error_fn.clone(),
-        ),
-        deno_bundle_runtime::deno_bundle_runtime::args(
-          services.bundle_provider.clone(),
-        ),
-      ])
+          options.seed,
+          deno_kv::remote::HttpOptions {
+            user_agent: options.bootstrap.user_agent.clone(),
+            root_cert_store_provider: services.root_cert_store_provider.clone(),
+            unsafely_ignore_certificate_errors: options
+              .unsafely_ignore_certificate_errors
+              .clone(),
+            client_cert_chain_and_key: TlsKeys::Null,
+            proxy: None,
+          },
+        )),
+        deno_kv::KvConfig::builder().build(),
+      ),
+    ];
+    #[cfg(feature = "node")]
+    lazy_extension_args.push(deno_napi::deno_napi::args(
+      services.deno_rt_native_addon_loader.clone(),
+    ));
+    lazy_extension_args.extend([
+      deno_http::deno_http::args(deno_http::Options {
+        no_legacy_abort: options.bootstrap.no_legacy_abort,
+        ..Default::default()
+      }),
+      deno_io::deno_io::args(Some(options.stdio)),
+      deno_fs::deno_fs::args(services.fs.clone()),
+      deno_os::deno_os::args(Some(exit_code.clone())),
+      deno_process::deno_process::args(services.npm_process_state_provider),
+    ]);
+    #[cfg(feature = "node")]
+    lazy_extension_args.push(deno_node::deno_node::args::<
+      TInNpmPackageChecker,
+      TNpmPackageFolderResolver,
+      TExtNodeSys,
+    >(services.node_services, services.fs.clone()));
+    lazy_extension_args.extend([
+      ops::runtime::deno_runtime::args(main_module.clone()),
+      ops::worker_host::deno_worker_host::args(
+        options.create_web_worker_cb.clone(),
+        options.format_js_error_fn.clone(),
+      ),
+      deno_bundle_runtime::deno_bundle_runtime::args(
+        services.bundle_provider.clone(),
+      ),
+    ]);
+    js_runtime
+      .lazy_init_extensions(lazy_extension_args)
       .unwrap();
 
     {
@@ -834,6 +861,7 @@ impl MainWorker {
       let op_state = self.js_runtime.op_state();
       let mut state = op_state.borrow_mut();
       state.put(options.clone());
+      #[cfg(feature = "node")]
       if let Some((fd, serialization)) = options.node_ipc_init {
         state.put(deno_node::ChildPipeFd(fd, serialization));
       }
@@ -1121,6 +1149,12 @@ impl MainWorker {
   /// is still alive. This matches Node.js behavior where `napi_env::DeleteMe()`
   /// calls `RefTracker::FinalizeAll()` during environment teardown.
   pub fn run_napi_ref_finalizers(&mut self) {
+    #[cfg(feature = "node")]
+    self.run_napi_ref_finalizers_inner();
+  }
+
+  #[cfg(feature = "node")]
+  fn run_napi_ref_finalizers_inner(&mut self) {
     let finalizers = {
       let op_state = self.js_runtime.op_state();
       let op_state = op_state.borrow();
@@ -1196,6 +1230,13 @@ impl MainWorker {
   }
 }
 
+#[cfg_attr(
+  not(feature = "node"),
+  allow(
+    clippy::extra_unused_type_parameters,
+    reason = "only used by the node extension"
+  )
+)]
 fn common_extensions<
   TInNpmPackageChecker: InNpmPackageChecker + 'static,
   TNpmPackageFolderResolver: NpmPackageFolderResolver + 'static,
@@ -1207,7 +1248,7 @@ fn common_extensions<
   // NOTE(bartlomieju): ordering is important here, keep it in sync with
   // `runtime/worker.rs`, `runtime/web_worker.rs`, `runtime/snapshot_info.rs`
   // and `runtime/snapshot.rs`!
-  vec![
+  let mut extensions = vec![
     deno_telemetry::deno_telemetry::init(),
     // Web APIs
     deno_webidl::deno_webidl::init(),
@@ -1225,12 +1266,18 @@ fn common_extensions<
     deno_tls::deno_tls::init(),
     deno_kv::deno_kv::lazy_init(),
     deno_cron::deno_cron::init(Box::new(CronHandlerImpl::create_from_env())),
-    deno_napi::deno_napi::lazy_init(),
+  ];
+  #[cfg(feature = "node")]
+  extensions.push(deno_napi::deno_napi::lazy_init());
+  extensions.extend([
     deno_http::deno_http::lazy_init(),
     deno_io::deno_io::lazy_init(),
     deno_fs::deno_fs::lazy_init(),
     deno_os::deno_os::lazy_init(),
     deno_process::deno_process::lazy_init(),
+  ]);
+  #[cfg(feature = "node")]
+  extensions.extend([
     deno_node_crypto::deno_node_crypto::init(),
     deno_node_sqlite::deno_node_sqlite::init(),
     deno_node::deno_node::lazy_init::<
@@ -1238,6 +1285,8 @@ fn common_extensions<
       TNpmPackageFolderResolver,
       TExtNodeSys,
     >(),
+  ]);
+  extensions.extend([
     // Ops from this crate
     ops::runtime::deno_runtime::lazy_init(),
     ops::worker_host::deno_worker_host::lazy_init(),
@@ -1257,7 +1306,8 @@ fn common_extensions<
     // error because they're not defined. Trying to use these ops in non-worker
     // context will cause a panic.
     ops::web_worker::deno_web_worker::init().disable(),
-  ]
+  ]);
+  extensions
 }
 
 struct CommonRuntimeOptions {

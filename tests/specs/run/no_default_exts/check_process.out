@@ -1,0 +1,8 @@
+Check check_process.ts
+TS2591 [ERROR]: Cannot find name 'process'.[WILDCARD]
+console.log(process.version);
+            ~~~~~~~
+    at [WILDCARD]check_process.ts:1:13
+
+error: Type checking failed.
+[WILDCARD]

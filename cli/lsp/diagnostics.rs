@@ -28,7 +28,6 @@ use deno_lib::args::CaData;
 use deno_resolver::deno_json::CompilerOptionsKey;
 use deno_resolver::graph::enhanced_resolution_error_message;
 use deno_resolver::workspace::sloppy_imports_resolve;
-use deno_runtime::deno_node;
 use deno_runtime::tokio_util::create_basic_runtime;
 use deno_semver::jsr::JsrPackageReqReference;
 use deno_semver::npm::NpmPackageReqReference;
@@ -1246,7 +1245,7 @@ fn diagnose_resolution(
                   if let Some(module_name) =
                     specifier.as_str().strip_prefix("node:")
                   {
-                    if !deno_node::is_builtin_node_module(module_name) {
+                    if !node_resolver::is_builtin_node_module(module_name) {
                       diagnostics.push(DenoDiagnostic::UnknownNodeSpecifier(
                         specifier.clone(),
                       ));

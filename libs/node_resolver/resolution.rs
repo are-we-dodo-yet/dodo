@@ -315,6 +315,12 @@ pub trait NodeResolverSys:
 {
 }
 
+#[sys_traits::auto_impl]
+pub trait ExtNodeSys:
+  NodeResolverSys + sys_traits::EnvCurrentDir + sys_traits::EnvVar + Clone
+{
+}
+
 #[allow(clippy::disallowed_types, reason = "definition")]
 pub type NodeResolverRc<
   TInNpmPackageChecker,

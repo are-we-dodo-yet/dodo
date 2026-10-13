@@ -546,6 +546,7 @@ fn main() {
     return;
   }
 
+  #[cfg(feature = "node")]
   deno_napi::print_linker_flags("deno");
   deno_webgpu::print_linker_flags("deno");
 

@@ -17,28 +17,41 @@ fn main() {
 }
 
 fn print_cdylib_napi_linker_flags() {
-  let symbols_file_name = match std::env::consts::OS {
-    "android" | "freebsd" | "openbsd" => {
-      "generated_symbol_exports_list_linux.def".to_string()
-    }
-    os => format!("generated_symbol_exports_list_{}.def", os),
-  };
+  #[cfg(feature = "node")]
+  {
+    let symbols_file_name = match std::env::consts::OS {
+      "android" | "freebsd" | "openbsd" => {
+        "generated_symbol_exports_list_linux.def".to_string()
+      }
+      os => format!("generated_symbol_exports_list_{}.def", os),
+    };
 
-  // Path relative to this build script's Cargo.toml
-  let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-  let symbols_path = std::path::Path::new(&manifest_dir)
-    .join("../../ext/napi")
-    .join(&symbols_file_name)
-    .canonicalize()
-    .expect("Missing NAPI symbols list");
+    // Path relative to this build script's Cargo.toml
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let symbols_path = std::path::Path::new(&manifest_dir)
+      .join("../../ext/napi")
+      .join(&symbols_file_name)
+      .canonicalize()
+      .expect("Missing NAPI symbols list");
 
-  println!("cargo:rerun-if-changed={}", symbols_path.display());
+    println!("cargo:rerun-if-changed={}", symbols_path.display());
 
-  #[cfg(target_os = "macos")]
-  println!(
-    "cargo:rustc-cdylib-link-arg=-Wl,-exported_symbols_list,{}",
-    symbols_path.display(),
-  );
+    #[cfg(target_os = "macos")]
+    println!(
+      "cargo:rustc-cdylib-link-arg=-Wl,-exported_symbols_list,{}",
+      symbols_path.display(),
+    );
+
+    #[cfg(any(
+      target_os = "linux",
+      target_os = "freebsd",
+      target_os = "openbsd"
+    ))]
+    println!(
+      "cargo:rustc-cdylib-link-arg=-Wl,--export-dynamic-symbol-list={}",
+      symbols_path.display(),
+    );
+  }
 
   #[cfg(any(
     target_os = "linux",
@@ -46,11 +59,6 @@ fn print_cdylib_napi_linker_flags() {
     target_os = "openbsd"
   ))]
   {
-    println!(
-      "cargo:rustc-cdylib-link-arg=-Wl,--export-dynamic-symbol-list={}",
-      symbols_path.display(),
-    );
-
     // V8 (via rusty_v8's `use_custom_libcxx`) statically links its own
     // libc++/libc++abi into this cdylib. A desktop backend (laufey) `dlopen`s
     // us into a process that already uses the system libstdc++. Without hiding
