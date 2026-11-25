@@ -1,7 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use deno_core::error::AnyError;
@@ -216,8 +215,6 @@ async fn native_check(
   log::set_max_level(prev_level);
   sync_result?;
 
-  let tsc_path = ensure_native_tsc_downloaded(&factory).await?;
-
   // When Deno honors a user `tsconfig.json`, base tsc on a throwaway overlay of
   // it (its options + our generated `extends`/`references`) written to a temp
   // file in the project root - so the user's path-based options (rootDirs,
@@ -353,25 +350,13 @@ async fn native_check(
 
   log_check_roots(&roots, &current_dir);
 
-  let output = crate::tsc::native::run_native_tsc(
-    &tsc_path,
-    &tsconfig_path,
-    &project_root,
-  )
-  .await?;
+  let output =
+    crate::tsc::native::run_native_tsc(&tsconfig_path, &project_root).await?;
 
-  let stdout = String::from_utf8_lossy(&output.stdout);
-  let stderr = String::from_utf8_lossy(&output.stderr);
-  let mut diagnostics = Diagnostics::from(
-    crate::tsc::native::parse_tsc_diagnostics(&stdout, &project_root),
-  );
+  let mut diagnostics = Diagnostics::from(output.diagnostics);
   // Fold in deno's own diagnostics for missing entrypoints (some roots existed
   // and were type-checked by tsc above; any that didn't are reported here).
   diagnostics.extend(root_diagnostics);
-
-  // Captured for an upcoming "Checked N files" summary; not surfaced yet.
-  let stats = crate::tsc::native::parse_tsc_stats(&stdout);
-  log::debug!("native tsc {stats:?}");
 
   if diagnostics.has_diagnostic() {
     log::error!("{}\n", diagnostics);
@@ -383,18 +368,10 @@ async fn native_check(
   // its exit code is expected - treat the check as clean. Only when tsc produced
   // no recognizable diagnostics at all is this a genuine failure (an internal
   // error or a malformed generated config); surface whatever it printed then.
-  let tsc_reported_diagnostics =
-    crate::tsc::native::output_has_diagnostics(&stdout);
-  if !output.status.success() && !tsc_reported_diagnostics {
-    let detail = stdout.trim();
-    let detail = if detail.is_empty() {
-      stderr.trim()
-    } else {
-      detail
-    };
+  if output.internal_failure {
+    let detail = output.output.trim();
     return Err(deno_core::anyhow::anyhow!(
-      "native tsc exited with {} without parseable diagnostics{}",
-      output.status,
+      "native tsc failed without diagnostics{}",
       if detail.is_empty() {
         String::new()
       } else {
@@ -409,27 +386,6 @@ async fn native_check(
   }
 
   Ok(())
-}
-
-async fn ensure_native_tsc_downloaded(
-  factory: &CliFactory,
-) -> Result<PathBuf, AnyError> {
-  let installer_factory = factory.npm_installer_factory()?;
-  let deno_dir = factory.deno_dir()?;
-  let npmrc = factory.npmrc()?;
-  let npm_registry_info = installer_factory.registry_info_provider()?;
-  let resolver_factory = factory.resolver_factory()?;
-  let workspace_factory = resolver_factory.workspace_factory();
-
-  crate::tsc::native::ensure_native_tsc(
-    deno_dir,
-    npmrc,
-    npm_registry_info,
-    workspace_factory.workspace_npm_link_packages()?,
-    installer_factory.tarball_cache()?,
-    factory.npm_cache()?,
-  )
-  .await
 }
 
 /// Print a `Check <specifier>` line for each provided root, rendered relative

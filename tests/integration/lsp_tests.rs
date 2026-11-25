@@ -6633,6 +6633,47 @@ fn lsp_jsr_lockfile() {
 }
 
 #[test(timeout = 300)]
+fn lsp_tsrs_backend() {
+  let context = TestContextBuilder::for_jsr().use_temp_cwd().build();
+  let temp_dir = context.temp_dir();
+  temp_dir.write("deno.json", "{}");
+  temp_dir.write("dep.ts", "export const b: number = 1;\n");
+  let mut client = context
+    .new_lsp_command()
+    .env("DENO_UNSTABLE_TSRS_LSP", "1")
+    .build();
+  client.initialize_default();
+  let uri = url_to_uri(&temp_dir.url().join("file.ts").unwrap()).unwrap();
+  client.did_open(json!({
+    "textDocument": {
+      "uri": uri,
+      "languageId": "typescript",
+      "version": 1,
+      "text": "import { add } from \"jsr:@denotest/add@1\";\nimport { b } from \"./dep.ts\";\nconst n: string = add(1, b);\nconsole.log(Deno.args, n);\n",
+    },
+  }));
+  client.cache_specifier(temp_dir.url().join("file.ts").unwrap());
+  let diagnostics = client.read_diagnostics();
+  let ts_codes = diagnostics
+    .all()
+    .iter()
+    .filter(|d| d.source.as_deref() == Some("ts"))
+    .map(|d| json!(d.code))
+    .collect::<Vec<_>>();
+  assert_eq!(json!(ts_codes), json!([2322]), "{:#?}", diagnostics.all());
+  let res = client.write_request(
+    "textDocument/hover",
+    json!({
+      "textDocument": { "uri": uri },
+      "position": { "line": 2, "character": 19 }
+    }),
+  );
+  let hover = res.to_string();
+  assert!(hover.contains("add(a: number, b: number): number"), "{hover}");
+  client.shutdown();
+}
+
+#[test(timeout = 300)]
 fn lsp_jsr_prerelease_only_package() {
   let context = TestContextBuilder::for_jsr().use_temp_cwd().build();
   let temp_dir = context.temp_dir();
