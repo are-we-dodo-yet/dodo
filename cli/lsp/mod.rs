@@ -32,7 +32,7 @@ mod testing;
 mod text;
 mod trace;
 mod ts_server;
-mod tsrs;
+pub mod tsrs;
 mod urls;
 
 pub async fn start() -> Result<(), AnyError> {

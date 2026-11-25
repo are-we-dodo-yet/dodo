@@ -151,6 +151,7 @@ deno_lint = { version = "0.84.1", path = "./auxiliary/lint" }
 deno_media_type = { version = "0.4.0", path = "./auxiliary/media_type", features = ["module_specifier"] }
 
 tsrs_ast = { path = "../tsrs/crates/tsrs_ast" }
+tsrs_compiler = { path = "../tsrs/crates/tsrs_compiler" }
 tsrs_contentmapper = { path = "../tsrs/crates/tsrs_contentmapper" }
 tsrs_core = { path = "../tsrs/crates/tsrs_core" }
 tsrs_diagnostics = { path = "../tsrs/crates/tsrs_diagnostics" }
