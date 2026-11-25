@@ -529,7 +529,7 @@ impl WatchedPaths {
   }
 }
 
-fn canonicalize_entry_path(path: &Path) -> Option<PathBuf> {
+pub fn canonicalize_entry_path(path: &Path) -> Option<PathBuf> {
   let name = path.file_name()?;
   let parent = path.parent()?;
   let parent = if parent.as_os_str().is_empty() {
@@ -582,7 +582,7 @@ fn new_watcher(
 
       let canonicalized: Vec<PathBuf> = event_paths
         .into_iter()
-        .filter_map(|(_, canonicalized)| canonicalized)
+        .map(|(path, canonicalized)| canonicalized.unwrap_or(path.clone()))
         .collect();
       let paths: Vec<PathBuf> = canonicalized
         .iter()
