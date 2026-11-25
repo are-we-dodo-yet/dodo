@@ -1864,7 +1864,7 @@ pub async fn generate_module_diagnostics(
   });
 
   let mut diagnostics = ts_server
-    .provide_diagnostics(module, snapshot.clone(), token)
+    .provide_diagnostics(module, &snapshot)
     .await?;
 
   let (deps_diagnostics, deferred_deps_diagnostics) = deps_handle
@@ -1884,12 +1884,7 @@ pub async fn generate_module_diagnostics(
   let ambient_modules_regex = ambient_modules_regex_cell
     .get_or_init(async || {
       ts_server
-        .get_ambient_modules(
-          &module.compiler_options_key,
-          module.notebook_uri.as_ref(),
-          snapshot.clone(),
-          token,
-        )
+        .get_ambient_modules(module)
         .await
         .inspect_err(|err| {
           if !token.is_cancelled() {

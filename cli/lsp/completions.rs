@@ -43,7 +43,6 @@ use super::registries::ModuleRegistry;
 use super::resolver::LspResolver;
 use super::search::PackageSearchApi;
 use super::text::LineIndex;
-use super::tsc;
 use crate::jsr::JsrFetchResolver;
 use crate::lsp::registries::DocumentationCompletionItemData;
 use crate::util::env::resolve_cwd;
@@ -62,7 +61,6 @@ pub(crate) const IMPORT_COMMIT_CHARS: &[&str] = &["\"", "'"];
 #[serde(rename_all = "camelCase")]
 pub enum CompletionItemData {
   Documentation(DocumentationCompletionItemData),
-  TsJs(tsc::TsJsCompletionItemData),
   Tsrs(TsrsCompletionItemData),
 }
 
