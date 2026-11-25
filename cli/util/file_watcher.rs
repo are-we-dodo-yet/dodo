@@ -28,7 +28,6 @@ use notify::Watcher;
 use notify::event::Event as NotifyEvent;
 use notify::event::EventKind;
 use tokio::select;
-use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::error::SendError;
@@ -209,11 +208,10 @@ impl WatcherCommunicator {
     self.restart_tx.send(())
   }
 
-  pub async fn watch_for_changed_paths(
+  pub fn subscribe_changed_paths(
     &self,
-  ) -> Result<Option<Vec<PathBuf>>, RecvError> {
-    let mut rx = self.changed_paths_rx.resubscribe();
-    rx.recv().await
+  ) -> tokio::sync::broadcast::Receiver<Option<Vec<PathBuf>>> {
+    self.changed_paths_rx.resubscribe()
   }
 
   pub fn change_restart_mode(&self, restart_mode: WatcherRestartMode) {
@@ -629,12 +627,15 @@ fn add_paths_to_watcher(
     if !path.is_dir()
       && let Some(parent) = path.parent()
     {
-      {
+      let parent_watched_recursively = {
         let mut watched = watcher.watched.lock();
         watched.files.insert(path.clone());
         watched.files.extend(canonicalized);
+        watched.dirs.iter().any(|dir| parent.starts_with(dir))
+      };
+      if !parent_watched_recursively {
+        let _ = watcher.watcher.watch(parent, RecursiveMode::NonRecursive);
       }
-      let _ = watcher.watcher.watch(parent, RecursiveMode::NonRecursive);
     } else {
       {
         let mut watched = watcher.watched.lock();
