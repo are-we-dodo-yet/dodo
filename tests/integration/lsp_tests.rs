@@ -6674,6 +6674,53 @@ fn lsp_tsrs_backend() {
 }
 
 #[test(timeout = 300)]
+fn lsp_tsrs_scoped_options() {
+  let context = TestContextBuilder::new().use_temp_cwd().build();
+  let temp_dir = context.temp_dir();
+  temp_dir.write("deno.json", json!({ "workspace": ["./a", "./b"] }).to_string());
+  temp_dir.write(
+    "a/deno.json",
+    json!({
+      "compilerOptions": { "lib": ["dom", "deno.ns"] },
+      "imports": { "dep": "./dep.ts" },
+    })
+    .to_string(),
+  );
+  temp_dir.write("a/dep.ts", "export const v: number = 1;\n");
+  temp_dir.write(
+    "b/deno.json",
+    json!({ "imports": { "dep": "./other.ts" } }).to_string(),
+  );
+  temp_dir.write("b/other.ts", "export const v: string = \"\";\n");
+  let mut client = context
+    .new_lsp_command()
+    .env("DENO_UNSTABLE_TSRS_LSP", "1")
+    .build();
+  client.initialize_default();
+  let text = "import { v } from \"dep\";\nconst n: number = v;\nconsole.log(n, document.title, Deno.args);\n";
+  let mut ts_codes = |name: &str| {
+    let diagnostics = client.did_open(json!({
+      "textDocument": {
+        "uri": url_to_uri(&temp_dir.url().join(name).unwrap()).unwrap(),
+        "languageId": "typescript",
+        "version": 1,
+        "text": text,
+      },
+    }));
+    let uri = url_to_uri(&temp_dir.url().join(name).unwrap()).unwrap();
+    diagnostics
+      .for_file(&uri)
+      .iter()
+      .filter(|d| d.source.as_deref() == Some("ts"))
+      .map(|d| json!(d.code))
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(json!(ts_codes("a/main.ts")), json!([]));
+  assert_eq!(json!(ts_codes("b/main.ts")), json!([2322, 2584]));
+  client.shutdown();
+}
+
+#[test(timeout = 300)]
 fn lsp_jsr_prerelease_only_package() {
   let context = TestContextBuilder::for_jsr().use_temp_cwd().build();
   let temp_dir = context.temp_dir();

@@ -1,5 +1,7 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
+use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hash;
 use std::hash::Hasher;
@@ -19,6 +21,7 @@ use deno_core::serde_json;
 use deno_core::url::Url;
 use deno_path_util::url_from_file_path;
 use deno_path_util::url_to_file_path;
+use deno_resolver::deno_json::CompilerOptionsKey;
 use tower_lsp_server::ls_types as lsp;
 use tsrs_core::ModuleKind;
 use tsrs_core::P;
@@ -51,21 +54,59 @@ use super::documents::Document;
 use super::documents::DocumentModule;
 use super::language_server::StateSnapshot;
 use super::tsc::ChangeKind;
+use super::urls::uri_to_url;
 
 const VIRTUAL_ROOT: &str = "/$deno";
 const REMOTE_ROOT: &str = "/$deno/remote/";
 const TYPES_ROOT: &str = "/$deno/types";
 const TYPES_PACKAGE_DIR: &str = "/$deno/types/deno";
 const TYPES_FILE: &str = "/$deno/types/deno/index.d.ts";
+const DOM_TYPES_ROOT: &str = "/$deno/types-dom";
+const DOM_TYPES_PACKAGE_DIR: &str = "/$deno/types-dom/deno";
+const DOM_TYPES_FILE: &str = "/$deno/types-dom/deno/index.d.ts";
 const CONFIG_FILE: &str = "/$deno/tsconfig.json";
 const WORKER_STACK_SIZE: usize = 512 << 20;
+
+#[derive(Clone)]
+struct Scope {
+  scope: Option<Arc<Url>>,
+  key: CompilerOptionsKey,
+}
+
+struct ScopeConfig {
+  scope: Scope,
+  compiler_options: serde_json::Map<String, serde_json::Value>,
+  roots: BTreeSet<String>,
+}
+
+impl ScopeConfig {
+  fn text(&self) -> String {
+    serde_json::json!({
+      "compilerOptions": self.compiler_options,
+      "files": self.roots,
+    })
+    .to_string()
+  }
+}
 
 #[derive(Default)]
 struct Shared {
   snapshot: RwLock<Option<Arc<StateSnapshot>>>,
-  remote_specifiers: DashMap<String, Url>,
+  remote_specifiers: DashMap<String, (Url, Option<Scope>)>,
+  scopes: RwLock<HashMap<String, ScopeConfig>>,
   deno_types: OnceLock<String>,
+  deno_ns_types: OnceLock<String>,
   runtime: OnceLock<tokio::runtime::Handle>,
+}
+
+fn lib_has_dom(compiler_options: &serde_json::Value) -> bool {
+  compiler_options
+    .get("lib")
+    .and_then(|lib| lib.as_array())
+    .into_iter()
+    .flatten()
+    .filter_map(|lib| lib.as_str())
+    .any(|lib| lib.eq_ignore_ascii_case("dom"))
 }
 
 impl Shared {
@@ -75,10 +116,109 @@ impl Shared {
     })
   }
 
+  fn deno_ns_types(&self) -> &str {
+    self.deno_ns_types.get_or_init(|| {
+      crate::tsc::tsconfig_gen::deno_types_text(false, true, &[])
+    })
+  }
+
+  fn is_virtual(&self, path: &str) -> bool {
+    is_virtual(path)
+      || (path.ends_with("/tsconfig.json")
+        && self.scopes.read().contains_key(path))
+  }
+
+  fn scope_for_config(&self, config_path: &str) -> Option<Scope> {
+    self
+      .scopes
+      .read()
+      .get(config_path)
+      .map(|config| config.scope.clone())
+  }
+
+  fn update_scopes(&self, snapshot: &StateSnapshot) -> Vec<String> {
+    let mut scopes = self.scopes.write();
+    let mut next = HashMap::new();
+    let mut changed = Vec::new();
+    for (key, data) in snapshot.compiler_options_resolver.entries() {
+      let CompilerOptionsKey::WorkspaceConfig(Some(dir)) = key else {
+        continue;
+      };
+      let Ok(dir_path) = url_to_file_path(dir) else {
+        continue;
+      };
+      let config_path = format!(
+        "{}/tsconfig.json",
+        dir_path
+          .to_string_lossy()
+          .replace('\\', "/")
+          .trim_end_matches('/')
+      );
+      let mut compiler_options =
+        crate::tsc::tsconfig_gen::base_compiler_options();
+      crate::tsc::tsconfig_gen::merge_deno_options(
+        &mut compiler_options,
+        &data.compiler_options.0,
+      );
+      let types_root = if lib_has_dom(&data.compiler_options.0) {
+        DOM_TYPES_ROOT
+      } else {
+        TYPES_ROOT
+      };
+      compiler_options
+        .insert("typeRoots".to_string(), serde_json::json!([types_root]));
+      let scope = data
+        .workspace_dir_or_source_url
+        .as_ref()
+        .and_then(|url| snapshot.config.tree.scope_for_specifier(url))
+        .cloned();
+      let previous = scopes.remove(&config_path);
+      if previous
+        .as_ref()
+        .is_none_or(|previous| previous.compiler_options != compiler_options)
+      {
+        changed.push(config_path.clone());
+      }
+      next.insert(
+        config_path,
+        ScopeConfig {
+          scope: Scope {
+            scope,
+            key: key.clone(),
+          },
+          compiler_options,
+          roots: previous.map(|previous| previous.roots).unwrap_or_default(),
+        },
+      );
+    }
+    changed.extend(scopes.drain().map(|(path, _)| path));
+    *scopes = next;
+    changed
+  }
+
+  fn add_root(&self, key: &CompilerOptionsKey, path: String) -> Option<String> {
+    let mut scopes = self.scopes.write();
+    let (config_path, config) = scopes
+      .iter_mut()
+      .find(|(_, config)| &config.scope.key == key)?;
+    config.roots.insert(path).then(|| config_path.clone())
+  }
+
+  fn remove_root(&self, path: &str) -> Vec<String> {
+    let mut scopes = self.scopes.write();
+    scopes
+      .iter_mut()
+      .filter_map(|(config_path, config)| {
+        config.roots.remove(path).then(|| config_path.clone())
+      })
+      .collect()
+  }
+
   fn path_for_specifier(
     &self,
     specifier: &Url,
     media_type: MediaType,
+    scope: Option<&Scope>,
   ) -> Option<String> {
     if specifier.scheme() == "file" {
       let path = url_to_file_path(specifier).ok()?;
@@ -100,13 +240,15 @@ impl Shared {
     if MediaType::from_path(Path::new(&path)) != media_type {
       path.push_str(media_type.as_ts_extension());
     }
-    self.remote_specifiers.insert(path.clone(), specifier.clone());
+    self
+      .remote_specifiers
+      .insert(path.clone(), (specifier.clone(), scope.cloned()));
     Some(path)
   }
 
   fn specifier_for_path(&self, path: &str) -> Option<Url> {
     if path.starts_with(REMOTE_ROOT) {
-      return self.remote_specifiers.get(path).map(|s| s.clone());
+      return self.remote_specifiers.get(path).map(|s| s.0.clone());
     }
     if path.starts_with(VIRTUAL_ROOT) {
       return None;
@@ -117,21 +259,37 @@ impl Shared {
   fn module_for_specifier(
     &self,
     specifier: &Url,
+    scope: Option<&Scope>,
   ) -> Option<Arc<DocumentModule>> {
     let snapshot = self.snapshot.read().clone()?;
     let _runtime = self.runtime.get().map(|handle| handle.enter());
-    snapshot
-      .document_modules
-      .module_for_specifier(specifier, None, None)
+    snapshot.document_modules.module_for_specifier(
+      specifier,
+      scope.and_then(|scope| scope.scope.as_deref()),
+      scope.map(|scope| &scope.key),
+    )
   }
 
   fn read_virtual(&self, path: &str) -> Option<String> {
     if path == TYPES_FILE {
       return Some(self.deno_types().to_string());
     }
-    let specifier = self.remote_specifiers.get(path)?.clone();
-    let module = self.module_for_specifier(&specifier)?;
+    if path == DOM_TYPES_FILE {
+      return Some(self.deno_ns_types().to_string());
+    }
+    if !is_virtual(path) {
+      return self.scopes.read().get(path).map(|config| config.text());
+    }
+    let (specifier, scope) = self.remote_specifiers.get(path)?.clone();
+    let module = self.module_for_specifier(&specifier, scope.as_ref())?;
     Some(module.text.to_string())
+  }
+
+  fn virtual_file_exists(&self, path: &str) -> bool {
+    path == TYPES_FILE
+      || path == DOM_TYPES_FILE
+      || self.remote_specifiers.contains_key(path)
+      || (!is_virtual(path) && self.scopes.read().contains_key(path))
   }
 
   fn resolve(
@@ -139,36 +297,47 @@ impl Shared {
     module_name: &str,
     referrer: &Url,
     is_cjs: bool,
+    scope: Option<&Scope>,
   ) -> Option<P<ResolvedModule>> {
     let snapshot = self.snapshot.read().clone()?;
     let _runtime = self.runtime.get().map(|handle| handle.enter());
-    let referrer_module = snapshot
-      .document_modules
-      .module_for_specifier(referrer, None, None);
+    let scope = match scope {
+      Some(scope) => scope.clone(),
+      None => {
+        let referrer_module = snapshot
+          .document_modules
+          .module_for_specifier(referrer, None, None)?;
+        Scope {
+          scope: referrer_module.scope.clone(),
+          key: referrer_module.compiler_options_key.clone(),
+        }
+      }
+    };
     let (specifier, media_type) = snapshot
       .document_modules
       .resolve(
         &[(is_cjs, module_name.to_string())],
         referrer,
-        referrer_module.as_ref().and_then(|m| m.scope.as_deref()),
-        referrer_module.as_ref().map(|m| &m.compiler_options_key),
+        scope.scope.as_deref(),
+        Some(&scope.key),
       )
       .into_iter()
       .next()??;
-    let (specifier, media_type) = match snapshot.document_modules.module_for_specifier(
-      &specifier,
-      referrer_module.as_ref().and_then(|m| m.scope.as_deref()),
-      referrer_module.as_ref().map(|m| &m.compiler_options_key),
-    ) {
-      Some(module) => ((*module.specifier).clone(), module.media_type),
-      None => (specifier, media_type),
-    };
+    let (specifier, media_type) =
+      match snapshot.document_modules.module_for_specifier(
+        &specifier,
+        scope.scope.as_deref(),
+        Some(&scope.key),
+      ) {
+        Some(module) => ((*module.specifier).clone(), module.media_type),
+        None => (specifier, media_type),
+      };
     let media_type = match media_type {
       MediaType::Unknown => return None,
       MediaType::Css => MediaType::JavaScript,
       media_type => media_type,
     };
-    let path = self.path_for_specifier(&specifier, media_type)?;
+    let path = self.path_for_specifier(&specifier, media_type, Some(&scope))?;
     Some(P::new(ResolvedModule {
       extension: tspath::try_get_extension_from_path(&path),
       is_external_library_import: path.contains("/node_modules/"),
@@ -196,6 +365,8 @@ fn is_virtual_directory(path: &str) -> bool {
   path == VIRTUAL_ROOT
     || path == TYPES_ROOT
     || path == TYPES_PACKAGE_DIR
+    || path == DOM_TYPES_ROOT
+    || path == DOM_TYPES_PACKAGE_DIR
     || (format!("{path}/").starts_with(REMOTE_ROOT)
       && !path.rsplit('/').next().is_some_and(|name| name.contains('.')))
 }
@@ -206,36 +377,35 @@ impl FS for DenoFs {
   }
 
   fn file_exists(&self, path: &str) -> bool {
-    if is_virtual(path) {
-      return path == TYPES_FILE
-        || self.shared.remote_specifiers.contains_key(path);
+    if self.shared.is_virtual(path) {
+      return self.shared.virtual_file_exists(path);
     }
     self.inner.file_exists(path)
   }
 
   fn read_file(&self, path: &str) -> Option<String> {
-    if is_virtual(path) {
+    if self.shared.is_virtual(path) {
       return self.shared.read_virtual(path);
     }
     self.inner.read_file(path)
   }
 
   fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
-    if is_virtual(path) {
+    if self.shared.is_virtual(path) {
       return Err(format!("{path} is read-only"));
     }
     self.inner.write_file(path, data)
   }
 
   fn append_file(&self, path: &str, data: &str) -> Result<(), String> {
-    if is_virtual(path) {
+    if self.shared.is_virtual(path) {
       return Err(format!("{path} is read-only"));
     }
     self.inner.append_file(path, data)
   }
 
   fn remove(&self, path: &str) -> Result<(), String> {
-    if is_virtual(path) {
+    if self.shared.is_virtual(path) {
       return Err(format!("{path} is read-only"));
     }
     self.inner.remove(path)
@@ -247,27 +417,27 @@ impl FS for DenoFs {
     a_time: SystemTime,
     m_time: SystemTime,
   ) -> Result<(), String> {
-    if is_virtual(path) {
+    if self.shared.is_virtual(path) {
       return Err(format!("{path} is read-only"));
     }
     self.inner.chtimes(path, a_time, m_time)
   }
 
   fn directory_exists(&self, path: &str) -> bool {
-    if is_virtual(path) {
+    if self.shared.is_virtual(path) {
       return is_virtual_directory(path);
     }
     self.inner.directory_exists(path)
   }
 
   fn get_accessible_entries(&self, path: &str) -> Entries {
-    if is_virtual(path) {
+    if self.shared.is_virtual(path) {
       return match path.trim_end_matches('/') {
-        TYPES_ROOT => Entries {
+        TYPES_ROOT | DOM_TYPES_ROOT => Entries {
           directories: vec!["deno".to_string()],
           ..Default::default()
         },
-        TYPES_PACKAGE_DIR => Entries {
+        TYPES_PACKAGE_DIR | DOM_TYPES_PACKAGE_DIR => Entries {
           files: vec!["index.d.ts".to_string()],
           ..Default::default()
         },
@@ -278,7 +448,7 @@ impl FS for DenoFs {
   }
 
   fn stat(&self, path: &str) -> Option<FileInfo> {
-    if is_virtual(path) {
+    if self.shared.is_virtual(path) {
       let name = path.rsplit('/').next().unwrap_or_default().to_string();
       if self.file_exists(path) {
         return Some(FileInfo {
@@ -302,7 +472,7 @@ impl FS for DenoFs {
   }
 
   fn realpath(&self, path: &str) -> String {
-    if is_virtual(path) {
+    if self.shared.is_virtual(path) {
       return path.to_string();
     }
     self.inner.realpath(path)
@@ -311,6 +481,7 @@ impl FS for DenoFs {
 
 struct DenoResolver {
   shared: Arc<Shared>,
+  scope: Option<Scope>,
   fallback: Box<dyn Resolver>,
 }
 
@@ -326,6 +497,7 @@ impl DenoResolver {
       module_name,
       &referrer,
       resolution_mode == ModuleKind::COMMON_JS,
+      self.scope.as_ref(),
     )
   }
 }
@@ -404,6 +576,9 @@ impl ModuleResolverFactory for DenoResolverFactory {
     (
       Box::new(DenoResolver {
         shared: self.shared.clone(),
+        scope: self
+          .shared
+          .scope_for_config(&options.compiler_options.config_file_path),
         fallback: Box::new(tsrs_module::new_resolver(options)),
       }),
       Box::new(|| {}),
@@ -431,6 +606,7 @@ type Job = Box<dyn FnOnce(&Arc<Session>, &Context) + Send>;
 enum Message {
   Job(Job),
   Invalidate,
+  ConfigsChanged(Vec<String>),
 }
 
 pub struct TsrsServer {
@@ -543,6 +719,18 @@ impl TsrsServer {
               session.did_change_module_resolution(ctx);
               continue;
             }
+            Message::ConfigsChanged(paths) => {
+              let events = paths
+                .iter()
+                .filter_map(|path| url_from_file_path(Path::new(path)).ok())
+                .map(|url| lsproto::FileEvent {
+                  uri: lsproto::DocumentUri(url.to_string()),
+                  type_: lsproto::FileChangeType::CHANGED,
+                })
+                .collect::<Vec<_>>();
+              session.did_change_watched_files(ctx, &events);
+              continue;
+            }
           };
           let request_ctx = tsrs_project::with_checker_data_lease(ctx);
           let lease = tsrs_project::enter_checker_data_lease(&request_ctx);
@@ -577,7 +765,37 @@ impl TsrsServer {
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
       let _ = self.shared.runtime.set(handle);
     }
+    let mut changed_configs = if configuration_changed
+      || self.shared.snapshot.read().is_none()
+    {
+      self.shared.update_scopes(&snapshot)
+    } else {
+      Vec::new()
+    };
+    for (document, kind) in documents {
+      let Ok(path) = url_to_file_path(&uri_to_url(document.uri())) else {
+        continue;
+      };
+      let path = path.to_string_lossy().replace('\\', "/");
+      match kind {
+        ChangeKind::Opened => {
+          let module = snapshot.document_modules.primary_module(document);
+          if let Some(module) = module {
+            changed_configs.extend(
+              self.shared.add_root(&module.compiler_options_key, path),
+            );
+          }
+        }
+        ChangeKind::Closed => {
+          changed_configs.extend(self.shared.remove_root(&path));
+        }
+        ChangeKind::Modified => {}
+      }
+    }
     *self.shared.snapshot.write() = Some(snapshot);
+    if !changed_configs.is_empty() {
+      let _ = self.jobs.send(Message::ConfigsChanged(changed_configs));
+    }
     for (document, kind) in documents {
       let uri = document.uri().as_str().to_string();
       if !uri.starts_with("file:") {
