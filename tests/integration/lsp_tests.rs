@@ -6779,6 +6779,90 @@ fn lsp_tsrs_definition() {
 }
 
 #[test(timeout = 300)]
+fn lsp_tsrs_providers() {
+  let context = TestContextBuilder::new().use_temp_cwd().build();
+  let temp_dir = context.temp_dir();
+  temp_dir.write("deno.json", "{}");
+  temp_dir.write(
+    "dep.ts",
+    "export function greet(name: string): string {\n  return name;\n}\n",
+  );
+  let mut client = context
+    .new_lsp_command()
+    .env("DENO_UNSTABLE_TSRS_LSP", "1")
+    .build();
+  client.initialize_default();
+  let uri = url_to_uri(&temp_dir.url().join("file.ts").unwrap()).unwrap();
+  let dep_uri = url_to_uri(&temp_dir.url().join("dep.ts").unwrap()).unwrap();
+  client.did_open(json!({
+    "textDocument": {
+      "uri": uri,
+      "languageId": "typescript",
+      "version": 1,
+      "text": "import { greet } from \"./dep.ts\";\nfunction run() {\n  return greet(\"a\");\n}\nrun();\n",
+    },
+  }));
+  let mut request = |method: &str, params: Value| {
+    client.write_request(method, params).to_string()
+  };
+  let position = json!({ "line": 2, "character": 10 });
+  let res = request(
+    "textDocument/references",
+    json!({
+      "textDocument": { "uri": uri },
+      "position": position,
+      "context": { "includeDeclaration": true },
+    }),
+  );
+  assert!(res.contains(dep_uri.as_str()), "{res}");
+  assert!(res.contains(uri.as_str()), "{res}");
+  let res = request(
+    "textDocument/rename",
+    json!({
+      "textDocument": { "uri": uri },
+      "position": position,
+      "newName": "hello",
+    }),
+  );
+  assert!(res.contains("greet as hello"), "{res}");
+  let res = request(
+    "textDocument/documentSymbol",
+    json!({ "textDocument": { "uri": uri } }),
+  );
+  assert!(res.contains("\"run\""), "{res}");
+  let res = request(
+    "textDocument/signatureHelp",
+    json!({
+      "textDocument": { "uri": uri },
+      "position": { "line": 2, "character": 15 },
+      "context": { "triggerKind": 1, "isRetrigger": false },
+    }),
+  );
+  assert!(res.contains("greet(name: string): string"), "{res}");
+  let res = request(
+    "textDocument/documentHighlight",
+    json!({ "textDocument": { "uri": uri }, "position": position }),
+  );
+  assert!(res.contains("\"range\""), "{res}");
+  let res = request(
+    "textDocument/foldingRange",
+    json!({ "textDocument": { "uri": uri } }),
+  );
+  assert!(res.contains("startLine"), "{res}");
+  let res = request(
+    "textDocument/prepareCallHierarchy",
+    json!({ "textDocument": { "uri": uri }, "position": position }),
+  );
+  assert!(res.contains("\"greet\""), "{res}");
+  let res = request(
+    "textDocument/implementation",
+    json!({ "textDocument": { "uri": uri }, "position": position }),
+  );
+  assert!(res.contains(dep_uri.as_str()), "{res}");
+  client.shutdown();
+}
+
+#[test(timeout = 300)]
 fn lsp_jsr_prerelease_only_package() {
   let context = TestContextBuilder::for_jsr().use_temp_cwd().build();
   let temp_dir = context.temp_dir();

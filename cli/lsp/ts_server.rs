@@ -210,7 +210,9 @@ impl TsServer {
         }
         Ok(Some(locations.into_iter().collect()))
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server.provide_references(_module, position, context).await
+      }
     }
   }
 
@@ -288,7 +290,9 @@ impl TsServer {
         };
         Ok(response)
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server.provide_document_symbols(module).await
+      }
     }
   }
 
@@ -552,7 +556,9 @@ impl TsServer {
           })
           .transpose()
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server.provide_document_highlights(module, position).await
+      }
     }
   }
 
@@ -619,7 +625,9 @@ impl TsServer {
           anyhow!("Unable to convert type definition info: {:#}", err)
         })
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server.provide_type_definition(module, position).await
+      }
     }
   }
 
@@ -789,7 +797,9 @@ impl TsServer {
           anyhow!("Unable to convert implementation info: {:#}", err)
         })
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server.provide_implementations(_module, position).await
+      }
     }
   }
 
@@ -823,7 +833,9 @@ impl TsServer {
           Ok(None)
         }
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server.provide_folding_range(module).await
+      }
     }
   }
 
@@ -878,7 +890,11 @@ impl TsServer {
           .collect::<Result<Vec<_>, _>>()?;
         Ok(Some(incoming_calls))
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server
+          .provide_call_hierarchy_incoming_calls(_module, item.clone())
+          .await
+      }
     }
   }
 
@@ -912,7 +928,11 @@ impl TsServer {
           .collect::<Result<_, _>>()?;
         Ok(Some(outgoing_calls))
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server
+          .provide_call_hierarchy_outgoing_calls(module, item.clone())
+          .await
+      }
     }
   }
 
@@ -951,7 +971,11 @@ impl TsServer {
           })
           .transpose()
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server
+          .provide_prepare_call_hierarchy(module, position)
+          .await
+      }
     }
   }
 
@@ -1018,7 +1042,11 @@ impl TsServer {
           Ok(Some(workspace_edit))
         }
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server
+          .provide_rename(_module, position, new_name.to_string())
+          .await
+      }
     }
   }
 
@@ -1049,7 +1077,11 @@ impl TsServer {
         }
         Ok(Some(selection_ranges))
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server
+          .provide_selection_ranges(module, positions.to_vec())
+          .await
+      }
     }
   }
 
@@ -1160,7 +1192,11 @@ impl TsServer {
             anyhow!("Unable to convert signature help items: {:#}", err)
           })
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server
+          .provide_signature_help(module, position, context.cloned())
+          .await
+      }
     }
   }
 
@@ -1273,7 +1309,9 @@ impl TsServer {
           })
           .transpose()
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server.provide_inlay_hint(module, range).await
+      }
     }
   }
 

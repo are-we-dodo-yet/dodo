@@ -155,6 +155,7 @@ tsrs_contentmapper = { path = "../tsrs/crates/tsrs_contentmapper" }
 tsrs_core = { path = "../tsrs/crates/tsrs_core" }
 tsrs_diagnostics = { path = "../tsrs/crates/tsrs_diagnostics" }
 tsrs_execute = { path = "../tsrs/crates/tsrs_execute" }
+tsrs_ls = { path = "../tsrs/crates/tsrs_ls" }
 tsrs_lsproto = { path = "../tsrs/crates/tsrs_lsproto" }
 tsrs_module = { path = "../tsrs/crates/tsrs_module" }
 tsrs_project = { path = "../tsrs/crates/tsrs_project" }
