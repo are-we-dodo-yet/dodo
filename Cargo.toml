@@ -150,6 +150,18 @@ deno_graph = { version = "0.111.0", path = "./auxiliary/graph", default-features
 deno_lint = { version = "0.84.1", path = "./auxiliary/lint" }
 deno_media_type = { version = "0.4.0", path = "./auxiliary/media_type", features = ["module_specifier"] }
 
+tsrs_ast = { path = "../tsrs/crates/tsrs_ast" }
+tsrs_contentmapper = { path = "../tsrs/crates/tsrs_contentmapper" }
+tsrs_core = { path = "../tsrs/crates/tsrs_core" }
+tsrs_diagnostics = { path = "../tsrs/crates/tsrs_diagnostics" }
+tsrs_execute = { path = "../tsrs/crates/tsrs_execute" }
+tsrs_lsproto = { path = "../tsrs/crates/tsrs_lsproto" }
+tsrs_module = { path = "../tsrs/crates/tsrs_module" }
+tsrs_project = { path = "../tsrs/crates/tsrs_project" }
+tsrs_scanner = { path = "../tsrs/crates/tsrs_scanner" }
+tsrs_tsoptions = { path = "../tsrs/crates/tsrs_tsoptions" }
+tsrs_vfs = { path = "../tsrs/crates/tsrs_vfs" }
+
 # workspace libraries
 deno_bench_util = { version = "0.253.0", path = "./tests/bench_util" }
 deno_cache_dir = { version = "0.51.0", path = "./libs/cache_dir" }

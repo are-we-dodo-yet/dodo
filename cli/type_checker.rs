@@ -319,7 +319,7 @@ impl TypeChecker {
     let groups = self.group_roots_by_compiler_options(graph, lib)?;
     let mut missing_diagnostics = tsc::Diagnostics::default();
     let mut combined = FastInsecureHasher::new_deno_versioned();
-    combined.write_hashable(crate::tsc::native::TYPESCRIPT_VERSION);
+    combined.write_hashable(crate::tsc::native::typescript_version());
     let mut any_hash = false;
     for group in groups {
       let mut walker = GraphWalker::new(

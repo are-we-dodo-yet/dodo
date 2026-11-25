@@ -1,0 +1,685 @@
+// Copyright 2018-2026 the Deno authors. MIT license.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::Hash;
+use std::hash::Hasher;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::OnceLock;
+use std::sync::mpsc;
+use std::time::SystemTime;
+
+use dashmap::DashMap;
+use deno_ast::MediaType;
+use deno_core::anyhow::anyhow;
+use deno_core::error::AnyError;
+use deno_core::parking_lot::RwLock;
+use deno_core::serde::de::DeserializeOwned;
+use deno_core::serde_json;
+use deno_core::url::Url;
+use deno_path_util::url_from_file_path;
+use deno_path_util::url_to_file_path;
+use tower_lsp_server::ls_types as lsp;
+use tsrs_core::ModuleKind;
+use tsrs_core::P;
+use tsrs_core::ResolutionMode;
+use tsrs_core::alloc_str;
+use tsrs_core::context;
+use tsrs_core::context::Context;
+use tsrs_core::tspath;
+use tsrs_lsproto as lsproto;
+use tsrs_lsproto::Json;
+use tsrs_module::DiagAndArgs;
+use tsrs_module::ResolutionData;
+use tsrs_module::ResolvedModule;
+use tsrs_module::ResolvedProjectReference;
+use tsrs_module::ResolvedTypeReferenceDirective;
+use tsrs_module::Resolver;
+use tsrs_module::ResolverOptions;
+use tsrs_project::ModuleResolverFactory;
+use tsrs_project::session::Session;
+use tsrs_project::session::SessionInit;
+use tsrs_project::session::SessionOptions;
+use tsrs_project::session::new_session;
+use tsrs_tsoptions::ParseConfigHost;
+use tsrs_vfs::Entries;
+use tsrs_vfs::FS;
+use tsrs_vfs::FileInfo;
+use tsrs_vfs::FileMode;
+
+use super::documents::Document;
+use super::documents::DocumentModule;
+use super::language_server::StateSnapshot;
+use super::tsc::ChangeKind;
+
+const VIRTUAL_ROOT: &str = "/$deno";
+const REMOTE_ROOT: &str = "/$deno/remote/";
+const TYPES_ROOT: &str = "/$deno/types";
+const TYPES_PACKAGE_DIR: &str = "/$deno/types/deno";
+const TYPES_FILE: &str = "/$deno/types/deno/index.d.ts";
+const CONFIG_FILE: &str = "/$deno/tsconfig.json";
+const WORKER_STACK_SIZE: usize = 512 << 20;
+
+#[derive(Default)]
+struct Shared {
+  snapshot: RwLock<Option<Arc<StateSnapshot>>>,
+  remote_specifiers: DashMap<String, Url>,
+  deno_types: OnceLock<String>,
+  runtime: OnceLock<tokio::runtime::Handle>,
+}
+
+impl Shared {
+  fn deno_types(&self) -> &str {
+    self.deno_types.get_or_init(|| {
+      crate::tsc::tsconfig_gen::deno_types_text(false, false, &[])
+    })
+  }
+
+  fn path_for_specifier(
+    &self,
+    specifier: &Url,
+    media_type: MediaType,
+  ) -> Option<String> {
+    if specifier.scheme() == "file" {
+      let path = url_to_file_path(specifier).ok()?;
+      return Some(path.to_string_lossy().replace('\\', "/"));
+    }
+    let mut path = format!("{REMOTE_ROOT}{}/", specifier.scheme());
+    if let Some(host) = specifier.host_str() {
+      path.push_str(host);
+      if let Some(port) = specifier.port() {
+        path.push_str(&format!("_{port}"));
+      }
+    }
+    path.push_str(specifier.path());
+    if let Some(query) = specifier.query() {
+      let mut hasher = DefaultHasher::new();
+      query.hash(&mut hasher);
+      path.push_str(&format!("_{:x}", hasher.finish()));
+    }
+    if MediaType::from_path(Path::new(&path)) != media_type {
+      path.push_str(media_type.as_ts_extension());
+    }
+    self.remote_specifiers.insert(path.clone(), specifier.clone());
+    Some(path)
+  }
+
+  fn specifier_for_path(&self, path: &str) -> Option<Url> {
+    if path.starts_with(REMOTE_ROOT) {
+      return self.remote_specifiers.get(path).map(|s| s.clone());
+    }
+    if path.starts_with(VIRTUAL_ROOT) {
+      return None;
+    }
+    url_from_file_path(Path::new(path)).ok()
+  }
+
+  fn module_for_specifier(
+    &self,
+    specifier: &Url,
+  ) -> Option<Arc<DocumentModule>> {
+    let snapshot = self.snapshot.read().clone()?;
+    let _runtime = self.runtime.get().map(|handle| handle.enter());
+    snapshot
+      .document_modules
+      .module_for_specifier(specifier, None, None)
+  }
+
+  fn read_virtual(&self, path: &str) -> Option<String> {
+    if path == TYPES_FILE {
+      return Some(self.deno_types().to_string());
+    }
+    let specifier = self.remote_specifiers.get(path)?.clone();
+    let module = self.module_for_specifier(&specifier)?;
+    Some(module.text.to_string())
+  }
+
+  fn resolve(
+    &self,
+    module_name: &str,
+    referrer: &Url,
+    is_cjs: bool,
+  ) -> Option<P<ResolvedModule>> {
+    let snapshot = self.snapshot.read().clone()?;
+    let _runtime = self.runtime.get().map(|handle| handle.enter());
+    let referrer_module = snapshot
+      .document_modules
+      .module_for_specifier(referrer, None, None);
+    let (specifier, media_type) = snapshot
+      .document_modules
+      .resolve(
+        &[(is_cjs, module_name.to_string())],
+        referrer,
+        referrer_module.as_ref().and_then(|m| m.scope.as_deref()),
+        referrer_module.as_ref().map(|m| &m.compiler_options_key),
+      )
+      .into_iter()
+      .next()??;
+    let (specifier, media_type) = match snapshot.document_modules.module_for_specifier(
+      &specifier,
+      referrer_module.as_ref().and_then(|m| m.scope.as_deref()),
+      referrer_module.as_ref().map(|m| &m.compiler_options_key),
+    ) {
+      Some(module) => ((*module.specifier).clone(), module.media_type),
+      None => (specifier, media_type),
+    };
+    let media_type = match media_type {
+      MediaType::Unknown => return None,
+      MediaType::Css => MediaType::JavaScript,
+      media_type => media_type,
+    };
+    let path = self.path_for_specifier(&specifier, media_type)?;
+    Some(P::new(ResolvedModule {
+      extension: tspath::try_get_extension_from_path(&path),
+      is_external_library_import: path.contains("/node_modules/"),
+      resolved_file_name: alloc_str(&path),
+      is_custom_resolution: true,
+      ..Default::default()
+    }))
+  }
+}
+
+struct DenoFs {
+  shared: Arc<Shared>,
+  inner: Arc<dyn FS>,
+}
+
+fn is_virtual(path: &str) -> bool {
+  path == VIRTUAL_ROOT
+    || path
+      .strip_prefix(VIRTUAL_ROOT)
+      .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn is_virtual_directory(path: &str) -> bool {
+  let path = path.trim_end_matches('/');
+  path == VIRTUAL_ROOT
+    || path == TYPES_ROOT
+    || path == TYPES_PACKAGE_DIR
+    || (format!("{path}/").starts_with(REMOTE_ROOT)
+      && !path.rsplit('/').next().is_some_and(|name| name.contains('.')))
+}
+
+impl FS for DenoFs {
+  fn use_case_sensitive_file_names(&self) -> bool {
+    self.inner.use_case_sensitive_file_names()
+  }
+
+  fn file_exists(&self, path: &str) -> bool {
+    if is_virtual(path) {
+      return path == TYPES_FILE
+        || self.shared.remote_specifiers.contains_key(path);
+    }
+    self.inner.file_exists(path)
+  }
+
+  fn read_file(&self, path: &str) -> Option<String> {
+    if is_virtual(path) {
+      return self.shared.read_virtual(path);
+    }
+    self.inner.read_file(path)
+  }
+
+  fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
+    if is_virtual(path) {
+      return Err(format!("{path} is read-only"));
+    }
+    self.inner.write_file(path, data)
+  }
+
+  fn append_file(&self, path: &str, data: &str) -> Result<(), String> {
+    if is_virtual(path) {
+      return Err(format!("{path} is read-only"));
+    }
+    self.inner.append_file(path, data)
+  }
+
+  fn remove(&self, path: &str) -> Result<(), String> {
+    if is_virtual(path) {
+      return Err(format!("{path} is read-only"));
+    }
+    self.inner.remove(path)
+  }
+
+  fn chtimes(
+    &self,
+    path: &str,
+    a_time: SystemTime,
+    m_time: SystemTime,
+  ) -> Result<(), String> {
+    if is_virtual(path) {
+      return Err(format!("{path} is read-only"));
+    }
+    self.inner.chtimes(path, a_time, m_time)
+  }
+
+  fn directory_exists(&self, path: &str) -> bool {
+    if is_virtual(path) {
+      return is_virtual_directory(path);
+    }
+    self.inner.directory_exists(path)
+  }
+
+  fn get_accessible_entries(&self, path: &str) -> Entries {
+    if is_virtual(path) {
+      return match path.trim_end_matches('/') {
+        TYPES_ROOT => Entries {
+          directories: vec!["deno".to_string()],
+          ..Default::default()
+        },
+        TYPES_PACKAGE_DIR => Entries {
+          files: vec!["index.d.ts".to_string()],
+          ..Default::default()
+        },
+        _ => Entries::default(),
+      };
+    }
+    self.inner.get_accessible_entries(path)
+  }
+
+  fn stat(&self, path: &str) -> Option<FileInfo> {
+    if is_virtual(path) {
+      let name = path.rsplit('/').next().unwrap_or_default().to_string();
+      if self.file_exists(path) {
+        return Some(FileInfo {
+          name,
+          size: 0,
+          mode: FileMode::None,
+          mod_time: None,
+        });
+      }
+      if is_virtual_directory(path) {
+        return Some(FileInfo {
+          name,
+          size: 0,
+          mode: FileMode::Dir,
+          mod_time: None,
+        });
+      }
+      return None;
+    }
+    self.inner.stat(path)
+  }
+
+  fn realpath(&self, path: &str) -> String {
+    if is_virtual(path) {
+      return path.to_string();
+    }
+    self.inner.realpath(path)
+  }
+}
+
+struct DenoResolver {
+  shared: Arc<Shared>,
+  fallback: Box<dyn Resolver>,
+}
+
+impl DenoResolver {
+  fn resolve_from(
+    &self,
+    module_name: &str,
+    referrer_path: &str,
+    resolution_mode: ResolutionMode,
+  ) -> Option<P<ResolvedModule>> {
+    let referrer = self.shared.specifier_for_path(referrer_path)?;
+    self.shared.resolve(
+      module_name,
+      &referrer,
+      resolution_mode == ModuleKind::COMMON_JS,
+    )
+  }
+}
+
+impl Resolver for DenoResolver {
+  fn resolve_module_name(
+    &self,
+    module_name: &str,
+    containing_file: &str,
+    resolution_mode: ResolutionMode,
+    redirected_reference: Option<&dyn ResolvedProjectReference>,
+  ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
+    if let Some(resolved) =
+      self.resolve_from(module_name, containing_file, resolution_mode)
+    {
+      return Ok((resolved, Vec::new()));
+    }
+    self.fallback.resolve_module_name(
+      module_name,
+      containing_file,
+      resolution_mode,
+      redirected_reference,
+    )
+  }
+
+  fn resolve_module_name_from_directory(
+    &self,
+    module_name: &str,
+    containing_directory: &str,
+    resolution_mode: ResolutionMode,
+  ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
+    let referrer =
+      format!("{}/$deno$resolve.ts", containing_directory.trim_end_matches('/'));
+    if let Some(resolved) =
+      self.resolve_from(module_name, &referrer, resolution_mode)
+    {
+      return Ok((resolved, Vec::new()));
+    }
+    self.fallback.resolve_module_name_from_directory(
+      module_name,
+      containing_directory,
+      resolution_mode,
+    )
+  }
+
+  fn resolve_type_reference_directive(
+    &self,
+    type_reference_directive_name: &str,
+    containing_file: &str,
+    resolution_mode: ResolutionMode,
+    redirected_reference: Option<&dyn ResolvedProjectReference>,
+  ) -> (P<ResolvedTypeReferenceDirective>, Vec<DiagAndArgs>) {
+    self.fallback.resolve_type_reference_directive(
+      type_reference_directive_name,
+      containing_file,
+      resolution_mode,
+      redirected_reference,
+    )
+  }
+
+  fn get_resolution_data(&self) -> P<ResolutionData> {
+    self.fallback.get_resolution_data()
+  }
+}
+
+struct DenoResolverFactory {
+  shared: Arc<Shared>,
+}
+
+impl ModuleResolverFactory for DenoResolverFactory {
+  fn new_resolver(
+    &self,
+    _ctx: &Context,
+    options: ResolverOptions<'static>,
+  ) -> (Box<dyn Resolver>, Box<dyn FnOnce() + Send>) {
+    (
+      Box::new(DenoResolver {
+        shared: self.shared.clone(),
+        fallback: Box::new(tsrs_module::new_resolver(options)),
+      }),
+      Box::new(|| {}),
+    )
+  }
+}
+
+struct ConfigHost {
+  fs: Arc<dyn FS>,
+  cwd: String,
+}
+
+impl ParseConfigHost for ConfigHost {
+  fn fs(&self) -> &dyn FS {
+    &*self.fs
+  }
+
+  fn get_current_directory(&self) -> &str {
+    &self.cwd
+  }
+}
+
+type Job = Box<dyn FnOnce(&Arc<Session>, &Context) + Send>;
+
+enum Message {
+  Job(Job),
+  Invalidate,
+}
+
+pub struct TsrsServer {
+  shared: Arc<Shared>,
+  jobs: mpsc::Sender<Message>,
+}
+
+impl std::fmt::Debug for TsrsServer {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("TsrsServer").finish_non_exhaustive()
+  }
+}
+
+fn create_session(
+  shared: &Arc<Shared>,
+) -> (Arc<Session>, Context, Option<P<tsrs_core::CompilerOptions>>) {
+  let fs: Arc<dyn FS> = Arc::new(DenoFs {
+    shared: shared.clone(),
+    inner: Arc::new(tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())),
+  });
+  let cwd = std::env::current_dir()
+    .map(|p| tspath::normalize_path(&p.to_string_lossy()))
+    .unwrap_or_else(|_| "/".to_string());
+  let ctx = lsproto::with_client_capabilities(
+    &Context::background(),
+    Arc::new(lsproto::ResolvedClientCapabilities::default()),
+  );
+  let session = new_session(&SessionInit {
+    background_ctx: ctx.clone(),
+    options: Arc::new(SessionOptions {
+      current_directory: cwd.clone(),
+      default_library_path: tsrs_vfs::bundled::lib_path(),
+      position_encoding: lsproto::PositionEncodingKind::UTF16,
+      ..Default::default()
+    }),
+    fs: fs.clone(),
+    client: None,
+    logger: None,
+    npm_executor: None,
+    spawner: None,
+    content_mapper_logger: None,
+    parse_cache: None,
+    content_mapped_parse_cache: None,
+    module_resolver_factory: Some(Arc::new(DenoResolverFactory {
+      shared: shared.clone(),
+    })),
+  });
+
+  let mut compiler_options =
+    crate::tsc::tsconfig_gen::base_compiler_options();
+  compiler_options.insert("typeRoots".to_string(), serde_json::json!([TYPES_ROOT]));
+  let config_text = serde_json::json!({
+    "compilerOptions": compiler_options,
+    "files": [],
+  })
+  .to_string();
+  let (config, _) = tsrs_tsoptions::parse_config_file_text_to_json(
+    CONFIG_FILE,
+    tspath::Path::from(CONFIG_FILE),
+    &config_text,
+  );
+  let parsed = tsrs_tsoptions::parse_json_config_file_content(
+    config,
+    &ConfigHost { fs, cwd },
+    VIRTUAL_ROOT,
+    None,
+    CONFIG_FILE,
+    &[],
+    None,
+  );
+  let compiler_options = parsed.compiler_options();
+  session
+    .did_change_compiler_options_for_inferred_projects(&ctx, compiler_options);
+  (session, ctx, compiler_options)
+}
+
+fn convert<T: DeserializeOwned>(value: &impl Json) -> Result<T, AnyError> {
+  let text = tsrs_core::json::marshal(&value.to_json())
+    .map_err(|e| anyhow!("failed to encode language service response: {e}"))?;
+  Ok(serde_json::from_str(&text)?)
+}
+
+fn language_kind(uri: &str) -> lsproto::LanguageKind {
+  match MediaType::from_str(uri) {
+    MediaType::JavaScript | MediaType::Mjs | MediaType::Cjs => {
+      lsproto::LanguageKind::JAVA_SCRIPT
+    }
+    MediaType::Jsx => lsproto::LanguageKind::JAVA_SCRIPT_REACT,
+    MediaType::Tsx => lsproto::LanguageKind::TYPE_SCRIPT_REACT,
+    _ => lsproto::LanguageKind::TYPE_SCRIPT,
+  }
+}
+
+impl TsrsServer {
+  pub fn new() -> Self {
+    let shared = Arc::new(Shared::default());
+    let (jobs, rx) = mpsc::channel::<Message>();
+    let worker_shared = shared.clone();
+    std::thread::Builder::new()
+      .name("tsrs".to_string())
+      .stack_size(WORKER_STACK_SIZE)
+      .spawn(move || {
+        let mut state = None;
+        for message in rx {
+          let (session, ctx, _) =
+            state.get_or_insert_with(|| create_session(&worker_shared));
+          let job = match message {
+            Message::Job(job) => job,
+            Message::Invalidate => {
+              session.did_change_module_resolution(ctx);
+              continue;
+            }
+          };
+          let request_ctx = tsrs_project::with_checker_data_lease(ctx);
+          let lease = tsrs_project::enter_checker_data_lease(&request_ctx);
+          job(session, &request_ctx);
+          drop(lease);
+        }
+      })
+      .unwrap();
+    Self { shared, jobs }
+  }
+
+  async fn run<R: Send + 'static>(
+    &self,
+    f: impl FnOnce(&Arc<Session>, &Context) -> R + Send + 'static,
+  ) -> Result<R, AnyError> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    self
+      .jobs
+      .send(Message::Job(Box::new(move |session, ctx| {
+        let _ = tx.send(f(session, ctx));
+      })))
+      .map_err(|_| anyhow!("the tsrs worker has stopped"))?;
+    rx.await.map_err(|_| anyhow!("the tsrs worker has stopped"))
+  }
+
+  pub fn project_changed(
+    &self,
+    documents: &[(Document, ChangeKind)],
+    configuration_changed: bool,
+    snapshot: Arc<StateSnapshot>,
+  ) {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+      let _ = self.shared.runtime.set(handle);
+    }
+    *self.shared.snapshot.write() = Some(snapshot);
+    for (document, kind) in documents {
+      let uri = document.uri().as_str().to_string();
+      if !uri.starts_with("file:") {
+        continue;
+      }
+      let uri = lsproto::DocumentUri(uri);
+      let job: Job = match (kind, document.open()) {
+        (ChangeKind::Opened, Some(open)) => {
+          let (version, text) = (open.version, open.text.to_string());
+          Box::new(move |session, ctx| {
+            let kind = language_kind(&uri.0);
+            session.did_open_file(ctx, uri, version, text, kind);
+          })
+        }
+        (ChangeKind::Modified, Some(open)) => {
+          let (version, text) = (open.version, open.text.to_string());
+          Box::new(move |session, ctx| {
+            session.did_change_file(
+              ctx,
+              uri,
+              version,
+              vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                whole_document: Some(
+                  lsproto::TextDocumentContentChangeWholeDocument { text },
+                ),
+                ..Default::default()
+              }],
+            );
+          })
+        }
+        (ChangeKind::Closed, _) => Box::new(move |session, ctx| {
+          session.did_close_file(ctx, uri);
+        }),
+        _ => continue,
+      };
+      let _ = self.jobs.send(Message::Job(job));
+    }
+    if configuration_changed || documents.is_empty() {
+      let _ = self.jobs.send(Message::Invalidate);
+    }
+  }
+
+  pub async fn provide_diagnostics(
+    &self,
+    module: &DocumentModule,
+  ) -> Result<Vec<lsp::Diagnostic>, AnyError> {
+    let uri = module.uri.as_str().to_string();
+    if !uri.starts_with("file:") || module.open_data.is_none() {
+      return Ok(Vec::new());
+    }
+    let uri = lsproto::DocumentUri(uri);
+    self
+      .run(move |session, ctx| {
+        let language_service = session
+          .get_language_service(ctx, &uri)
+          .map_err(|e| anyhow!("{}", e.message))?;
+        let ctx = context::with_checker_lifetime(
+          ctx,
+          context::CheckerLifetime::Diagnostics,
+        );
+        let response = language_service
+          .provide_diagnostics(&ctx, &uri)
+          .map_err(|e| anyhow!("{}", e.message))?;
+        let Some(report) = response.full_document_diagnostic_report else {
+          return Ok(Vec::new());
+        };
+        report.items.iter().map(convert).collect()
+      })
+      .await?
+  }
+
+  pub async fn provide_hover(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+  ) -> Result<Option<lsp::Hover>, AnyError> {
+    let uri = module.uri.as_str().to_string();
+    if !uri.starts_with("file:") || module.open_data.is_none() {
+      return Ok(None);
+    }
+    let uri = lsproto::DocumentUri(uri);
+    self
+      .run(move |session, ctx| {
+        let language_service = session
+          .get_language_service(ctx, &uri)
+          .map_err(|e| anyhow!("{}", e.message))?;
+        let response = language_service
+          .provide_hover(
+            ctx,
+            &lsproto::HoverParams {
+              text_document: lsproto::TextDocumentIdentifier { uri },
+              position: lsproto::Position {
+                line: position.line,
+                character: position.character,
+              },
+              work_done_token: None,
+              verbosity_level: None,
+            },
+          )
+          .map_err(|e| anyhow!("{}", e.message))?;
+        convert(&response)
+      })
+      .await?
+  }
+}

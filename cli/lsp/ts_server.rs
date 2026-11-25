@@ -31,21 +31,27 @@ use crate::lsp::performance::Performance;
 use crate::lsp::refactor;
 use crate::lsp::tsc::TsJsServer;
 use crate::lsp::tsc::file_text_changes_to_workspace_edit;
+use crate::lsp::tsrs::TsrsServer;
 use crate::lsp::urls::uri_to_url;
 
 #[derive(Debug)]
 pub enum TsServer {
   Js(TsJsServer),
+  Tsrs(TsrsServer),
 }
 
 impl TsServer {
   pub fn new(performance: Arc<Performance>) -> Self {
+    if std::env::var_os("DENO_UNSTABLE_TSRS_LSP").is_some() {
+      return Self::Tsrs(TsrsServer::new());
+    }
     Self::Js(TsJsServer::new(performance))
   }
 
   pub fn is_started(&self) -> bool {
     match self {
       Self::Js(ts_server) => ts_server.is_started(),
+      Self::Tsrs(_) => true,
     }
   }
 
@@ -86,6 +92,9 @@ impl TsServer {
           new_notebook_keys,
         );
       }
+      Self::Tsrs(ts_server) => {
+        ts_server.project_changed(documents, configuration_changed, snapshot)
+      }
     }
   }
 
@@ -107,6 +116,7 @@ impl TsServer {
           )
           .await
       }
+      Self::Tsrs(_) => Ok(Vec::new()),
     }
   }
 
@@ -141,6 +151,7 @@ impl TsServer {
           &snapshot.document_modules,
         ))
       }
+      Self::Tsrs(ts_server) => ts_server.provide_diagnostics(module).await,
     }
   }
 
@@ -199,6 +210,7 @@ impl TsServer {
         }
         Ok(Some(locations.into_iter().collect()))
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -237,6 +249,7 @@ impl TsServer {
           Ok(Some(code_lenses))
         }
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -275,6 +288,7 @@ impl TsServer {
         };
         Ok(response)
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -292,6 +306,9 @@ impl TsServer {
           .get_quick_info(snapshot.clone(), module, position, token)
           .await?;
         Ok(quick_info.map(|qi| qi.to_hover(module, &snapshot)))
+      }
+      Self::Tsrs(ts_server) => {
+        ts_server.provide_hover(module, position).await
       }
     }
   }
@@ -318,6 +335,7 @@ impl TsServer {
           })
         }))
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -499,6 +517,7 @@ impl TsServer {
 
         Ok(Some(actions))
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -533,6 +552,7 @@ impl TsServer {
           })
           .transpose()
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -564,6 +584,7 @@ impl TsServer {
         )
         .map_err(|err| anyhow!("Unable to convert definition info: {:#}", err))
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -596,6 +617,7 @@ impl TsServer {
           anyhow!("Unable to convert type definition info: {:#}", err)
         })
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -652,6 +674,7 @@ impl TsServer {
           })
           .transpose()
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -705,6 +728,7 @@ impl TsServer {
           }
         }
       }
+      Self::Tsrs(_) => Ok(item),
     }
   }
 
@@ -763,6 +787,7 @@ impl TsServer {
           anyhow!("Unable to convert implementation info: {:#}", err)
         })
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -796,6 +821,7 @@ impl TsServer {
           Ok(None)
         }
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -850,6 +876,7 @@ impl TsServer {
           .collect::<Result<Vec<_>, _>>()?;
         Ok(Some(incoming_calls))
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -883,6 +910,7 @@ impl TsServer {
           .collect::<Result<_, _>>()?;
         Ok(Some(outgoing_calls))
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -921,6 +949,7 @@ impl TsServer {
           })
           .transpose()
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -987,6 +1016,7 @@ impl TsServer {
           Ok(Some(workspace_edit))
         }
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -1017,6 +1047,7 @@ impl TsServer {
         }
         Ok(Some(selection_ranges))
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -1038,6 +1069,7 @@ impl TsServer {
           )
           .await?
           .to_semantic_tokens(&module.line_index, token),
+        Self::Tsrs(_) => Ok(lsp::SemanticTokens::default()),
       })
       .await?
       .clone();
@@ -1075,6 +1107,7 @@ impl TsServer {
         )
         .await?
         .to_semantic_tokens(&module.line_index, token)?,
+      Self::Tsrs(_) => lsp::SemanticTokens::default(),
     };
     if semantic_tokens.data.is_empty() {
       Ok(None)
@@ -1125,6 +1158,7 @@ impl TsServer {
             anyhow!("Unable to convert signature help items: {:#}", err)
           })
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -1194,6 +1228,7 @@ impl TsServer {
           token,
         )
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -1236,6 +1271,7 @@ impl TsServer {
           })
           .transpose()
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 
@@ -1305,6 +1341,7 @@ impl TsServer {
         };
         Ok(symbol_information)
       }
+      Self::Tsrs(_) => Ok(None),
     }
   }
 }

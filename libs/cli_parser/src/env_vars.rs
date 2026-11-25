@@ -132,8 +132,8 @@ pub static ENV_VARS: &[EnvVar] = &[
     example: None,
   },
   EnvVar {
-    name: "DENO_TSC_BIN",
-    description: "Path to a prebuilt native TypeScript compiler (tsc/tsgo) for `deno check` to use instead of downloading the pinned one.",
+    name: "DENO_UNSTABLE_TSRS_LSP",
+    description: "Use the embedded native TypeScript language service in the language server.",
     example: None,
   },
   EnvVar {
