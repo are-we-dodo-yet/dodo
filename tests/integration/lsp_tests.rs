@@ -6863,6 +6863,41 @@ fn lsp_tsrs_providers() {
 }
 
 #[test(timeout = 300)]
+fn lsp_tsrs_completion() {
+  let context = TestContextBuilder::new().use_temp_cwd().build();
+  let temp_dir = context.temp_dir();
+  temp_dir.write("deno.json", "{}");
+  let mut client = context
+    .new_lsp_command()
+    .env("DENO_UNSTABLE_TSRS_LSP", "1")
+    .build();
+  client.initialize_default();
+  let uri = url_to_uri(&temp_dir.url().join("file.ts").unwrap()).unwrap();
+  client.did_open(json!({
+    "textDocument": {
+      "uri": uri,
+      "languageId": "typescript",
+      "version": 1,
+      "text": "const s = \"a\";\ns.toUp\n",
+    },
+  }));
+  let list = client.get_completion_list(
+    uri.as_str(),
+    (1, 6),
+    json!({ "triggerKind": 1 }),
+  );
+  let item = list
+    .items
+    .iter()
+    .find(|item| item.label == "toUpperCase")
+    .unwrap_or_else(|| panic!("{:#?}", list.items.iter().map(|i| &i.label).collect::<Vec<_>>()));
+  let res = client.write_request("completionItem/resolve", json!(item));
+  let resolved = res.to_string();
+  assert!(resolved.contains("toUpperCase(): string"), "{resolved}");
+  client.shutdown();
+}
+
+#[test(timeout = 300)]
 fn lsp_jsr_prerelease_only_package() {
   let context = TestContextBuilder::for_jsr().use_temp_cwd().build();
   let temp_dir = context.temp_dir();
