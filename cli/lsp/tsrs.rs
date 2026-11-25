@@ -70,6 +70,7 @@ const DOM_TYPES_PACKAGE_DIR: &str = "/$deno/types-dom/deno";
 const DOM_TYPES_FILE: &str = "/$deno/types-dom/deno/index.d.ts";
 const CONFIG_FILE: &str = "/$deno/tsconfig.json";
 const WORKER_STACK_SIZE: usize = 512 << 20;
+const NEEDS_AUTO_IMPORTS: &str = "completion list needs auto imports";
 
 #[derive(Clone)]
 struct Scope {
@@ -1063,6 +1064,16 @@ impl TsrsServer {
         report
           .items
           .iter()
+          .filter(|item| {
+            let code = item
+              .code
+              .as_ref()
+              .and_then(|code| code.integer)
+              .unwrap_or_default();
+            code != 6053
+              && !crate::tsc::IGNORED_DIAGNOSTIC_CODES
+                .contains(&(code.max(0) as u64))
+          })
           .map(|item| {
             let mut diagnostic: lsp::Diagnostic = convert(&shared, item)?;
             diagnostic.source = Some("deno-ts".to_string());
@@ -1081,7 +1092,7 @@ impl TsrsServer {
   where
     J: Json + 'static,
     R: DeserializeOwned + Default + Send + 'static,
-    F: FnOnce(
+    F: Fn(
         &Shared,
         &tsrs_ls::LanguageService,
         &Context,
@@ -1099,7 +1110,19 @@ impl TsrsServer {
         let language_service = session
           .get_language_service(ctx, &uri)
           .map_err(|e| anyhow!("{}", e.message))?;
-        let response = f(&shared, &language_service, ctx, &uri)?;
+        let response = match f(&shared, &language_service, ctx, &uri) {
+          Err(err) if err.to_string() == NEEDS_AUTO_IMPORTS => {
+            let language_service = session
+              .get_language_service_with_auto_imports(
+                ctx,
+                &session.snapshot(),
+                &uri,
+              )
+              .map_err(|e| anyhow!("{}", e.message))?;
+            f(&shared, &language_service, ctx, &uri)?
+          }
+          response => response?,
+        };
         convert(&shared, &response)
       })
       .await?
@@ -1130,6 +1153,7 @@ impl TsrsServer {
     let mut response: serde_json::Value = self
       .call(module, move |shared, ls, ctx, uri| {
         let context = context
+          .as_ref()
           .map(|context| shared.params(serde_json::to_value(context)?))
           .transpose()?;
         ls.provide_completion(ctx, uri, pos(position), context.as_ref())
@@ -1170,7 +1194,7 @@ impl TsrsServer {
     let resolved: Option<lsp::CompletionItem> = self
       .call(module, move |shared, ls, ctx, _| {
         let item: lsproto::CompletionItem =
-          shared.params(serde_json::to_value(item)?)?;
+          shared.params(serde_json::to_value(&item)?)?;
         let data = item.data.clone();
         ls.resolve_completion_item(ctx, item, data.as_ref())
           .map_err(ls_error)
@@ -1324,6 +1348,7 @@ impl TsrsServer {
     self
       .call(module, move |shared, ls, ctx, uri| {
         let context = context
+          .as_ref()
           .map(|context| shared.params(serde_json::to_value(context)?))
           .transpose()?;
         ls.provide_signature_help(ctx, uri, pos(position), context.as_ref())
@@ -1386,7 +1411,7 @@ impl TsrsServer {
   ) -> Result<Option<Vec<lsp::CallHierarchyIncomingCall>>, AnyError> {
     self
       .call(module, move |shared, ls, ctx, _| {
-        let item = shared.params(serde_json::to_value(item)?)?;
+        let item = shared.params(serde_json::to_value(&item)?)?;
         ls.provide_call_hierarchy_incoming_calls(ctx, &item, None)
           .map_err(ls_error)
       })
@@ -1400,7 +1425,7 @@ impl TsrsServer {
   ) -> Result<Option<Vec<lsp::CallHierarchyOutgoingCall>>, AnyError> {
     self
       .call(module, move |shared, ls, ctx, _| {
-        let item = shared.params(serde_json::to_value(item)?)?;
+        let item = shared.params(serde_json::to_value(&item)?)?;
         ls.provide_call_hierarchy_outgoing_calls(ctx, &item)
           .map_err(ls_error)
       })
