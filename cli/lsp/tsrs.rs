@@ -1063,7 +1063,11 @@ impl TsrsServer {
         report
           .items
           .iter()
-          .map(|item| convert(&shared, item))
+          .map(|item| {
+            let mut diagnostic: lsp::Diagnostic = convert(&shared, item)?;
+            diagnostic.source = Some("deno-ts".to_string());
+            Ok(diagnostic)
+          })
           .collect()
       })
       .await?
@@ -1173,6 +1177,30 @@ impl TsrsServer {
       })
       .await?;
     Ok(resolved.unwrap_or(original))
+  }
+
+  pub async fn provide_code_actions(
+    &self,
+    module: &DocumentModule,
+    range: lsp::Range,
+    mut context: lsp::CodeActionContext,
+  ) -> Result<Option<lsp::CodeActionResponse>, AnyError> {
+    context
+      .diagnostics
+      .retain(|d| d.source.as_deref() == Some("deno-ts"));
+    for diagnostic in &mut context.diagnostics {
+      diagnostic.source = Some("ts".to_string());
+    }
+    self
+      .call(module, move |shared, ls, ctx, uri| {
+        let params = shared.params(serde_json::json!({
+          "textDocument": { "uri": uri.0 },
+          "range": range,
+          "context": context,
+        }))?;
+        ls.provide_code_actions(ctx, &params).map_err(ls_error)
+      })
+      .await
   }
 
   pub async fn provide_definition(

@@ -151,7 +151,20 @@ impl TsServer {
           &snapshot.document_modules,
         ))
       }
-      Self::Tsrs(ts_server) => ts_server.provide_diagnostics(module).await,
+      Self::Tsrs(ts_server) => {
+        let mut diagnostics = ts_server.provide_diagnostics(module).await?;
+        let suggestion_actions_enabled = snapshot
+          .config
+          .language_settings_for_specifier(&module.specifier)
+          .is_none_or(|s| s.suggestion_actions.enabled);
+        if !suggestion_actions_enabled {
+          diagnostics.retain(|d| {
+            d.severity != Some(lsp::DiagnosticSeverity::HINT)
+              || d.tags.as_ref().is_some_and(|tags| !tags.is_empty())
+          });
+        }
+        Ok(diagnostics)
+      }
     }
   }
 
@@ -521,7 +534,11 @@ impl TsServer {
 
         Ok(Some(actions))
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server
+          .provide_code_actions(module, range, context.clone())
+          .await
+      }
     }
   }
 
