@@ -93,7 +93,13 @@ impl State {
   fn path_for_specifier(&self, specifier: &str, extension: Option<&str>) -> String {
     let mut path = match ModuleSpecifier::parse(specifier) {
       Ok(url) if url.scheme() == "file" => match url_to_file_path(&url) {
-        Ok(path) => path.to_string_lossy().replace('\\', "/"),
+        Ok(path) => {
+          let mut path = path.to_string_lossy().replace('\\', "/");
+          if let Some(fragment) = url.fragment() {
+            path.push_str(&format!("${fragment}"));
+          }
+          path
+        }
         Err(_) => format!("{REMOTE_ROOT}file{}", url.path()),
       },
       Ok(url) => {
