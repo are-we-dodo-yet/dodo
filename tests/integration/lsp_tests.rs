@@ -6721,6 +6721,64 @@ fn lsp_tsrs_scoped_options() {
 }
 
 #[test(timeout = 300)]
+fn lsp_tsrs_definition() {
+  let context = TestContextBuilder::for_jsr().use_temp_cwd().build();
+  let temp_dir = context.temp_dir();
+  temp_dir.write("deno.json", "{}");
+  let mut client = context
+    .new_lsp_command()
+    .env("DENO_UNSTABLE_TSRS_LSP", "1")
+    .build();
+  client.initialize_default();
+  let uri = url_to_uri(&temp_dir.url().join("file.ts").unwrap()).unwrap();
+  client.did_open(json!({
+    "textDocument": {
+      "uri": uri,
+      "languageId": "typescript",
+      "version": 1,
+      "text": "import { add } from \"jsr:@denotest/add@1\";\nconsole.log(Deno.args, add(1, 2));\nconst p: Promise<number> = Promise.resolve(1);\n",
+    },
+  }));
+  client.cache_specifier(temp_dir.url().join("file.ts").unwrap());
+  client.read_diagnostics();
+  let mut definition = |line: u32, character: u32| {
+    let res = client.write_request(
+      "textDocument/definition",
+      json!({
+        "textDocument": { "uri": uri },
+        "position": { "line": line, "character": character }
+      }),
+    );
+    res.to_string()
+  };
+  let add = definition(1, 25);
+  assert!(add.contains("deno:/http/127.0.0.1"), "{add}");
+  assert!(add.contains("/@denotest/add/1.0.0/mod.ts"), "{add}");
+  let args = definition(1, 18);
+  assert!(args.contains("deno:/asset/lib.deno.ns.d.ts"), "{args}");
+  let promise = definition(2, 9);
+  assert!(promise.contains("deno:/asset/lib.es"), "{promise}");
+  let add = serde_json::from_str::<Value>(&add).unwrap();
+  let location = if add.is_array() { &add[0] } else { &add };
+  let remote_uri = location
+    .get("targetUri")
+    .or_else(|| location.get("uri"))
+    .and_then(|uri| uri.as_str())
+    .unwrap_or_else(|| panic!("{add}"))
+    .to_string();
+  let res = client.write_request(
+    "textDocument/hover",
+    json!({
+      "textDocument": { "uri": remote_uri },
+      "position": { "line": 0, "character": 17 }
+    }),
+  );
+  let hover = res.to_string();
+  assert!(hover.contains("add(a: number, b: number): number"), "{hover}");
+  client.shutdown();
+}
+
+#[test(timeout = 300)]
 fn lsp_jsr_prerelease_only_package() {
   let context = TestContextBuilder::for_jsr().use_temp_cwd().build();
   let temp_dir = context.temp_dir();

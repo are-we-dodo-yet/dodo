@@ -57,26 +57,30 @@ pub use self::diagnostics::Diagnostics;
 pub use self::diagnostics::Position;
 pub use self::js::TscConstants;
 
+pub const DENO_TYPES_LIBS: &[&str] = &[
+  "deno.ns",
+  "deno.console",
+  "deno.url",
+  "deno.web",
+  "deno.fetch",
+  "deno.webgpu",
+  "deno.websocket",
+  "deno.webstorage",
+  "deno.canvas",
+  "deno.crypto",
+  "deno.broadcast_channel",
+  "deno.net",
+  "deno.shared_globals",
+  "deno.cache",
+  "esnext.temporal",
+  "deno.window",
+  "deno.unstable",
+];
+
+pub const DENO_NS_TYPES_LIBS: &[&str] = &["deno.ns", "deno.net"];
+
 pub fn get_types_declaration_file_text() -> String {
-  concat_lib_texts(&[
-    "deno.ns",
-    "deno.console",
-    "deno.url",
-    "deno.web",
-    "deno.fetch",
-    "deno.webgpu",
-    "deno.websocket",
-    "deno.webstorage",
-    "deno.canvas",
-    "deno.crypto",
-    "deno.broadcast_channel",
-    "deno.net",
-    "deno.shared_globals",
-    "deno.cache",
-    "esnext.temporal",
-    "deno.window",
-    "deno.unstable",
-  ])
+  concat_lib_texts(DENO_TYPES_LIBS)
 }
 
 /// The `Deno` namespace only, without Deno's web-platform globals (`fetch`,
@@ -84,7 +88,7 @@ pub fn get_types_declaration_file_text() -> String {
 /// lib those globals come from `dom` instead, and including Deno's copies too
 /// collides. Mirrors the userland `"lib": ["deno.ns", "dom"]` pattern.
 pub fn get_deno_ns_declaration_file_text() -> String {
-  concat_lib_texts(&["deno.ns", "deno.net"])
+  concat_lib_texts(DENO_NS_TYPES_LIBS)
 }
 
 fn concat_lib_texts(lib_names: &[&str]) -> String {

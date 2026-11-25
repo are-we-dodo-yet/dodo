@@ -42,7 +42,7 @@ pub enum TsServer {
 
 impl TsServer {
   pub fn new(performance: Arc<Performance>) -> Self {
-    if std::env::var_os("DENO_UNSTABLE_TSRS_LSP").is_some() {
+    if super::tsrs::is_enabled() {
       return Self::Tsrs(TsrsServer::new());
     }
     Self::Js(TsJsServer::new(performance))
@@ -584,7 +584,9 @@ impl TsServer {
         )
         .map_err(|err| anyhow!("Unable to convert definition info: {:#}", err))
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server.provide_definition(module, position).await
+      }
     }
   }
 
