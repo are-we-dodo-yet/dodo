@@ -810,9 +810,21 @@ fn create_session(
   let cwd = std::env::current_dir()
     .map(|p| tspath::normalize_path(&p.to_string_lossy()))
     .unwrap_or_else(|_| "/".to_string());
+  let client_capabilities = shared
+    .snapshot
+    .read()
+    .as_ref()
+    .and_then(|snapshot| {
+      serde_json::to_value(&*snapshot.config.client_capabilities).ok()
+    })
+    .and_then(|value| {
+      shared.params::<lsproto::ClientCapabilities>(value).ok()
+    })
+    .map(|capabilities| capabilities.resolve())
+    .unwrap_or_default();
   let ctx = lsproto::with_client_capabilities(
     &Context::background(),
-    Arc::new(lsproto::ResolvedClientCapabilities::default()),
+    Arc::new(client_capabilities),
   );
   let session = new_session(&SessionInit {
     background_ctx: ctx.clone(),
@@ -1103,6 +1115,64 @@ impl TsrsServer {
         ls.provide_hover(ctx, &params).map_err(ls_error)
       })
       .await
+  }
+
+  pub async fn provide_completion(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+    context: Option<lsp::CompletionContext>,
+  ) -> Result<Option<lsp::CompletionResponse>, AnyError> {
+    let mut response: serde_json::Value = self
+      .call(module, move |shared, ls, ctx, uri| {
+        let context = context
+          .map(|context| shared.params(serde_json::to_value(context)?))
+          .transpose()?;
+        ls.provide_completion(ctx, uri, pos(position), context.as_ref())
+          .map_err(ls_error)
+      })
+      .await?;
+    let items = match &mut response {
+      serde_json::Value::Array(items) => Some(items),
+      serde_json::Value::Object(list) => {
+        list.get_mut("items").and_then(|items| items.as_array_mut())
+      }
+      _ => None,
+    };
+    for item in items.into_iter().flatten() {
+      let Some(data) = item.get_mut("data") else {
+        continue;
+      };
+      *data = serde_json::to_value(
+        super::completions::CompletionItemData::Tsrs(
+          super::completions::TsrsCompletionItemData {
+            uri: module.uri.as_ref().clone(),
+            data: data.take(),
+          },
+        ),
+      )?;
+    }
+    Ok(serde_json::from_value(response)?)
+  }
+
+  pub async fn resolve_completion_item(
+    &self,
+    module: &DocumentModule,
+    mut item: lsp::CompletionItem,
+    data: serde_json::Value,
+  ) -> Result<lsp::CompletionItem, AnyError> {
+    item.data = Some(data);
+    let original = item.clone();
+    let resolved: Option<lsp::CompletionItem> = self
+      .call(module, move |shared, ls, ctx, _| {
+        let item: lsproto::CompletionItem =
+          shared.params(serde_json::to_value(item)?)?;
+        let data = item.data.clone();
+        ls.resolve_completion_item(ctx, item, data.as_ref())
+          .map_err(ls_error)
+      })
+      .await?;
+    Ok(resolved.unwrap_or(original))
   }
 
   pub async fn provide_definition(

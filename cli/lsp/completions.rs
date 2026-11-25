@@ -63,6 +63,14 @@ pub(crate) const IMPORT_COMMIT_CHARS: &[&str] = &["\"", "'"];
 pub enum CompletionItemData {
   Documentation(DocumentationCompletionItemData),
   TsJs(tsc::TsJsCompletionItemData),
+  Tsrs(TsrsCompletionItemData),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TsrsCompletionItemData {
+  pub uri: lsp::Uri,
+  pub data: deno_core::serde_json::Value,
 }
 
 /// The set of LSP services used to compute import completions.

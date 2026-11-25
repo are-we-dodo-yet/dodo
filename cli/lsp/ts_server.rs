@@ -684,7 +684,11 @@ impl TsServer {
           })
           .transpose()
       }
-      Self::Tsrs(_) => Ok(None),
+      Self::Tsrs(ts_server) => {
+        ts_server
+          .provide_completion(module, position, context.cloned())
+          .await
+      }
     }
   }
 
@@ -738,7 +742,14 @@ impl TsServer {
           }
         }
       }
-      Self::Tsrs(_) => Ok(item),
+      Self::Tsrs(ts_server) => {
+        let CompletionItemData::Tsrs(data) = data else {
+          return Ok(item);
+        };
+        ts_server
+          .resolve_completion_item(module, item, data.data)
+          .await
+      }
     }
   }
 
