@@ -1,0 +1,20 @@
+# Copyright 2018-2026 the Deno authors. MIT license.
+
+[package]
+name = "serde_v8_utilities"
+version = "0.28.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[features]
+default = ["v8"]
+jsc = ["v8/jsc"]
+quickjs = ["v8/quickjs"]
+system_jsc = ["v8/system_jsc"]
+v8 = ["v8/v8"]
+
+[dependencies]
+v8.workspace = true

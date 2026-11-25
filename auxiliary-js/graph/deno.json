@@ -1,0 +1,26 @@
+{
+  "name": "@deno/graph",
+  "version": "0.0.0",
+  "exports": {
+    ".": "./mod.ts",
+    "./loader": "./loader.ts",
+    "./types": "./types.ts"
+  },
+  "tasks": {
+    "build": "deno run -A wasmbuild --no-default-features --project deno_graph_wasm",
+    "build:npm": "deno run -A _build_npm.ts",
+    "test": "deno test --allow-read --allow-net"
+  },
+  "exclude": [
+    "npm",
+    "target",
+    "tests/ecosystem/jsr_mirror"
+  ],
+  "imports": {
+    "@std/assert": "jsr:@std/assert@1",
+    "@std/async": "jsr:@std/async@^1.0.14",
+    "@std/fmt": "jsr:@std/fmt@^1.0.8",
+    "@std/path": "jsr:@std/path@1",
+    "wasmbuild": "npm:@dodoland/wasmbuild@0.1.0"
+  }
+}

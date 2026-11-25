@@ -1,0 +1,33 @@
+# Copyright 2018-2026 the Deno authors. MIT license.
+
+[package]
+name = "dcore"
+version = "0.1.0"
+authors.workspace = true
+default-run = "dcore"
+edition.workspace = true
+license.workspace = true
+publish = false
+readme = "README.md"
+repository.workspace = true
+description = "A simple binary that builds on deno_core"
+
+[[bin]]
+name = "dcore"
+
+[build-dependencies]
+deno_core_testing.workspace = true
+
+# TODO(bartlomieju): dedup with workspace dependencies
+[dependencies]
+anyhow.workspace = true
+deno_core.workspace = true
+deno_core_testing.workspace = true
+fastwebsockets = { workspace = true, features = ["upgrade", "unstable-split"] }
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["full"] }
+hyper-util = { workspace = true, features = ["tokio", "server", "server-auto"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio.workspace = true
+uuid = { workspace = true, features = ["v4"] }

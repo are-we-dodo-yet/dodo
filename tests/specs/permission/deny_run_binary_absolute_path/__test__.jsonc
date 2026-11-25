@@ -1,0 +1,4 @@
+{
+  "args": "run --allow-run --deny-run=deno --allow-read main.ts",
+  "output": "main.out"
+}

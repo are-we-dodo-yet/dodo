@@ -1,0 +1,4 @@
+{
+  "args": "run --allow-run=curl main.ts",
+  "output": "main.out"
+}

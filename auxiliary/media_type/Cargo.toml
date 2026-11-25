@@ -1,0 +1,29 @@
+[package]
+name = "deno_media_type"
+version = "0.4.0"
+authors = ["the Deno authors"]
+documentation = "https://docs.rs/deno_media_type"
+edition = "2021"
+homepage = "https://deno.land/"
+license = "MIT"
+repository = "https://github.com/denoland/deno_media_type"
+description = "Media type used in Deno"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["module_specifier"]
+decoding = ["encoding_rs"]
+data_url = ["dep:data-url", "url"]
+module_specifier = ["dep:data-url", "url"]
+
+[dependencies]
+data-url = { workspace = true, optional = true }
+encoding_rs = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive", "rc"] }
+url = { workspace = true, optional = true }
+
+[dev-dependencies]
+pretty_assertions.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
