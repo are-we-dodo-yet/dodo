@@ -54,7 +54,6 @@ use super::documents::Document;
 use super::documents::DocumentModule;
 use super::documents::remote_or_asset_url_to_uri;
 use super::language_server::StateSnapshot;
-use super::tsc::ChangeKind;
 use super::urls::uri_to_url;
 
 const VIRTUAL_ROOT: &str = "/$deno";
@@ -103,12 +102,15 @@ struct Shared {
   runtime: OnceLock<tokio::runtime::Handle>,
 }
 
-pub fn is_enabled() -> bool {
-  std::env::var_os("DENO_UNSTABLE_TSRS_LSP").is_some()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+  Opened,
+  Modified,
+  Closed,
 }
 
 pub fn bundled_lib_text(name: &str) -> Option<&'static str> {
-  if !is_enabled() || name.starts_with("lib.deno.") {
+  if name.starts_with("lib.deno.") {
     return None;
   }
   let text = tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())
@@ -1247,6 +1249,30 @@ impl TsrsServer {
       })
       .await?;
     Ok(resolved.unwrap_or(original))
+  }
+
+  pub async fn get_ambient_modules(
+    &self,
+    module: &DocumentModule,
+  ) -> Result<Vec<String>, AnyError> {
+    let Some(uri) = self.shared.document_uri(module) else {
+      return Ok(Vec::new());
+    };
+    self
+      .run(move |session, ctx| {
+        let language_service = session
+          .get_language_service(ctx, &uri)
+          .map_err(|e| anyhow!("{}", e.message))?;
+        let mut checker = language_service.get_program().get_type_checker(ctx);
+        Ok(
+          checker
+            .get_ambient_modules()
+            .iter()
+            .map(|symbol| symbol.name().trim_matches('"').to_string())
+            .collect(),
+        )
+      })
+      .await?
   }
 
   pub async fn provide_code_actions(

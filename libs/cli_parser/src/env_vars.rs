@@ -132,11 +132,6 @@ pub static ENV_VARS: &[EnvVar] = &[
     example: None,
   },
   EnvVar {
-    name: "DENO_UNSTABLE_TSRS_LSP",
-    description: "Use the embedded native TypeScript language service in the language server.",
-    example: None,
-  },
-  EnvVar {
     name: "DENO_USE_CGROUPS",
     description: "Use cgroups to determine V8 memory limit.",
     example: None,

@@ -32,7 +32,6 @@ mod testing;
 mod text;
 mod trace;
 mod ts_server;
-mod tsc;
 mod tsrs;
 mod urls;
 

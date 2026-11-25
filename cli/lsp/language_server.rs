@@ -56,10 +56,7 @@ use tower_lsp_server::jsonrpc::Result as LspResult;
 use tower_lsp_server::ls_types::request::*;
 use tower_lsp_server::ls_types::*;
 
-use super::analysis::CodeActionData;
 use super::analysis::TsResponseImportMapper;
-use super::analysis::fix_ts_import_changes;
-use super::analysis::ts_changes_to_edit;
 use super::cache::LspCache;
 use super::capabilities;
 use super::capabilities::INFERRED_TYPE_CODE_ACTION_KIND;
@@ -95,7 +92,7 @@ use super::test_code_actions::collect_test_code_actions;
 use super::testing;
 use super::text;
 use super::ts_server::TsServer;
-use super::tsc::ChangeKind;
+use super::tsrs::ChangeKind;
 use super::urls::uri_to_file_path;
 use super::urls::uri_to_url;
 use super::urls::url_to_uri;
@@ -644,7 +641,7 @@ impl Inner {
       }),
     );
     let config = Config::default();
-    let ts_server = Arc::new(TsServer::new(performance.clone()));
+    let ts_server = Arc::new(TsServer::new());
     let initial_cwd = resolve_cwd(None).unwrap().into_owned();
 
     Self {
@@ -786,10 +783,6 @@ impl Inner {
             .into()
           })
         });
-    if let TsServer::Js(ts_server) = self.ts_server.as_ref() {
-      ts_server
-        .set_tracing_enabled(tracing.as_ref().is_some_and(|t| t.enabled()));
-    }
     self._tracing = tracing.and_then(|conf| {
       if !conf.enabled() {
         return None;
@@ -1034,10 +1027,6 @@ impl Inner {
       );
       diagnostics_server.start();
       self.diagnostics_server = Some(diagnostics_server);
-    }
-    if let TsServer::Js(ts_server) = self.ts_server.as_ref() {
-      ts_server
-        .set_inspector_server_addr(self.config.internal_inspect().to_address());
     }
 
     self.update_tracing();
@@ -1766,9 +1755,6 @@ impl Inner {
       project_changes.extend(server_doc_changes);
       self.project_changed(project_changes, ProjectScopesChange::None);
 
-      if let TsServer::Js(ts_server) = self.ts_server.as_ref() {
-        ts_server.cleanup_semantic_cache(self.snapshot()).await;
-      }
       self.send_diagnostics_update();
       if !self.is_using_push_based_diagnostics()
         && self.config.diagnostic_refresh_capable()
@@ -1809,9 +1795,6 @@ impl Inner {
       // bump the project version, refresh diagnostics, and clear stale TSC
       // script caches so dependents pick up the new state.
       self.project_changed(server_doc_changes, ProjectScopesChange::None);
-      if let TsServer::Js(ts_server) = self.ts_server.as_ref() {
-        ts_server.cleanup_semantic_cache(self.snapshot()).await;
-      }
       self.send_diagnostics_update();
       if !self.is_using_push_based_diagnostics()
         && self.config.diagnostic_refresh_capable()
@@ -1846,7 +1829,7 @@ impl Inner {
     };
     let response = self
       .ts_server
-      .provide_document_symbols(&module, self.snapshot(), token)
+      .provide_document_symbols(&module)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -2089,8 +2072,6 @@ impl Inner {
         .provide_hover(
           &module,
           params.text_document_position_params.position,
-          self.snapshot(),
-          token,
         )
         .await
         .map_err(|err| {
@@ -2230,7 +2211,7 @@ impl Inner {
       let snapshot = self.snapshot();
       let response = self
         .ts_server
-        .provide_inferred_type(&module, params.range.start, snapshot, token)
+        .provide_inferred_type(&module, params.range.start)
         .await
         .map_err(|err| {
           if token.is_cancelled() {
@@ -2415,11 +2396,6 @@ impl Inner {
         &module,
         params.range,
         &params.context,
-        file_diagnostics,
-        !deno_actions.is_empty(),
-        self,
-        self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -2455,180 +2431,8 @@ impl Inner {
     params: CodeAction,
     token: &CancellationToken,
   ) -> LspResult<CodeAction> {
-    let mark = self
-      .performance
-      .mark_with_args("lsp.code_action_resolve", &params);
-    let TsServer::Js(ts_server) = self.ts_server.as_ref() else {
-      return Ok(params);
-    };
-    let (Some(kind), Some(data)) = (params.kind.clone(), params.data.clone())
-    else {
-      return Ok(params);
-    };
-    let result = if kind.as_str().starts_with(CodeActionKind::QUICKFIX.as_str())
-    {
-      let code_action_data: CodeActionData =
-        from_value(data).map_err(|err| {
-          error!("Unable to decode code action data: {:#}", err);
-          LspError::invalid_params("The CodeAction's data is invalid.")
-        })?;
-      let Some(document) = self.get_document(
-        &code_action_data.uri,
-        Enabled::Filter,
-        Exists::Enforce,
-        Diagnosable::Filter,
-      )?
-      else {
-        return Ok(params);
-      };
-      let Some(module) = self.get_primary_module(&document)? else {
-        return Ok(params);
-      };
-      let snapshot = self.snapshot();
-      let combined_code_actions = ts_server
-        .get_combined_code_fix(
-          snapshot.clone(),
-          &module,
-          &code_action_data.fix_id,
-          token,
-        )
-        .await
-        .map_err(|err| {
-          if token.is_cancelled() {
-            LspError::request_cancelled()
-          } else {
-            error!("Unable to get combined fix from TypeScript: {:#}", err);
-            LspError::internal_error()
-          }
-        })?;
-      if combined_code_actions.commands.is_some() {
-        error!("Deno does not support code actions with commands.");
-        return Err(LspError::invalid_request());
-      }
-
-      let changes = if code_action_data.fix_id == "fixMissingImport" {
-        fix_ts_import_changes(
-          &combined_code_actions.changes,
-          &module,
-          self,
-          token,
-        )
-        .map_err(|err| {
-          if token.is_cancelled() {
-            LspError::request_cancelled()
-          } else {
-            error!("Unable to fix import changes: {:#}", err);
-            LspError::internal_error()
-          }
-        })?
-      } else {
-        combined_code_actions.changes
-      };
-      let mut code_action = params;
-      code_action.edit =
-        ts_changes_to_edit(&changes, &module, self).map_err(|err| {
-          error!("Unable to convert changes to edits: {:#}", err);
-          LspError::internal_error()
-        })?;
-      code_action
-    } else if let Some(kind_suffix) = kind
-      .as_str()
-      .strip_prefix(CodeActionKind::REFACTOR.as_str())
-    {
-      let mut code_action = params;
-      let action_data: refactor::RefactorCodeActionData = from_value(data)
-        .map_err(|err| {
-          error!("Unable to decode code action data: {:#}", err);
-          LspError::invalid_params("The CodeAction's data is invalid.")
-        })?;
-      let Some(document) = self.get_document(
-        &action_data.uri,
-        Enabled::Filter,
-        Exists::Enforce,
-        Diagnosable::Filter,
-      )?
-      else {
-        return Ok(code_action);
-      };
-      let Some(module) = self.get_primary_module(&document)? else {
-        return Ok(code_action);
-      };
-      let snapshot = self.snapshot();
-      let refactor_edit_info = ts_server
-        .get_edits_for_refactor(
-          snapshot.clone(),
-          &module,
-          module.line_index.offset_tsc(action_data.range.start)?
-            ..module.line_index.offset_tsc(action_data.range.end)?,
-          action_data.refactor_name.clone(),
-          action_data.action_name.clone(),
-          token,
-        )
-        .await
-        .map_err(|err| {
-          if token.is_cancelled() {
-            LspError::request_cancelled()
-          } else {
-            error!(
-              "Unable to get refactor edit info from TypeScript: {:#}",
-              err
-            );
-            LspError::invalid_request()
-          }
-        });
-      match refactor_edit_info {
-        Ok(mut refactor_edit_info) => {
-          if kind_suffix == ".rewrite.function.returnType"
-            || kind_suffix == ".move.newFile"
-          {
-            refactor_edit_info.edits = fix_ts_import_changes(
-              &refactor_edit_info.edits,
-              &module,
-              self,
-              token,
-            )
-            .map_err(|err| {
-              if token.is_cancelled() {
-                LspError::request_cancelled()
-              } else {
-                error!("Unable to fix import changes: {:#}", err);
-                LspError::internal_error()
-              }
-            })?
-          }
-          code_action.command =
-            refactor_edit_info.to_rename_command(&module, &snapshot);
-          code_action.edit = refactor_edit_info
-            .to_workspace_edit(&module, &snapshot, token)
-            .map_err(|err| {
-              if token.is_cancelled() {
-                LspError::request_cancelled()
-              } else {
-                lsp_warn!("Unable to convert refactor edit info: {:#}", err);
-                LspError::internal_error()
-              }
-            })?;
-        }
-        Err(err) => {
-          if token.is_cancelled() {
-            return Err(LspError::request_cancelled());
-          } else {
-            lsp_warn!(
-              "Unable to get refactor edit info from TypeScript: {:#}\nCode action data: {:#}",
-              err,
-              json!(&action_data)
-            );
-          }
-        }
-      }
-      code_action
-    } else {
-      // The code action doesn't need to be resolved
-      params
-    };
-
-    self.performance.measure(mark);
-    Ok(result)
+    let _ = token;
+    Ok(params)
   }
 
   pub fn get_ts_response_import_mapper(
@@ -2639,10 +2443,6 @@ impl Inner {
       &self.document_modules,
       module.scope.clone(),
       &self.resolver,
-      match self.ts_server.as_ref() {
-        TsServer::Js(ts_server) => ts_server.specifier_map.clone(),
-        TsServer::Tsrs(_) => Default::default(),
-      },
     )
   }
 
@@ -2693,7 +2493,7 @@ impl Inner {
     }
     let ts_code_lenses = self
       .ts_server
-      .provide_code_lenses(&module, &settings.code_lens, self.snapshot(), token)
+      .provide_code_lenses(&module)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -2726,22 +2526,8 @@ impl Inner {
     let mark = self
       .performance
       .mark_with_args("lsp.code_lens_resolve", &code_lens);
-    let result = if code_lens.data.is_some() {
-      code_lens::resolve_code_lens(code_lens, self, token)
-        .await
-        .map_err(|err| {
-          if token.is_cancelled() {
-            LspError::request_cancelled()
-          } else {
-            error!("Unable to get resolved code lens: {:#}", err);
-            LspError::internal_error()
-          }
-        })
-    } else {
-      Err(LspError::invalid_params(
-        "Code lens is missing the \"data\" property.",
-      ))
-    };
+    let _ = token;
+    let result = Ok(code_lens);
     self.performance.measure(mark);
     result
   }
@@ -2772,8 +2558,6 @@ impl Inner {
       .provide_document_highlights(
         &module,
         params.text_document_position_params.position,
-        self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -2813,12 +2597,9 @@ impl Inner {
     let locations = self
       .ts_server
       .provide_references(
-        &document,
         &module,
         params.text_document_position.position,
         params.context,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -2859,8 +2640,6 @@ impl Inner {
       .provide_definition(
         &module,
         params.text_document_position_params.position,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -2901,8 +2680,6 @@ impl Inner {
       .provide_type_definition(
         &module,
         params.text_document_position_params.position,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -2994,9 +2771,6 @@ impl Inner {
           &module,
           params.text_document_position.position,
           params.context.as_ref(),
-          self,
-          self.snapshot(),
-          token,
         )
         .await
         .map_err(|err| {
@@ -3039,7 +2813,6 @@ impl Inner {
           ..params
         });
       }
-      CompletionItemData::TsJs(data) => &data.uri,
       CompletionItemData::Tsrs(data) => &data.uri,
     };
     let Some(document) = self.get_document(
@@ -3056,7 +2829,7 @@ impl Inner {
     };
     let item = self
       .ts_server
-      .resolve_completion_item(&module, params, data, self.snapshot(), token)
+      .resolve_completion_item(&module, params, data)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3237,11 +3010,8 @@ impl Inner {
     let implementations = self
       .ts_server
       .provide_implementations(
-        &document,
         &module,
         params.text_document_position_params.position,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3279,7 +3049,7 @@ impl Inner {
     };
     let folding_ranges = self
       .ts_server
-      .provide_folding_range(&module, self.snapshot(), token)
+      .provide_folding_range(&module)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3317,11 +3087,8 @@ impl Inner {
     let incoming_calls = self
       .ts_server
       .provide_call_hierarchy_incoming_calls(
-        &document,
         &module,
         &params.item,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3362,8 +3129,6 @@ impl Inner {
       .provide_call_hierarchy_outgoing_calls(
         &module,
         &params.item,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3404,8 +3169,6 @@ impl Inner {
       .provide_prepare_call_hierarchy(
         &module,
         params.text_document_position_params.position,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3442,13 +3205,9 @@ impl Inner {
     let workspace_edit = self
       .ts_server
       .provide_rename(
-        &document,
         &module,
         params.text_document_position.position,
         &params.new_name,
-        self,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3489,8 +3248,6 @@ impl Inner {
       .provide_selection_ranges(
         &module,
         &params.positions,
-        self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3528,7 +3285,7 @@ impl Inner {
     };
     let result = self
       .ts_server
-      .provide_semantic_tokens_full(&module, self.snapshot(), token)
+      .provide_semantic_tokens_full(&module)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3568,8 +3325,6 @@ impl Inner {
       .provide_semantic_tokens_range(
         &module,
         params.range,
-        self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3614,8 +3369,6 @@ impl Inner {
         &module,
         params.text_document_position_params.position,
         params.context.as_ref(),
-        self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3636,12 +3389,9 @@ impl Inner {
     params: RenameFilesParams,
     token: &CancellationToken,
   ) -> LspResult<Option<WorkspaceEdit>> {
-    if !self.ts_server.is_started() {
-      return Ok(None);
-    }
     self
       .ts_server
-      .provide_will_rename_files(&params.files, self, self.snapshot(), token)
+      .provide_will_rename_files(&params.files)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3662,13 +3412,10 @@ impl Inner {
     params: WorkspaceSymbolParams,
     token: &CancellationToken,
   ) -> LspResult<Option<Vec<SymbolInformation>>> {
-    if !self.ts_server.is_started() {
-      return Ok(None);
-    }
     let mark = self.performance.mark_with_args("lsp.symbol", &params);
     let symbol_information = self
       .ts_server
-      .provide_workspace_symbol(&params.query, &self.snapshot(), token)
+      .provide_workspace_symbol(&params.query)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -4478,9 +4225,6 @@ impl Inner {
     self.resolver.did_cache();
     self.refresh_dep_info();
     self.project_changed(vec![], ProjectScopesChange::Config);
-    if let TsServer::Js(ts_server) = self.ts_server.as_ref() {
-      ts_server.cleanup_semantic_cache(self.snapshot()).await;
-    }
     self.send_diagnostics_update();
     if !self.is_using_push_based_diagnostics()
       && self.config.diagnostic_refresh_capable()
@@ -4637,7 +4381,7 @@ impl Inner {
     }
     let inlay_hints = self
       .ts_server
-      .provide_inlay_hint(&module, params.range, &self.snapshot(), token)
+      .provide_inlay_hint(&module, params.range)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -4808,7 +4552,7 @@ impl Inner {
     let snapshot = self.snapshot();
     let response = self
       .ts_server
-      .provide_inferred_type(&module, params.position, snapshot, token)
+      .provide_inferred_type(&module, params.position)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
