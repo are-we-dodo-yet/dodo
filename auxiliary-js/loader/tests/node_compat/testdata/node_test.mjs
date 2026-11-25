@@ -5,12 +5,12 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import {
-  Workspace,
   Loader,
-  ResolutionMode,
-  RequestedModuleType,
   MediaType,
+  RequestedModuleType,
+  ResolutionMode,
   ResolveError,
+  Workspace,
 } from "../../../src/mod.ts";
 
 const configPath = fileURLToPath(new URL("deno.json", import.meta.url));
@@ -95,11 +95,17 @@ await test("load returns transpiled TypeScript", async () => {
 await test("load returns source map for transpiled TypeScript", async () => {
   const response = await loader.load(mainTsUrl, RequestedModuleType.Default);
   assert.strictEqual(response.kind, "module");
-  assert.ok(response.sourceMap instanceof Uint8Array, "sourceMap should be Uint8Array");
+  assert.ok(
+    response.sourceMap instanceof Uint8Array,
+    "sourceMap should be Uint8Array",
+  );
   const sm = JSON.parse(new TextDecoder().decode(response.sourceMap));
   assert.strictEqual(sm.version, 3);
   assert.ok(Array.isArray(sm.sources), "sources should be an array");
-  assert.ok(sm.sources[0].includes("main.ts"), "source should reference main.ts");
+  assert.ok(
+    sm.sources[0].includes("main.ts"),
+    "source should reference main.ts",
+  );
 });
 
 await test("load node: specifier returns external", async () => {
