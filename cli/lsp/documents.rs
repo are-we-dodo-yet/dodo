@@ -56,8 +56,7 @@ use super::resolver::SingleReferrerGraphResolver;
 use super::testing::TestCollector;
 use super::testing::TestModule;
 use super::text::LineIndex;
-use super::tsc::ChangeKind;
-use super::tsc::NavigationTree;
+use super::tsrs::ChangeKind;
 use super::urls::normalize_uri;
 use super::urls::uri_is_file_like;
 use super::urls::uri_is_in_memory;
@@ -960,7 +959,6 @@ pub struct DocumentModule {
   pub resolution_mode: ResolutionMode,
   pub dependencies: Arc<IndexMap<String, deno_graph::Dependency>>,
   pub types_dependency: Option<Arc<TypesDependency>>,
-  pub navigation_tree: tokio::sync::OnceCell<Arc<NavigationTree>>,
   pub semantic_tokens_full: tokio::sync::OnceCell<lsp::SemanticTokens>,
   /// Cached lint diagnostics. These only depend on this module's own contents
   /// (not on other files), so they can be computed once per module instance
@@ -1045,7 +1043,6 @@ impl DocumentModule {
       resolution_mode,
       dependencies,
       types_dependency,
-      navigation_tree: Default::default(),
       semantic_tokens_full: Default::default(),
       lint_diagnostics: Default::default(),
       doc_diagnostics: Default::default(),
