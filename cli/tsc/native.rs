@@ -132,11 +132,12 @@ fn run_native_tsc_sync(
     let diagnostics = diagnostics.clone();
     let project_root = project_root.to_path_buf();
     Box::new(move |d| {
-      diagnostics.lock().unwrap().push(convert_diagnostic(
-        &d,
-        &project_root,
-        &remote_map,
-      ));
+      diagnostics
+        .lock()
+        .unwrap()
+        .push(convert_diagnostic(&d, &|path| {
+          remap_path(path, &project_root, &remote_map)
+        }));
     })
   };
   let sys: &'static CheckSys = Box::leak(Box::new(CheckSys {
@@ -192,10 +193,9 @@ fn flatten_message(d: &tsrs_ast::Diagnostic, level: usize, out: &mut String) {
   }
 }
 
-fn convert_diagnostic(
+pub fn convert_diagnostic(
   d: &tsrs_ast::Diagnostic,
-  project_root: &Path,
-  remote_map: &HashMap<String, String>,
+  file_name_for_path: &dyn Fn(&str) -> String,
 ) -> Diagnostic {
   let mut message_text = String::new();
   flatten_message(d, 0, &mut message_text);
@@ -225,7 +225,7 @@ fn convert_diagnostic(
           .to_string(),
       );
     }
-    file_name = Some(remap_path(file.file_name(), project_root, remote_map));
+    file_name = Some(file_name_for_path(file.file_name()));
     start = Some(Position {
       line: start_line as u64,
       character: start_char as u64,

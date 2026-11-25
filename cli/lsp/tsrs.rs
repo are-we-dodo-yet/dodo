@@ -56,15 +56,15 @@ use super::documents::remote_or_asset_url_to_uri;
 use super::language_server::StateSnapshot;
 use super::urls::uri_to_url;
 
-const VIRTUAL_ROOT: &str = "/$deno";
+pub const VIRTUAL_ROOT: &str = "/$deno";
 const REMOTE_ROOT: &str = "/$deno/remote/";
-const TYPES_ROOT: &str = "/$deno/types";
+pub const TYPES_ROOT: &str = "/$deno/types";
 const TYPES_PACKAGE_DIR: &str = "/$deno/types/deno";
 const TYPES_FILE: &str = "/$deno/types/deno/index.d.ts";
 const TYPES_LIB_PREFIX: &str = "/$deno/types/deno/lib.";
 const BUNDLED_LIB_PREFIX: &str = "bundled:///libs/";
 const ASSET_PREFIX: &str = "asset:///";
-const DOM_TYPES_ROOT: &str = "/$deno/types-dom";
+pub const DOM_TYPES_ROOT: &str = "/$deno/types-dom";
 const DOM_TYPES_PACKAGE_DIR: &str = "/$deno/types-dom/deno";
 const DOM_TYPES_FILE: &str = "/$deno/types-dom/deno/index.d.ts";
 const CONFIG_FILE: &str = "/$deno/tsconfig.json";
@@ -118,8 +118,37 @@ pub fn bundled_lib_text(name: &str) -> Option<&'static str> {
   Some(Box::leak(text.into_boxed_str()))
 }
 
-fn types_index_text(libs: &[&str]) -> String {
+pub fn read_virtual_types(path: &str) -> Option<String> {
+  if path == TYPES_FILE {
+    return Some(types_index_text(crate::tsc::DENO_TYPES_LIBS, true));
+  }
+  if path == DOM_TYPES_FILE {
+    return Some(types_index_text(crate::tsc::DENO_NS_TYPES_LIBS, false));
+  }
+  types_lib_text(path)
+}
+
+pub fn virtual_types_entries(path: &str) -> Entries {
+  match path.trim_end_matches('/') {
+    TYPES_ROOT | DOM_TYPES_ROOT => Entries {
+      directories: vec!["deno".to_string()],
+      ..Default::default()
+    },
+    TYPES_PACKAGE_DIR | DOM_TYPES_PACKAGE_DIR => Entries {
+      files: vec!["index.d.ts".to_string()],
+      ..Default::default()
+    },
+    _ => Entries::default(),
+  }
+}
+
+fn types_index_text(libs: &[&str], with_node: bool) -> String {
   let mut text = String::new();
+  if with_node {
+    text.push_str(&format!(
+      "/// <reference path=\"{TYPES_LIB_PREFIX}node.d.ts\" />\n"
+    ));
+  }
   for lib in libs {
     if *lib == "esnext.temporal" {
       continue;
@@ -157,7 +186,7 @@ fn types_lib_text(path: &str) -> Option<String> {
   )
 }
 
-fn lib_has_dom(compiler_options: &serde_json::Value) -> bool {
+pub fn lib_has_dom(compiler_options: &serde_json::Value) -> bool {
   compiler_options
     .get("lib")
     .and_then(|lib| lib.as_array())
@@ -467,14 +496,8 @@ impl Shared {
   }
 
   fn read_virtual(&self, path: &str) -> Option<String> {
-    if path == TYPES_FILE {
-      return Some(types_index_text(crate::tsc::DENO_TYPES_LIBS));
-    }
-    if path == DOM_TYPES_FILE {
-      return Some(types_index_text(crate::tsc::DENO_NS_TYPES_LIBS));
-    }
-    if path.starts_with(TYPES_LIB_PREFIX) {
-      return types_lib_text(path);
+    if let Some(text) = read_virtual_types(path) {
+      return Some(text);
     }
     if !is_virtual(path) {
       return self.scopes.read().get(path).map(|config| config.text());
@@ -490,8 +513,7 @@ impl Shared {
       || path
         .strip_prefix("/$deno/types/deno/")
         .is_some_and(|name| {
-          name.starts_with("lib.")
-            && crate::tsc::LAZILY_LOADED_STATIC_ASSETS.contains_key(name)
+          crate::tsc::LAZILY_LOADED_STATIC_ASSETS.contains_key(name)
         })
       || self.remote_specifiers.contains_key(path)
       || (!is_virtual(path) && self.scopes.read().contains_key(path))
@@ -558,20 +580,23 @@ struct DenoFs {
   inner: Arc<dyn FS>,
 }
 
-fn is_virtual(path: &str) -> bool {
+pub fn is_virtual(path: &str) -> bool {
   path == VIRTUAL_ROOT
     || path
       .strip_prefix(VIRTUAL_ROOT)
       .is_some_and(|rest| rest.starts_with('/'))
 }
 
-fn is_virtual_directory(path: &str) -> bool {
+pub fn is_virtual_directory(path: &str) -> bool {
   let path = path.trim_end_matches('/');
   path == VIRTUAL_ROOT
     || path == TYPES_ROOT
     || path == TYPES_PACKAGE_DIR
     || path == DOM_TYPES_ROOT
     || path == DOM_TYPES_PACKAGE_DIR
+    || path.strip_prefix("/$deno/types/deno/").is_some_and(|name| {
+      !name.rsplit('/').next().is_some_and(|name| name.contains('.'))
+    })
     || (format!("{path}/").starts_with(REMOTE_ROOT)
       && !path.rsplit('/').next().is_some_and(|name| name.contains('.')))
 }
@@ -637,17 +662,7 @@ impl FS for DenoFs {
 
   fn get_accessible_entries(&self, path: &str) -> Entries {
     if self.shared.is_virtual(path) {
-      return match path.trim_end_matches('/') {
-        TYPES_ROOT | DOM_TYPES_ROOT => Entries {
-          directories: vec!["deno".to_string()],
-          ..Default::default()
-        },
-        TYPES_PACKAGE_DIR | DOM_TYPES_PACKAGE_DIR => Entries {
-          files: vec!["index.d.ts".to_string()],
-          ..Default::default()
-        },
-        _ => Entries::default(),
-      };
+      return virtual_types_entries(path);
     }
     self.inner.get_accessible_entries(path)
   }

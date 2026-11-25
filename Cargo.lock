@@ -2309,6 +2309,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "tsrs_ast",
+ "tsrs_compiler",
  "tsrs_contentmapper",
  "tsrs_core",
  "tsrs_diagnostics",
