@@ -3040,6 +3040,7 @@ impl Inner {
         });
       }
       CompletionItemData::TsJs(data) => &data.uri,
+      CompletionItemData::Tsrs(data) => &data.uri,
     };
     let Some(document) = self.get_document(
       uri,
