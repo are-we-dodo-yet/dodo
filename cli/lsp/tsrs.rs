@@ -295,8 +295,7 @@ impl Shared {
 
   fn is_virtual(&self, path: &str) -> bool {
     is_virtual(path)
-      || (path.ends_with("/tsconfig.json")
-        && self.scopes.read().contains_key(path))
+      || (path.ends_with(".json") && self.scopes.read().contains_key(path))
   }
 
   fn scope_for_config(&self, config_path: &str) -> Option<Scope> {
@@ -312,19 +311,34 @@ impl Shared {
     let mut next = HashMap::new();
     let mut changed = Vec::new();
     for (key, data) in snapshot.compiler_options_resolver.entries() {
-      let CompilerOptionsKey::WorkspaceConfig(Some(dir)) = key else {
-        continue;
+      let config_path = match key {
+        CompilerOptionsKey::WorkspaceConfig(Some(dir)) => {
+          let Ok(dir_path) = url_to_file_path(dir) else {
+            continue;
+          };
+          format!(
+            "{}/tsconfig.json",
+            dir_path
+              .to_string_lossy()
+              .replace('\\', "/")
+              .trim_end_matches('/')
+          )
+        }
+        CompilerOptionsKey::TsConfig(_) => {
+          let Some(path) = data
+            .workspace_dir_or_source_url
+            .as_ref()
+            .and_then(|url| url_to_file_path(url).ok())
+          else {
+            continue;
+          };
+          path.to_string_lossy().replace('\\', "/")
+        }
+        CompilerOptionsKey::WorkspaceConfig(None) => continue,
       };
-      let Ok(dir_path) = url_to_file_path(dir) else {
+      if !config_path.ends_with(".json") {
         continue;
-      };
-      let config_path = format!(
-        "{}/tsconfig.json",
-        dir_path
-          .to_string_lossy()
-          .replace('\\', "/")
-          .trim_end_matches('/')
-      );
+      }
       let mut compiler_options =
         crate::tsc::tsconfig_gen::base_compiler_options();
       crate::tsc::tsconfig_gen::merge_deno_options(
@@ -358,7 +372,15 @@ impl Shared {
             key: key.clone(),
           },
           compiler_options,
-          roots: previous.map(|previous| previous.roots).unwrap_or_default(),
+          roots: previous
+            .map(|previous| previous.roots)
+            .unwrap_or_default()
+            .into_iter()
+            .chain(data.ts_config_roots.iter().filter_map(|url| {
+              let path = url_to_file_path(url).ok()?;
+              Some(path.to_string_lossy().replace('\\', "/"))
+            }))
+            .collect(),
         },
       );
     }
@@ -782,6 +804,23 @@ impl ParseConfigHost for ConfigHost {
   }
 }
 
+fn user_preferences(
+  shared: &Shared,
+) -> Option<tsrs_ls::lsutil::UserPreferences> {
+  let snapshot = shared.snapshot.read().clone()?;
+  let settings = snapshot.config.workspace_settings();
+  let items = serde_json::json!({
+    "typescript": settings.typescript,
+    "javascript": settings.javascript,
+  });
+  let tsrs_core::json::Value::Object(items) =
+    tsrs_core::json::unmarshal(&items.to_string()).ok()?
+  else {
+    return None;
+  };
+  Some(tsrs_ls::lsutil::parse_user_preferences(&items))
+}
+
 type Job = Box<dyn FnOnce(&Arc<Session>, &Context) + Send>;
 
 enum Message {
@@ -847,6 +886,10 @@ fn create_session(
       shared: shared.clone(),
     })),
   });
+
+  if let Some(preferences) = user_preferences(shared) {
+    session.initialize_with_user_config(preferences);
+  }
 
   let mut compiler_options =
     crate::tsc::tsconfig_gen::base_compiler_options();
@@ -914,6 +957,9 @@ impl TsrsServer {
           let job = match message {
             Message::Job(job) => job,
             Message::Invalidate => {
+              if let Some(preferences) = user_preferences(&worker_shared) {
+                session.configure(&preferences);
+              }
               session.did_change_module_resolution(ctx);
               continue;
             }
