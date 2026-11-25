@@ -6657,7 +6657,7 @@ fn lsp_tsrs_backend() {
   let ts_codes = diagnostics
     .all()
     .iter()
-    .filter(|d| d.source.as_deref() == Some("ts"))
+    .filter(|d| d.source.as_deref() == Some("deno-ts"))
     .map(|d| json!(d.code))
     .collect::<Vec<_>>();
   assert_eq!(json!(ts_codes), json!([2322]), "{:#?}", diagnostics.all());
@@ -6711,7 +6711,7 @@ fn lsp_tsrs_scoped_options() {
     diagnostics
       .for_file(&uri)
       .iter()
-      .filter(|d| d.source.as_deref() == Some("ts"))
+      .filter(|d| d.source.as_deref() == Some("deno-ts"))
       .map(|d| json!(d.code))
       .collect::<Vec<_>>()
   };
