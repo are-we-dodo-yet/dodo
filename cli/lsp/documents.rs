@@ -158,7 +158,7 @@ impl OpenDocument {
   }
 }
 
-fn remote_or_asset_url_to_uri(url: &Url) -> Option<Uri> {
+pub fn remote_or_asset_url_to_uri(url: &Url) -> Option<Uri> {
   if !matches!(url.scheme(), "http" | "https" | "asset") {
     return None;
   }
@@ -517,7 +517,9 @@ pub static ASSET_DOCUMENTS: Lazy<AssetDocuments> =
     inner: crate::tsc::LAZILY_LOADED_STATIC_ASSETS
       .iter()
       .map(|(k, v)| {
-        let doc = Arc::new(ServerDocument::asset(k, v.source.as_str()));
+        let text = super::tsrs::bundled_lib_text(k)
+          .unwrap_or_else(|| v.source.as_str());
+        let doc = Arc::new(ServerDocument::asset(k, text));
         let uri = doc.uri.clone();
         (uri, doc)
       })
