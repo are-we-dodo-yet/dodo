@@ -1,6 +1,5 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 //
-mod js;
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -56,7 +55,6 @@ pub use self::diagnostics::Diagnostic;
 pub use self::diagnostics::DiagnosticCategory;
 pub use self::diagnostics::Diagnostics;
 pub use self::diagnostics::Position;
-pub use self::js::TscConstants;
 
 pub const DENO_TYPES_LIBS: &[&str] = &[
   "deno.ns",
@@ -931,15 +929,6 @@ impl CompressedSource {
       .as_ref()
   }
 }
-
-pub(crate) static MAIN_COMPILER_SOURCE: StaticAssetSource =
-  maybe_compressed_source!("tsc/99_main_compiler.js");
-pub(crate) static LSP_SOURCE: StaticAssetSource =
-  maybe_compressed_source!("tsc/98_lsp.js");
-pub(crate) static TS_HOST_SOURCE: StaticAssetSource =
-  maybe_compressed_source!("tsc/97_ts_host.js");
-pub(crate) static TYPESCRIPT_SOURCE: StaticAssetSource =
-  maybe_compressed_source!("tsc/00_typescript.js");
 
 pub(crate) fn decompress_source(contents: &[u8]) -> Arc<str> {
   let len_bytes = contents[0..4].try_into().unwrap();
