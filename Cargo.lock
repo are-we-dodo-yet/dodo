@@ -2312,6 +2312,7 @@ dependencies = [
  "tsrs_core",
  "tsrs_diagnostics",
  "tsrs_execute",
+ "tsrs_ls",
  "tsrs_lsproto",
  "tsrs_module",
  "tsrs_project",

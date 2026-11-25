@@ -97,6 +97,7 @@ impl ScopeConfig {
 struct Shared {
   snapshot: RwLock<Option<Arc<StateSnapshot>>>,
   remote_specifiers: DashMap<String, (Url, Option<Scope>)>,
+  remote_paths: DashMap<Url, String>,
   scopes: RwLock<HashMap<String, ScopeConfig>>,
   runtime: OnceLock<tokio::runtime::Handle>,
 }
@@ -211,6 +212,52 @@ impl Shared {
       }
       _ => {}
     }
+  }
+
+  fn tsrs_uri(&self, uri: &str) -> Option<String> {
+    let url = uri_to_url(&uri.parse().ok()?);
+    let path = match url.as_str().strip_prefix(ASSET_PREFIX) {
+      Some(name) if !name.starts_with("lib.deno.") => {
+        return Some(format!("{BUNDLED_LIB_PREFIX}{name}"));
+      }
+      Some(name) => format!("/$deno/types/deno/{name}"),
+      None => self.remote_paths.get(&url)?.clone(),
+    };
+    Some(url_from_file_path(Path::new(&path)).ok()?.to_string())
+  }
+
+  fn rewrite_request_uris(&self, value: &mut serde_json::Value) {
+    match value {
+      serde_json::Value::String(text) => {
+        if text.starts_with("deno:/")
+          && let Some(mapped) = self.tsrs_uri(text)
+        {
+          *text = mapped;
+        }
+      }
+      serde_json::Value::Array(items) => {
+        for item in items {
+          self.rewrite_request_uris(item);
+        }
+      }
+      serde_json::Value::Object(map) => {
+        for item in map.values_mut() {
+          self.rewrite_request_uris(item);
+        }
+      }
+      _ => {}
+    }
+  }
+
+  fn params<T: Json>(
+    &self,
+    mut value: serde_json::Value,
+  ) -> Result<T, AnyError> {
+    self.rewrite_request_uris(&mut value);
+    let value = tsrs_core::json::unmarshal(&value.to_string())
+      .map_err(|e| anyhow!("failed to encode language service request: {e}"))?;
+    T::from_json(&value)
+      .map_err(|e| anyhow!("failed to encode language service request: {e}"))
   }
 
   fn document_uri(
@@ -366,6 +413,7 @@ impl Shared {
     self
       .remote_specifiers
       .insert(path.clone(), (specifier.clone(), scope.cloned()));
+    self.remote_paths.insert(specifier.clone(), path.clone());
     Some(path)
   }
 
@@ -1009,13 +1057,25 @@ impl TsrsServer {
       .await?
   }
 
-  pub async fn provide_hover(
+  async fn call<J, R, F>(
     &self,
     module: &DocumentModule,
-    position: lsp::Position,
-  ) -> Result<Option<lsp::Hover>, AnyError> {
+    f: F,
+  ) -> Result<R, AnyError>
+  where
+    J: Json + 'static,
+    R: DeserializeOwned + Default + Send + 'static,
+    F: FnOnce(
+        &Shared,
+        &tsrs_ls::LanguageService,
+        &Context,
+        &lsproto::DocumentUri,
+      ) -> Result<J, AnyError>
+      + Send
+      + 'static,
+  {
     let Some(uri) = self.shared.document_uri(module) else {
-      return Ok(None);
+      return Ok(R::default());
     };
     let shared = self.shared.clone();
     self
@@ -1023,23 +1083,26 @@ impl TsrsServer {
         let language_service = session
           .get_language_service(ctx, &uri)
           .map_err(|e| anyhow!("{}", e.message))?;
-        let response = language_service
-          .provide_hover(
-            ctx,
-            &lsproto::HoverParams {
-              text_document: lsproto::TextDocumentIdentifier { uri },
-              position: lsproto::Position {
-                line: position.line,
-                character: position.character,
-              },
-              work_done_token: None,
-              verbosity_level: None,
-            },
-          )
-          .map_err(|e| anyhow!("{}", e.message))?;
+        let response = f(&shared, &language_service, ctx, &uri)?;
         convert(&shared, &response)
       })
       .await?
+  }
+
+  pub async fn provide_hover(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+  ) -> Result<Option<lsp::Hover>, AnyError> {
+    self
+      .call(module, move |shared, ls, ctx, uri| {
+        let params = shared.params(serde_json::json!({
+          "textDocument": { "uri": uri.0 },
+          "position": position,
+        }))?;
+        ls.provide_hover(ctx, &params).map_err(ls_error)
+      })
+      .await
   }
 
   pub async fn provide_definition(
@@ -1047,27 +1110,213 @@ impl TsrsServer {
     module: &DocumentModule,
     position: lsp::Position,
   ) -> Result<Option<lsp::GotoDefinitionResponse>, AnyError> {
-    let Some(uri) = self.shared.document_uri(module) else {
-      return Ok(None);
-    };
-    let shared = self.shared.clone();
     self
-      .run(move |session, ctx| {
-        let language_service = session
-          .get_language_service(ctx, &uri)
-          .map_err(|e| anyhow!("{}", e.message))?;
-        let response = language_service
-          .provide_definition(
-            ctx,
-            &uri,
-            lsproto::Position {
-              line: position.line,
-              character: position.character,
-            },
-          )
-          .map_err(|e| anyhow!("{}", e.message))?;
-        convert(&shared, &response)
+      .call(module, move |_, ls, ctx, uri| {
+        ls.provide_definition(ctx, uri, pos(position))
+          .map_err(ls_error)
       })
-      .await?
+      .await
+  }
+
+  pub async fn provide_type_definition(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+  ) -> Result<Option<lsp::request::GotoTypeDefinitionResponse>, AnyError> {
+    self
+      .call(module, move |_, ls, ctx, uri| {
+        ls.provide_type_definition(ctx, uri, pos(position))
+          .map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_implementations(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+  ) -> Result<Option<lsp::request::GotoImplementationResponse>, AnyError> {
+    self
+      .call(module, move |shared, ls, ctx, uri| {
+        let params = shared.params(serde_json::json!({
+          "textDocument": { "uri": uri.0 },
+          "position": position,
+        }))?;
+        ls.provide_implementations(ctx, &params, None)
+          .map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_references(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+    context: lsp::ReferenceContext,
+  ) -> Result<Option<Vec<lsp::Location>>, AnyError> {
+    self
+      .call(module, move |shared, ls, ctx, uri| {
+        let params = shared.params(serde_json::json!({
+          "textDocument": { "uri": uri.0 },
+          "position": position,
+          "context": context,
+        }))?;
+        ls.provide_references(ctx, &params, None).map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_document_symbols(
+    &self,
+    module: &DocumentModule,
+  ) -> Result<Option<lsp::DocumentSymbolResponse>, AnyError> {
+    self
+      .call(module, move |_, ls, ctx, uri| {
+        ls.provide_document_symbols(ctx, uri).map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_document_highlights(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+  ) -> Result<Option<Vec<lsp::DocumentHighlight>>, AnyError> {
+    self
+      .call(module, move |_, ls, ctx, uri| {
+        ls.provide_document_highlights(ctx, uri, pos(position))
+          .map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_folding_range(
+    &self,
+    module: &DocumentModule,
+  ) -> Result<Option<Vec<lsp::FoldingRange>>, AnyError> {
+    self
+      .call(module, move |_, ls, ctx, uri| {
+        ls.provide_folding_range(ctx, uri).map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_selection_ranges(
+    &self,
+    module: &DocumentModule,
+    positions: Vec<lsp::Position>,
+  ) -> Result<Option<Vec<lsp::SelectionRange>>, AnyError> {
+    self
+      .call(module, move |shared, ls, ctx, uri| {
+        let params = shared.params(serde_json::json!({
+          "textDocument": { "uri": uri.0 },
+          "positions": positions,
+        }))?;
+        ls.provide_selection_ranges(ctx, &params).map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_signature_help(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+    context: Option<lsp::SignatureHelpContext>,
+  ) -> Result<Option<lsp::SignatureHelp>, AnyError> {
+    self
+      .call(module, move |shared, ls, ctx, uri| {
+        let context = context
+          .map(|context| shared.params(serde_json::to_value(context)?))
+          .transpose()?;
+        ls.provide_signature_help(ctx, uri, pos(position), context.as_ref())
+          .map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_inlay_hint(
+    &self,
+    module: &DocumentModule,
+    range: lsp::Range,
+  ) -> Result<Option<Vec<lsp::InlayHint>>, AnyError> {
+    self
+      .call(module, move |shared, ls, ctx, uri| {
+        let params = shared.params(serde_json::json!({
+          "textDocument": { "uri": uri.0 },
+          "range": range,
+        }))?;
+        ls.provide_inlay_hint(ctx, &params).map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_rename(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+    new_name: String,
+  ) -> Result<Option<lsp::WorkspaceEdit>, AnyError> {
+    self
+      .call(module, move |shared, ls, ctx, uri| {
+        let params = shared.params(serde_json::json!({
+          "textDocument": { "uri": uri.0 },
+          "position": position,
+          "newName": new_name,
+        }))?;
+        ls.provide_rename(ctx, &params, None).map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_prepare_call_hierarchy(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+  ) -> Result<Option<Vec<lsp::CallHierarchyItem>>, AnyError> {
+    self
+      .call(module, move |_, ls, ctx, uri| {
+        ls.provide_prepare_call_hierarchy(ctx, uri, pos(position))
+          .map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_call_hierarchy_incoming_calls(
+    &self,
+    module: &DocumentModule,
+    item: lsp::CallHierarchyItem,
+  ) -> Result<Option<Vec<lsp::CallHierarchyIncomingCall>>, AnyError> {
+    self
+      .call(module, move |shared, ls, ctx, _| {
+        let item = shared.params(serde_json::to_value(item)?)?;
+        ls.provide_call_hierarchy_incoming_calls(ctx, &item, None)
+          .map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_call_hierarchy_outgoing_calls(
+    &self,
+    module: &DocumentModule,
+    item: lsp::CallHierarchyItem,
+  ) -> Result<Option<Vec<lsp::CallHierarchyOutgoingCall>>, AnyError> {
+    self
+      .call(module, move |shared, ls, ctx, _| {
+        let item = shared.params(serde_json::to_value(item)?)?;
+        ls.provide_call_hierarchy_outgoing_calls(ctx, &item)
+          .map_err(ls_error)
+      })
+      .await
+  }
+}
+
+fn ls_error(error: lsproto::Error) -> AnyError {
+  anyhow!("{}", error.message)
+}
+
+fn pos(position: lsp::Position) -> lsproto::Position {
+  lsproto::Position {
+    line: position.line,
+    character: position.character,
   }
 }
