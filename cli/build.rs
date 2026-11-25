@@ -250,16 +250,6 @@ fn compress_source(out_dir: &Path, file: &str) {
 
 fn compress_sources(out_dir: &Path) {
   compress_decls(out_dir);
-
-  let ext_sources = [
-    "./tsc/99_main_compiler.js",
-    "./tsc/97_ts_host.js",
-    "./tsc/98_lsp.js",
-    "./tsc/00_typescript.js",
-  ];
-  for ext_source in ext_sources {
-    compress_source(out_dir, ext_source);
-  }
 }
 
 /// Read the pinned `laufey` capi crate version from the workspace Cargo.lock and
