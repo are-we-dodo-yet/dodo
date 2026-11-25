@@ -1728,7 +1728,10 @@ pub(crate) fn base_compiler_options() -> Map<String, Value> {
 
 /// Merge user's deno.json compilerOptions into the base, filtering to only
 /// options that stock tsc understands.
-fn merge_deno_options(base: &mut Map<String, Value>, user_opts: &Value) {
+pub(crate) fn merge_deno_options(
+  base: &mut Map<String, Value>,
+  user_opts: &Value,
+) {
   let Some(user_map) = user_opts.as_object() else {
     return;
   };
