@@ -49,6 +49,7 @@ use crate::util::path::mapped_specifier_for_tsc;
 
 mod diagnostics;
 pub mod native;
+pub mod tsrs;
 pub mod tsconfig_gen;
 
 pub use self::diagnostics::Diagnostic;
@@ -989,13 +990,9 @@ pub fn exec(
     })
     .collect();
 
-  js::exec_request(
-    request,
-    root_names,
-    root_map,
-    remapped_specifiers,
-    code_cache,
-  )
+  let _ = code_cache;
+  remapped_specifiers.extend(root_map);
+  tsrs::exec(request, root_names, remapped_specifiers)
 }
 
 pub fn resolve_specifier_for_tsc(
