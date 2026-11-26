@@ -342,13 +342,23 @@ impl Shared {
       .read()
       .get(config_path)
       .map(|config| config.scope.clone())
+      .filter(|scope| {
+        !matches!(scope.key, CompilerOptionsKey::WorkspaceConfig(None))
+      })
   }
 
   fn update_scopes(&self, snapshot: &StateSnapshot) -> Vec<String> {
     let mut scopes = self.scopes.write();
     let mut next = HashMap::new();
     let mut changed = Vec::new();
-    for (key, data) in snapshot.compiler_options_resolver.entries() {
+    let mut entries = snapshot
+      .compiler_options_resolver
+      .entries()
+      .collect::<Vec<_>>();
+    entries.sort_by_key(|(key, _)| {
+      matches!(key, CompilerOptionsKey::WorkspaceConfig(None))
+    });
+    for (key, data) in entries {
       let config_path = match key {
         CompilerOptionsKey::WorkspaceConfig(Some(dir)) => {
           let Ok(dir_path) = url_to_file_path(dir) else {
@@ -372,9 +382,24 @@ impl Shared {
           };
           path.to_string_lossy().replace('\\', "/")
         }
-        CompilerOptionsKey::WorkspaceConfig(None) => continue,
+        CompilerOptionsKey::WorkspaceConfig(None) => {
+          let Some(dir_path) = snapshot
+            .config
+            .root_url()
+            .and_then(|url| url_to_file_path(url).ok())
+          else {
+            continue;
+          };
+          format!(
+            "{}/tsconfig.json",
+            dir_path
+              .to_string_lossy()
+              .replace('\\', "/")
+              .trim_end_matches('/')
+          )
+        }
       };
-      if !config_path.ends_with(".json") {
+      if !config_path.ends_with(".json") || next.contains_key(&config_path) {
         continue;
       }
       let mut compiler_options =
@@ -915,6 +940,10 @@ fn resolve_client_capabilities(
   let mut value = serde_json::to_value(client_capabilities).ok()?;
   value["textDocument"]["diagnostic"]["relatedInformation"] =
     serde_json::json!(true);
+  value["textDocument"]["diagnostic"]["tagSupport"] =
+    serde_json::json!({ "valueSet": [1, 2] });
+  value["textDocument"]["publishDiagnostics"]["tagSupport"] =
+    serde_json::json!({ "valueSet": [1, 2] });
   value["textDocument"]["publishDiagnostics"]["relatedInformation"] =
     serde_json::json!(true);
   let semantic_tokens = &mut value["textDocument"]["semanticTokens"];
@@ -999,6 +1028,79 @@ fn user_preferences(
     return None;
   };
   Some(tsrs_ls::lsutil::parse_user_preferences(&items))
+}
+
+struct Orchestrator {
+  session: Arc<Session>,
+  default_project: Arc<dyn tsrs_ls::Project>,
+  all_projects: Vec<Arc<dyn tsrs_ls::Project>>,
+  project_lookup_cache:
+    std::sync::Mutex<tsrs_project::session::ProjectLookupCache>,
+}
+
+impl tsrs_ls::CrossProjectOrchestrator for Orchestrator {
+  fn get_default_project(&self) -> Arc<dyn tsrs_ls::Project> {
+    Arc::clone(&self.default_project)
+  }
+
+  fn get_all_projects_for_initial_request(
+    &self,
+  ) -> Vec<Arc<dyn tsrs_ls::Project>> {
+    self.all_projects.clone()
+  }
+
+  fn get_language_service_for_project_with_file(
+    &self,
+    ctx: &Context,
+    project: &Arc<dyn tsrs_ls::Project>,
+    uri: &lsproto::DocumentUri,
+  ) -> Option<Arc<tsrs_ls::LanguageService>> {
+    let snapshot = self.session.snapshot();
+    let project = snapshot
+      .project_collection
+      .get_project(&tsrs_project::ID(project.id()))?;
+    self
+      .session
+      .get_language_service_for_project_with_file(ctx, &project, uri)
+  }
+
+  fn get_projects_for_file(
+    &self,
+    ctx: &Context,
+    uri: &lsproto::DocumentUri,
+  ) -> Result<Vec<Arc<dyn tsrs_ls::Project>>, lsproto::Error> {
+    Ok(self.session.get_projects_for_file_cached(
+      ctx,
+      uri,
+      &mut self.project_lookup_cache.lock().unwrap(),
+    ))
+  }
+
+  fn get_projects_loading_project_tree(
+    &self,
+    ctx: &Context,
+    requested_project_trees: &tsrs_core::collections::Set<tspath::Path>,
+  ) -> Box<dyn Iterator<Item = Arc<dyn tsrs_ls::Project>> + '_> {
+    let mut projects = Vec::new();
+    self.session.with_snapshot_loading_project_tree(
+      ctx,
+      Some(requested_project_trees.clone()),
+      |snapshot| {
+        projects.extend(
+          snapshot
+            .project_collection
+            .language_service_projects()
+            .into_iter()
+            .map(|p| Arc::clone(p.arc()) as Arc<dyn tsrs_ls::Project>),
+        );
+      },
+    );
+    Box::new(projects.into_iter())
+  }
+
+  fn enter_search_thread(&self, ctx: &Context) -> Box<dyn std::any::Any> {
+    Box::new(tsrs_project::enter_checker_data_lease(ctx))
+  }
 }
 
 type Job = Box<dyn FnOnce(&Arc<Session>, &Context) + Send>;
@@ -1279,9 +1381,11 @@ impl TsrsServer {
     let shared = self.shared.clone();
     self
       .run(move |session, ctx| {
-        let language_service = session
-          .get_language_service(ctx, &uri)
-          .map_err(|e| anyhow!("{}", e.message))?;
+        let language_service = match session.get_language_service(ctx, &uri) {
+          Ok(language_service) => language_service,
+          Err(_) if uri.0.starts_with("untitled:") => return Ok(Vec::new()),
+          Err(e) => return Err(anyhow!("{}", e.message)),
+        };
         let ctx = context::with_checker_lifetime(
           ctx,
           context::CheckerLifetime::Diagnostics,
@@ -1354,6 +1458,48 @@ impl TsrsServer {
           }
           response => response?,
         };
+        convert(&shared, &response)
+      })
+      .await?
+  }
+
+  async fn call_cross<J, R, F>(
+    &self,
+    module: &DocumentModule,
+    f: F,
+  ) -> Result<R, AnyError>
+  where
+    J: Json + 'static,
+    R: DeserializeOwned + Default + Send + 'static,
+    F: FnOnce(
+        &Shared,
+        &tsrs_ls::LanguageService,
+        &Context,
+        &lsproto::DocumentUri,
+        &dyn tsrs_ls::CrossProjectOrchestrator,
+      ) -> Result<J, AnyError>
+      + Send
+      + 'static,
+  {
+    let Some(uri) = self.shared.document_uri(module) else {
+      return Ok(R::default());
+    };
+    let shared = self.shared.clone();
+    self
+      .run(move |session, ctx| {
+        let (default_project, language_service, all_projects) = session
+          .get_language_service_and_projects_for_file(ctx, &uri)
+          .map_err(|e| anyhow!("{}", e.message))?;
+        let orchestrator = Orchestrator {
+          session: session.clone(),
+          default_project: Arc::<tsrs_project::Project>::clone(
+            default_project.arc(),
+          ),
+          all_projects,
+          project_lookup_cache: Default::default(),
+        };
+        let response =
+          f(&shared, &language_service, ctx, &uri, &orchestrator)?;
         convert(&shared, &response)
       })
       .await?
@@ -1608,6 +1754,11 @@ impl TsrsServer {
             if change.rename_file.is_some() {
               continue;
             }
+            if change.text_document_edit.as_ref().is_some_and(|edit| {
+              shared.is_virtual(&edit.text_document.uri.file_name())
+            }) {
+              continue;
+            }
             let mut value: serde_json::Value = convert(&shared, &change)?;
             shared.rewrite_uris(&mut value);
             if seen.insert(value.to_string()) {
@@ -1681,12 +1832,12 @@ impl TsrsServer {
     position: lsp::Position,
   ) -> Result<Option<lsp::request::GotoImplementationResponse>, AnyError> {
     self
-      .call(module, move |shared, ls, ctx, uri| {
+      .call_cross(module, move |shared, ls, ctx, uri, orchestrator| {
         let params = shared.params(serde_json::json!({
           "textDocument": { "uri": uri.0 },
           "position": position,
         }))?;
-        ls.provide_implementations(ctx, &params, None)
+        ls.provide_implementations(ctx, &params, Some(orchestrator))
           .map_err(ls_error)
       })
       .await
@@ -1699,13 +1850,14 @@ impl TsrsServer {
     context: lsp::ReferenceContext,
   ) -> Result<Option<Vec<lsp::Location>>, AnyError> {
     self
-      .call(module, move |shared, ls, ctx, uri| {
+      .call_cross(module, move |shared, ls, ctx, uri, orchestrator| {
         let params = shared.params(serde_json::json!({
           "textDocument": { "uri": uri.0 },
           "position": position,
           "context": context,
         }))?;
-        ls.provide_references(ctx, &params, None).map_err(ls_error)
+        ls.provide_references(ctx, &params, Some(orchestrator))
+          .map_err(ls_error)
       })
       .await
   }
@@ -1802,13 +1954,14 @@ impl TsrsServer {
     new_name: String,
   ) -> Result<Option<lsp::WorkspaceEdit>, AnyError> {
     self
-      .call(module, move |shared, ls, ctx, uri| {
+      .call_cross(module, move |shared, ls, ctx, uri, orchestrator| {
         let params = shared.params(serde_json::json!({
           "textDocument": { "uri": uri.0 },
           "position": position,
           "newName": new_name,
         }))?;
-        ls.provide_rename(ctx, &params, None).map_err(ls_error)
+        ls.provide_rename(ctx, &params, Some(orchestrator))
+          .map_err(ls_error)
       })
       .await
   }
@@ -1832,9 +1985,9 @@ impl TsrsServer {
     item: lsp::CallHierarchyItem,
   ) -> Result<Option<Vec<lsp::CallHierarchyIncomingCall>>, AnyError> {
     self
-      .call(module, move |shared, ls, ctx, _| {
+      .call_cross(module, move |shared, ls, ctx, _, orchestrator| {
         let item = shared.params(serde_json::to_value(&item)?)?;
-        ls.provide_call_hierarchy_incoming_calls(ctx, &item, None)
+        ls.provide_call_hierarchy_incoming_calls(ctx, &item, Some(orchestrator))
           .map_err(ls_error)
       })
       .await
