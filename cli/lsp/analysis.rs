@@ -781,6 +781,25 @@ fn fix_import_specifiers_in_value(
               .join("\n");
             *text = fixed;
           }
+          ("detail", serde_json::Value::String(text))
+            if text.starts_with("Add import from \"") =>
+          {
+            let specifier = text["Add import from \"".len()..]
+              .split('"')
+              .next()
+              .unwrap_or_default()
+              .to_string();
+            if let Some(new_specifier) = import_mapper
+              .check_unresolved_specifier(
+                &specifier,
+                &module.specifier,
+                module.resolution_mode,
+                &[],
+              )
+            {
+              *text = text.replacen(&specifier, &new_specifier, 1);
+            }
+          }
           ("labelDetails", serde_json::Value::Object(details)) => {
             if let Some(serde_json::Value::String(description)) =
               details.get_mut("description")
