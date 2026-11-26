@@ -2414,6 +2414,8 @@ impl Inner {
         }
       })?
       .unwrap_or_default();
+    let ts_actions =
+      super::analysis::fix_import_specifiers(ts_actions, &module, self);
 
     let code_action_disabled_capable =
       self.config.code_action_disabled_capable();
@@ -2794,7 +2796,10 @@ impl Inner {
             error!("Unable to get completions from TypeScript: {:#}", err);
             LspError::internal_error()
           }
-        })?;
+        })?
+        .map(|response| {
+          super::analysis::fix_import_specifiers(response, &module, self)
+        });
     }
     self.performance.measure(mark);
     Ok(response)
@@ -2856,7 +2861,7 @@ impl Inner {
           LspError::internal_error()
         }
       })?;
-    Ok(item)
+    Ok(super::analysis::fix_import_specifiers(item, &module, self))
   }
 
   async fn diagnostic(
