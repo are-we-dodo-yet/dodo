@@ -81,13 +81,14 @@ struct ScopeConfig {
   scope: Scope,
   compiler_options: serde_json::Map<String, serde_json::Value>,
   roots: BTreeSet<String>,
+  workspace_roots: BTreeSet<String>,
 }
 
 impl ScopeConfig {
   fn text(&self) -> String {
     serde_json::json!({
       "compilerOptions": self.compiler_options,
-      "files": self.roots,
+      "files": self.roots.union(&self.workspace_roots).collect::<Vec<_>>(),
     })
     .to_string()
   }
@@ -218,13 +219,19 @@ impl Shared {
             .ok()
             .and_then(|url| remote_or_asset_url_to_uri(&url))
             .map(|uri| uri.as_str().to_string())
-        } else if text.starts_with("file:///") && text.contains("deno/") {
-          Url::parse(text)
-            .ok()
-            .and_then(|url| url_to_file_path(&url).ok())
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .filter(|path| is_virtual(path))
-            .and_then(|path| self.deno_uri_for_path(&path))
+        } else if text.starts_with("file:///") {
+          Url::parse(text).ok().and_then(|url| {
+            let path = url_to_file_path(&url)
+              .ok()
+              .map(|path| path.to_string_lossy().replace('\\', "/"))
+              .filter(|path| is_virtual(path));
+            match path {
+              Some(path) => self.deno_uri_for_path(&path),
+              None => super::urls::url_to_uri(&url)
+                .ok()
+                .map(|uri| uri.as_str().to_string()),
+            }
+          })
         } else {
           None
         };
@@ -294,8 +301,11 @@ impl Shared {
     module: &DocumentModule,
   ) -> Option<lsproto::DocumentUri> {
     let specifier = &module.specifier;
-    if specifier.scheme() == "file" {
+    if specifier.scheme() == "untitled" {
       return Some(lsproto::DocumentUri(module.uri.as_str().to_string()));
+    }
+    if specifier.scheme() == "file" {
+      return Some(lsproto::DocumentUri(specifier.to_string()));
     }
     if let Some(name) = specifier.as_str().strip_prefix(ASSET_PREFIX) {
       if !name.starts_with("lib.deno.") {
@@ -409,11 +419,85 @@ impl Shared {
               Some(path.to_string_lossy().replace('\\', "/"))
             }))
             .collect(),
+          workspace_roots: Default::default(),
         },
       );
     }
     changed.extend(scopes.drain().map(|(path, _)| path));
     *scopes = next;
+    changed
+  }
+
+  fn update_workspace_roots(&self, snapshot: &StateSnapshot) -> Vec<String> {
+    let mut roots_by_key: HashMap<CompilerOptionsKey, BTreeSet<String>> =
+      HashMap::new();
+    for modules in snapshot
+      .document_modules
+      .workspace_file_modules_by_scope()
+      .into_values()
+    {
+      for module in modules {
+        let Ok(path) = url_to_file_path(&module.specifier) else {
+          continue;
+        };
+        roots_by_key
+          .entry(module.compiler_options_key.clone())
+          .or_default()
+          .insert(path.to_string_lossy().replace('\\', "/"));
+      }
+    }
+    for (key, data) in snapshot.compiler_options_resolver.entries() {
+      let scope = data
+        .workspace_dir_or_source_url
+        .as_ref()
+        .and_then(|url| snapshot.config.tree.scope_for_specifier(url))
+        .cloned();
+      let scope = Scope {
+        scope,
+        key: key.clone(),
+      };
+      for (referrer, types) in data.compiler_options_types.iter() {
+        for specifier in types {
+          let Some(module) = snapshot
+            .document_modules
+            .resolve(
+              &[(false, specifier.clone())],
+              referrer,
+              scope.scope.as_deref(),
+              Some(key),
+            )
+            .into_iter()
+            .next()
+            .flatten()
+            .and_then(|(specifier, _)| {
+              snapshot.document_modules.module_for_specifier(
+                &specifier,
+                scope.scope.as_deref(),
+                Some(key),
+              )
+            })
+          else {
+            continue;
+          };
+          if let Some(path) = self.path_for_specifier(
+            &module.specifier,
+            module.media_type,
+            Some(&scope),
+          ) {
+            roots_by_key.entry(key.clone()).or_default().insert(path);
+          }
+        }
+      }
+    }
+    let mut scopes = self.scopes.write();
+    let mut changed = Vec::new();
+    for (config_path, config) in scopes.iter_mut() {
+      let roots = roots_by_key.remove(&config.scope.key).unwrap_or_default();
+      if roots != config.workspace_roots {
+        config.workspace_roots = roots;
+        changed.push(config_path.clone());
+      }
+    }
     changed
   }
 
@@ -829,6 +913,10 @@ fn resolve_client_capabilities(
   client_capabilities: &lsp::ClientCapabilities,
 ) -> Option<lsproto::ResolvedClientCapabilities> {
   let mut value = serde_json::to_value(client_capabilities).ok()?;
+  value["textDocument"]["diagnostic"]["relatedInformation"] =
+    serde_json::json!(true);
+  value["textDocument"]["publishDiagnostics"]["relatedInformation"] =
+    serde_json::json!(true);
   let semantic_tokens = &mut value["textDocument"]["semanticTokens"];
   if semantic_tokens.get("tokenTypes").is_none() {
     if !semantic_tokens.is_object() {
@@ -887,6 +975,8 @@ fn user_preferences(
     "javascript": settings.javascript,
   });
   for language in ["typescript", "javascript"] {
+    items[language]["preferences"]["importModuleSpecifierEnding"] =
+      serde_json::json!("index");
     if let Some(language) = items[language].as_object_mut() {
       language.insert(
         "referencesCodeLens".to_string(),
@@ -1122,15 +1212,22 @@ impl TsrsServer {
         ChangeKind::Modified => {}
       }
     }
+    changed_configs.extend(self.shared.update_workspace_roots(&snapshot));
+    changed_configs.sort();
+    changed_configs.dedup();
     *self.shared.snapshot.write() = Some(snapshot);
     if !changed_configs.is_empty() {
       let _ = self.jobs.send(Message::ConfigsChanged(changed_configs));
     }
     for (document, kind) in documents {
-      let uri = document.uri().as_str().to_string();
-      if !uri.starts_with("file:") {
+      let uri = document.uri().as_str();
+      let uri = if uri.starts_with("file:") {
+        uri_to_url(document.uri()).to_string()
+      } else if uri.starts_with("untitled:") {
+        uri.to_string()
+      } else {
         continue;
-      }
+      };
       let uri = lsproto::DocumentUri(uri);
       let job: Job = match (kind, document.open()) {
         (ChangeKind::Opened, Some(open)) => {
@@ -1173,7 +1270,9 @@ impl TsrsServer {
     module: &DocumentModule,
   ) -> Result<Vec<lsp::Diagnostic>, AnyError> {
     let uri = module.uri.as_str().to_string();
-    if !uri.starts_with("file:") || module.open_data.is_none() {
+    if !(uri.starts_with("file:") || uri.starts_with("untitled:"))
+      || module.open_data.is_none()
+    {
       return Ok(Vec::new());
     }
     let uri = lsproto::DocumentUri(uri);

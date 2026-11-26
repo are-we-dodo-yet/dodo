@@ -747,6 +747,83 @@ fn try_reverse_map_package_json_exports(
   try_reverse_map_package_json_exports_inner(root_path, target_path, exports)
 }
 
+fn fix_import_specifiers_in_value(
+  value: &mut serde_json::Value,
+  module: &DocumentModule,
+  import_mapper: &TsResponseImportMapper,
+) {
+  match value {
+    serde_json::Value::Object(map) => {
+      for (key, item) in map.iter_mut() {
+        match (key.as_str(), &mut *item) {
+          ("newText", serde_json::Value::String(text)) => {
+            let fixed = text
+              .split('\n')
+              .map(|line| {
+                let Some(specifier) = IMPORT_SPECIFIER_RE
+                  .captures(line)
+                  .and_then(|c| c.iter().skip(1).find_map(|s| s))
+                  .map(|s| s.as_str())
+                else {
+                  return line.to_string();
+                };
+                match import_mapper.check_unresolved_specifier(
+                  specifier,
+                  &module.specifier,
+                  module.resolution_mode,
+                  &[],
+                ) {
+                  Some(new_specifier) => line.replace(specifier, &new_specifier),
+                  None => line.to_string(),
+                }
+              })
+              .collect::<Vec<_>>()
+              .join("\n");
+            *text = fixed;
+          }
+          ("labelDetails", serde_json::Value::Object(details)) => {
+            if let Some(serde_json::Value::String(description)) =
+              details.get_mut("description")
+              && let Some(new_specifier) = import_mapper
+                .check_unresolved_specifier(
+                  description,
+                  &module.specifier,
+                  module.resolution_mode,
+                  &[],
+                )
+            {
+              *description = new_specifier;
+            }
+          }
+          _ => fix_import_specifiers_in_value(item, module, import_mapper),
+        }
+      }
+    }
+    serde_json::Value::Array(items) => {
+      for item in items {
+        fix_import_specifiers_in_value(item, module, import_mapper);
+      }
+    }
+    _ => {}
+  }
+}
+
+pub fn fix_import_specifiers<T>(
+  value: T,
+  module: &DocumentModule,
+  language_server: &language_server::Inner,
+) -> T
+where
+  T: serde::Serialize + serde::de::DeserializeOwned,
+{
+  let Ok(mut json) = serde_json::to_value(&value) else {
+    return value;
+  };
+  let import_mapper = language_server.get_ts_response_import_mapper(module);
+  fix_import_specifiers_in_value(&mut json, module, &import_mapper);
+  serde_json::from_value(json).unwrap_or(value)
+}
+
 /// Prepend the whitespace characters found at the start of line_content to content.
 pub fn prepend_whitespace(
   content: String,

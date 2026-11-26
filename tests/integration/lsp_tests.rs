@@ -7839,7 +7839,7 @@ export class DuckConfig {
                 "start": { "line": 0, "character": 0 },
                 "end": { "line": 0, "character": 0 },
               },
-              "newText": "import type { DuckConfigOptions } from \"./file02\";\n\n",
+              "newText": "import type { DuckConfigOptions } from \"./file02.ts\";\n\n",
             },
           ],
         },
@@ -9397,7 +9397,7 @@ fn lsp_completions_auto_import() {
             "start": { "line": 0, "character": 0 },
             "end": { "line": 0, "character": 0 }
           },
-          "newText": "import { add } from \"./🦕\";\n\n"
+          "newText": "import { add } from \"./🦕.ts\";\n\n"
         }
       ]
     })
@@ -10429,7 +10429,7 @@ fn lsp_npm_managed_import_map_no_duplicate_completions() {
       {
         "label": "ColorInfo",
         "labelDetails": { "description": "chalk" },
-        "kind": 6,
+        "kind": 7,
         "detail": "Update import from \"chalk\"\n\n(alias) type ColorInfo = false | ColorSupport\nexport ColorInfo",
         "sortText": "\u{ffff}16_0",
         "additionalTextEdits": [
@@ -22035,7 +22035,7 @@ fn lsp_will_rename_files_js_to_ts() {
                 "start": { "line": 0, "character": 8 },
                 "end": { "line": 0, "character": 18 },
               },
-              "newText": "./other.ts",
+              "newText": "other.ts",
             },
           ],
         },
