@@ -286,10 +286,7 @@ impl Shared {
     mut value: serde_json::Value,
   ) -> Result<T, AnyError> {
     self.rewrite_request_uris(&mut value);
-    let value = tsrs_core::json::unmarshal(&value.to_string())
-      .map_err(|e| anyhow!("failed to encode language service request: {e}"))?;
-    T::from_json(&value)
-      .map_err(|e| anyhow!("failed to encode language service request: {e}"))
+    to_lsproto(&value)
   }
 
   fn document_uri(
@@ -821,15 +818,55 @@ impl ParseConfigHost for ConfigHost {
   }
 }
 
+fn to_lsproto<T: Json>(value: &serde_json::Value) -> Result<T, AnyError> {
+  let value = tsrs_core::json::unmarshal(&value.to_string())
+    .map_err(|e| anyhow!("failed to encode language service request: {e}"))?;
+  T::from_json(&value)
+    .map_err(|e| anyhow!("failed to encode language service request: {e}"))
+}
+
+pub fn semantic_tokens_legend(
+  client_capabilities: &lsp::ClientCapabilities,
+) -> lsp::SemanticTokensLegend {
+  let legend = serde_json::to_value(client_capabilities)
+    .ok()
+    .and_then(|value| to_lsproto::<lsproto::ClientCapabilities>(&value).ok())
+    .map(|capabilities| {
+      tsrs_ls::semantic_tokens_legend(
+        &capabilities.resolve().text_document.semantic_tokens,
+      )
+    })
+    .and_then(|legend| tsrs_core::json::marshal(&legend.to_json()).ok())
+    .and_then(|text| serde_json::from_str(&text).ok());
+  legend.unwrap_or_default()
+}
+
 fn user_preferences(
   shared: &Shared,
 ) -> Option<tsrs_ls::lsutil::UserPreferences> {
   let snapshot = shared.snapshot.read().clone()?;
   let settings = snapshot.config.workspace_settings();
-  let items = serde_json::json!({
+  let mut items = serde_json::json!({
     "typescript": settings.typescript,
     "javascript": settings.javascript,
   });
+  for language in ["typescript", "javascript"] {
+    if let Some(language) = items[language].as_object_mut() {
+      language.insert(
+        "referencesCodeLens".to_string(),
+        serde_json::json!({
+          "enabled": settings.code_lens.references,
+          "showOnAllFunctions": settings.code_lens.references_all_functions,
+        }),
+      );
+      language.insert(
+        "implementationsCodeLens".to_string(),
+        serde_json::json!({
+          "enabled": settings.code_lens.implementations,
+        }),
+      );
+    }
+  }
   let tsrs_core::json::Value::Object(items) =
     tsrs_core::json::unmarshal(&items.to_string()).ok()?
   else {
@@ -1286,6 +1323,173 @@ impl TsrsServer {
             .map(|symbol| symbol.name().trim_matches('"').to_string())
             .collect(),
         )
+      })
+      .await?
+  }
+
+  pub async fn provide_code_lenses(
+    &self,
+    module: &DocumentModule,
+  ) -> Result<Option<Vec<lsp::CodeLens>>, AnyError> {
+    self
+      .call(module, move |_, ls, ctx, uri| {
+        ls.provide_code_lenses(ctx, uri).map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn resolve_code_lens(
+    &self,
+    code_lens: lsp::CodeLens,
+  ) -> Result<lsp::CodeLens, AnyError> {
+    let shared = self.shared.clone();
+    self
+      .run(move |session, ctx| {
+        let code_lens: lsproto::CodeLens =
+          shared.params(serde_json::to_value(&code_lens)?)?;
+        let uri = code_lens
+          .data
+          .as_ref()
+          .map(|data| data.uri.clone())
+          .ok_or_else(|| anyhow!("code lens has no data"))?;
+        let language_service = session
+          .get_language_service(ctx, &uri)
+          .map_err(|e| anyhow!("{}", e.message))?;
+        let command = "deno.client.showReferences".to_string();
+        let resolved = language_service
+          .resolve_code_lens(ctx, code_lens, Some(&command), None)
+          .map_err(ls_error)?;
+        convert(&shared, &resolved)
+      })
+      .await?
+  }
+
+  pub async fn provide_semantic_tokens_full(
+    &self,
+    module: &DocumentModule,
+  ) -> Result<Option<lsp::SemanticTokensResult>, AnyError> {
+    self
+      .call(module, move |_, ls, ctx, uri| {
+        ls.provide_semantic_tokens(ctx, uri).map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_semantic_tokens_range(
+    &self,
+    module: &DocumentModule,
+    range: lsp::Range,
+  ) -> Result<Option<lsp::SemanticTokensRangeResult>, AnyError> {
+    self
+      .call(module, move |_, ls, ctx, uri| {
+        ls.provide_semantic_tokens_range(
+          ctx,
+          uri,
+          lsproto::Range {
+            start: pos(range.start),
+            end: pos(range.end),
+          },
+        )
+        .map_err(ls_error)
+      })
+      .await
+  }
+
+  pub async fn provide_workspace_symbol(
+    &self,
+    query: String,
+  ) -> Result<Option<Vec<lsp::SymbolInformation>>, AnyError> {
+    let shared = self.shared.clone();
+    let response: Option<lsp::WorkspaceSymbolResponse> = self
+      .run(move |session, ctx| {
+        let mut result = None;
+        session.with_snapshot_loading_project_tree(ctx, None, |snapshot| {
+          let programs = snapshot
+            .project_collection
+            .language_service_projects()
+            .iter()
+            .filter_map(|project| project.get_program())
+            .collect::<Vec<_>>();
+          result = Some(tsrs_ls::provide_workspace_symbols(
+            ctx,
+            &programs,
+            &snapshot.converters(),
+            snapshot.user_preferences(),
+            &query,
+          ));
+        });
+        let response = result
+          .ok_or_else(|| anyhow!("no snapshot"))?
+          .map_err(ls_error)?;
+        convert(&shared, &response)
+      })
+      .await??;
+    Ok(response.map(|response| match response {
+      lsp::WorkspaceSymbolResponse::Flat(symbols) => symbols,
+      lsp::WorkspaceSymbolResponse::Nested(symbols) => symbols
+        .into_iter()
+        .filter_map(|symbol| {
+          let lsp::OneOf::Left(location) = symbol.location else {
+            return None;
+          };
+          #[allow(deprecated, reason = "required field of SymbolInformation")]
+          Some(lsp::SymbolInformation {
+            name: symbol.name,
+            kind: symbol.kind,
+            tags: symbol.tags,
+            deprecated: None,
+            location,
+            container_name: symbol.container_name,
+          })
+        })
+        .collect(),
+    }))
+  }
+
+  pub async fn provide_will_rename_files(
+    &self,
+    file_renames: Vec<lsp::FileRename>,
+  ) -> Result<Option<lsp::WorkspaceEdit>, AnyError> {
+    let shared = self.shared.clone();
+    self
+      .run(move |session, ctx| {
+        let renames = file_renames
+          .iter()
+          .map(|rename| {
+            (
+              lsproto::DocumentUri(rename.old_uri.clone()),
+              lsproto::DocumentUri(rename.new_uri.clone()),
+            )
+          })
+          .collect::<Vec<_>>();
+        let uris = renames
+          .iter()
+          .map(|(old_uri, _)| old_uri.clone())
+          .collect::<Vec<_>>();
+        let services = session
+          .get_language_services_for_documents_loading_project_tree(ctx, &uris);
+        let mut seen = std::collections::HashSet::new();
+        let mut document_changes = Vec::new();
+        for language_service in &services {
+          for change in
+            language_service.get_edits_for_file_renames(ctx, &renames)
+          {
+            if change.rename_file.is_some() {
+              continue;
+            }
+            let mut value: serde_json::Value = convert(&shared, &change)?;
+            shared.rewrite_uris(&mut value);
+            if seen.insert(value.to_string()) {
+              document_changes.push(value);
+            }
+          }
+        }
+        if document_changes.is_empty() {
+          return Ok(None);
+        }
+        Ok(Some(serde_json::from_value(serde_json::json!({
+          "documentChanges": document_changes,
+        }))?))
       })
       .await?
   }

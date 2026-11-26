@@ -11,7 +11,6 @@ use deno_core::serde_json::json;
 use tower_lsp_server::ls_types::*;
 
 use super::refactor::ALL_KNOWN_REFACTOR_ACTION_KINDS;
-use super::semantic_tokens::get_legend;
 
 pub static INFERRED_TYPE_CODE_ACTION_KIND: LazyLock<CodeActionKind> =
   LazyLock::new(|| {
@@ -50,8 +49,9 @@ fn code_action_capabilities(
     .unwrap_or(CodeActionProviderCapability::Simple(true))
 }
 
-pub fn semantic_tokens_registration_options()
--> SemanticTokensRegistrationOptions {
+pub fn semantic_tokens_registration_options(
+  client_capabilities: &ClientCapabilities,
+) -> SemanticTokensRegistrationOptions {
   const LANGUAGES: [&str; 4] = [
     "javascript",
     "javascriptreact",
@@ -81,7 +81,7 @@ pub fn semantic_tokens_registration_options()
       document_selector: Some(document_filters),
     },
     semantic_tokens_options: SemanticTokensOptions {
-      legend: get_legend(),
+      legend: super::tsrs::semantic_tokens_legend(client_capabilities),
       range: Some(true),
       full: Some(SemanticTokensFullOptions::Bool(true)),
       ..Default::default()
@@ -190,7 +190,7 @@ pub fn server_capabilities(
     } else {
       Some(
         SemanticTokensServerCapabilities::SemanticTokensRegistrationOptions(
-          semantic_tokens_registration_options(),
+          semantic_tokens_registration_options(client_capabilities),
         ),
       )
     },
