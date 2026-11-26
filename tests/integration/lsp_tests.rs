@@ -415,7 +415,7 @@ fn lsp_import_map() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(alias) const b: \"b\"\n```\n",
+        "value": "```typescript\n(alias) const b: \"b\"\n```\n",
       },
       "range": {
         "start": { "line": 2, "character": 12 },
@@ -726,7 +726,7 @@ fn lsp_import_map_config_file() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(alias) const b: \"b\"\n```\n",
+        "value": "```typescript\n(alias) const b: \"b\"\n```\n",
       },
       "range": {
         "start": { "line": 2, "character": 12 },
@@ -784,7 +784,7 @@ fn lsp_import_map_embedded_in_config_file() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(alias) const b: \"b\"\n```\n",
+        "value": "```typescript\n(alias) const b: \"b\"\n```\n",
       },
       "range": {
         "start": { "line": 2, "character": 12 },
@@ -853,7 +853,7 @@ fn lsp_import_map_embedded_in_config_file_after_initialize() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(alias) const b: \"b\"\n```\n",
+        "value": "```typescript\n(alias) const b: \"b\"\n```\n",
       },
       "range": {
         "start": { "line": 2, "character": 12 },
@@ -913,7 +913,7 @@ fn lsp_import_map_config_file_auto_discovered() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(alias) const b: \"b\"\n```\n",
+        "value": "```typescript\n(alias) const b: \"b\"\n```\n",
       },
       "range": {
         "start": { "line": 2, "character": 12 },
@@ -958,7 +958,7 @@ fn lsp_import_map_config_file_auto_discovered() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(alias) const b: \"b\"\n```\n",
+        "value": "```typescript\n(alias) const b: \"b\"\n```\n",
       },
       "range": {
         "start": { "line": 2, "character": 12 },
@@ -1218,7 +1218,7 @@ fn lsp_workspace_enable_paths_no_workspace_configuration() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(method) DateConstructor.now(): number\n```\nReturns the number of milliseconds elapsed since midnight, January 1, 1970 Universal Coordinated Time (UTC).",
+        "value": "```typescript\n(method) DateConstructor.now(): number\n```\nReturns the number of milliseconds elapsed since midnight, January 1, 1970 Universal Coordinated Time (UTC).",
       },
       "range": {
         "start": { "line": 0, "character": 5, },
@@ -1909,7 +1909,7 @@ fn lsp_hover() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\nconst Deno.args: string[]\n```\nReturns the script arguments to the program.\n\nGive the following command line invocation of Deno:\n\n```sh\ndeno eval \"console.log(Deno.args)\" Sushi Maguro Hamachi\n```\n\nThen `Deno.args` will contain:\n\n```ts\n[ \"Sushi\", \"Maguro\", \"Hamachi\" ]\n```\n\nIf you are looking for a structured way to parse arguments, there is\n[`parseArgs()`](https://jsr.io/@std/cli/doc/parse-args/~/parseArgs) from\nthe Deno Standard Library.\n\n*@category* — Runtime\n",
+        "value": "```typescript\nconst Deno.args: string[]\n```\nReturns the script arguments to the program.\n\nGive the following command line invocation of Deno:\n\n```sh\ndeno eval \"console.log(Deno.args)\" Sushi Maguro Hamachi\n```\n\nThen `Deno.args` will contain:\n\n```ts\n[ \"Sushi\", \"Maguro\", \"Hamachi\" ]\n```\n\nIf you are looking for a structured way to parse arguments, there is\n[`parseArgs()`](https://jsr.io/@std/cli/doc/parse-args/~/parseArgs) from\nthe Deno Standard Library.\n\n*@category* — Runtime",
       },
       "range": {
         "start": { "line": 0, "character": 17 },
@@ -2030,7 +2030,7 @@ fn lsp_hover_asset() {
       "textDocument": {
         "uri": "deno:/asset/lib.es2015.symbol.wellknown.d.ts"
       },
-      "position": { "line": 109, "character": 13 }
+      "position": { "line": 111, "character": 13 }
     }),
   );
   assert_eq!(
@@ -2043,17 +2043,10 @@ fn lsp_hover_asset() {
       // TODO(nayeemrmn): The position returned by tsgo is wrong. Seems to be
       // reading `declare var Date` instead of `interface Date` in a different
       // lib asset.
-      "range": if false {
-        json!({
-          "start": { "line": 109, "character": 12, },
-          "end": { "line": 109, "character": 16, }
-        })
-      } else {
-        json!({
-          "start": { "line": 109, "character": 10, },
-          "end": { "line": 109, "character": 14, }
-        })
-      },
+      "range": (json!({
+          "start": { "line": 111, "character": 12, },
+          "end": { "line": 111, "character": 16, }
+        })),
     }),
   );
   client.shutdown();
@@ -2611,7 +2604,7 @@ fn lsp_workspace_disable_enable_paths() {
       json!({
         "contents": {
           "kind": "markdown",
-          "value": "```tsx\n(method) DateConstructor.now(): number\n```\nReturns the number of milliseconds elapsed since midnight, January 1, 1970 Universal Coordinated Time (UTC).",
+          "value": "```typescript\n(method) DateConstructor.now(): number\n```\nReturns the number of milliseconds elapsed since midnight, January 1, 1970 Universal Coordinated Time (UTC).",
         },
         "range": {
           "start": { "line": 0, "character": 17, },
@@ -2634,7 +2627,7 @@ fn lsp_workspace_disable_enable_paths() {
       json!({
         "contents": {
           "kind": "markdown",
-          "value": "```tsx\n(method) DateConstructor.now(): number\n```\nReturns the number of milliseconds elapsed since midnight, January 1, 1970 Universal Coordinated Time (UTC).",
+          "value": "```typescript\n(method) DateConstructor.now(): number\n```\nReturns the number of milliseconds elapsed since midnight, January 1, 1970 Universal Coordinated Time (UTC).",
         },
         "range": {
           "start": { "line": 0, "character": 17, },
@@ -2775,7 +2768,7 @@ fn lsp_exclude_config() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(method) DateConstructor.now(): number\n```\nReturns the number of milliseconds elapsed since midnight, January 1, 1970 Universal Coordinated Time (UTC).",
+        "value": "```typescript\n(method) DateConstructor.now(): number\n```\nReturns the number of milliseconds elapsed since midnight, January 1, 1970 Universal Coordinated Time (UTC).",
       },
       "range": {
         "start": { "line": 0, "character": 17, },
@@ -2853,7 +2846,7 @@ fn lsp_hover_unstable_always_enabled() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\ninterface Deno.DatagramConn\n```\n**UNSTABLE**: New API, yet to be vetted.\n\nA generic transport listener for message-oriented protocols.\n\n*@category* — Network\n\n\n*@experimental*",
+        "value": "```typescript\ninterface Deno.DatagramConn\n```\n**UNSTABLE**: New API, yet to be vetted.\n\nA generic transport listener for message-oriented protocols.\n\n*@category* — Network\n\n*@experimental*",
       },
       "range":{
         "start":{ "line":0, "character":14 },
@@ -2894,7 +2887,7 @@ fn lsp_hover_unstable_enabled() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\ninterface Deno.DatagramConn\n```\n**UNSTABLE**: New API, yet to be vetted.\n\nA generic transport listener for message-oriented protocols.\n\n*@category* — Network\n\n\n*@experimental*",
+        "value": "```typescript\ninterface Deno.DatagramConn\n```\n**UNSTABLE**: New API, yet to be vetted.\n\nA generic transport listener for message-oriented protocols.\n\n*@category* — Network\n\n*@experimental*",
       },
       "range":{
         "start":{ "line":0, "character":14 },
@@ -2957,7 +2950,7 @@ fn lsp_hover_change_mbc() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\nconst b: \"😃\"\n```\n",
+        "value": "```typescript\nconst b: \"😃\"\n```\n",
       },
       "range": {
         "start": { "line": 2, "character": 15, },
@@ -3013,7 +3006,7 @@ fn lsp_hover_closed_document() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(alias) const a: \"a\"\n```\n",
+        "value": "```typescript\n(alias) const a: \"a\"\n```\n",
       },
       "range": {
         "start": { "line": 0, "character": 9 },
@@ -3043,7 +3036,7 @@ fn lsp_hover_closed_document() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(alias) const a: \"a\"\n```\n",
+        "value": "```typescript\n(alias) const a: \"a\"\n```\n",
       },
       "range": {
         "start": { "line": 0, "character": 9 },
@@ -3281,7 +3274,7 @@ fn lsp_hover_deps_preserved_when_invalid_parse() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\nconst f: Foo\n```\n",
+        "value": "```typescript\nconst f: Foo\n```\n",
       },
       "range": {
         "start": { "line": 0, "character": 56, },
@@ -3321,7 +3314,7 @@ fn lsp_hover_deps_preserved_when_invalid_parse() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\nconst f: Foo\n```\n",
+        "value": "```typescript\nconst f: Foo\n```\n",
       },
       "range": {
         "start": { "line": 0, "character": 56, },
@@ -3572,7 +3565,7 @@ fn lsp_hover_typescript_types_via_import_map() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\nconst foo: \"foo\"\n```\n",
+        "value": "```typescript\nconst foo: \"foo\"\n```\n",
       },
       "range": {
         "start": { "line": 2, "character": 14 },
@@ -3664,11 +3657,7 @@ fn lsp_hover_jsdoc_symbol_link() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": if false {
-          json!("```tsx\nfunction a(): void\n```\nJSDoc [hello](file:///a/b.ts#1,17-1,22) and [`b`](file:///a/file.ts#5,7-5,8)")
-        } else {
-          json!("```tsx\nfunction a(): void\n```\nJSDoc [hello](file:///a/b.ts#1,1-1,27) and [`b`](file:///a/file.ts#5,7-5,14)")
-        },
+        "value": (json!("```tsx\nfunction a(): void\n```\nJSDoc [hello](file:///a/b.ts#1,17-1,22) and [`b`](file:///a/file.ts#5,7-5,8)")),
       },
       "range": {
         "start": { "line": 7, "character": 9 },
@@ -3755,8 +3744,7 @@ fn lsp_goto_type_definition() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 12, "character": 0 },
           "end": { "line": 12, "character": 1 },
@@ -3770,20 +3758,7 @@ fn lsp_goto_type_definition() {
           "start": { "line": 4, "character": 13 },
           "end": { "line": 4, "character": 14 }
         }
-      }])
-    } else {
-      json!([{
-        "targetUri": "file:///a/file.ts",
-        "targetRange": {
-          "start": { "line": 4, "character": 0 },
-          "end": { "line": 9, "character": 1 }
-        },
-        "targetSelectionRange": {
-          "start": { "line": 4, "character": 13 },
-          "end": { "line": 4, "character": 14 }
-        }
-      }])
-    },
+      }])),
   );
   client.shutdown();
 }
@@ -4117,8 +4092,7 @@ fn lsp_document_symbol() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([
+    (json!([
         {
           "name": "IFoo",
           "kind": 11,
@@ -4295,198 +4269,7 @@ fn lsp_document_symbol() {
             },
           },
         },
-      ])
-    } else {
-      json!([
-        {
-          "name": "bar",
-          "kind": 13,
-          "range": {
-            "start": { "line": 17, "character": 4 },
-            "end": { "line": 17, "character": 26 },
-          },
-          "selectionRange": {
-            "start": { "line": 17, "character": 4 },
-            "end": { "line": 17, "character": 7 },
-          },
-        },
-        {
-          "name": "Bar",
-          "kind": 5,
-          "range": {
-            "start": { "line": 4, "character": 0 },
-            "end": { "line": 13, "character": 1 },
-          },
-          "selectionRange": {
-            "start": { "line": 4, "character": 6 },
-            "end": { "line": 4, "character": 9 },
-          },
-          "children": [
-            {
-              "name": "constructor",
-              "kind": 9,
-              "range": {
-                "start": { "line": 5, "character": 2 },
-                "end": { "line": 5, "character": 35 },
-              },
-              "selectionRange": {
-                "start": { "line": 5, "character": 2 },
-                "end": { "line": 5, "character": 35 },
-              },
-            },
-            {
-              "name": "baz",
-              "kind": 6,
-              "tags": [1],
-              "range": {
-                "start": { "line": 8, "character": 2 },
-                "end": { "line": 8, "character": 25 },
-              },
-              "selectionRange": {
-                "start": { "line": 8, "character": 2 },
-                "end": { "line": 8, "character": 5 },
-              },
-            },
-            {
-              "name": "foo",
-              "kind": 6,
-              "range": {
-                "start": { "line": 6, "character": 2 },
-                "end": { "line": 6, "character": 24 },
-              },
-              "selectionRange": {
-                "start": { "line": 6, "character": 2 },
-                "end": { "line": 6, "character": 5 },
-              },
-            },
-            {
-              "name": "getStaticBar",
-              "kind": 6,
-              "range": {
-                "start": { "line": 12, "character": 2 },
-                "end": { "line": 12, "character": 57 },
-              },
-              "selectionRange": {
-                "start": { "line": 12, "character": 17 },
-                "end": { "line": 12, "character": 29 },
-              },
-            },
-            {
-              "name": "staticBar",
-              "kind": 8,
-              "range": {
-                "start": { "line": 11, "character": 2 },
-                "end": { "line": 11, "character": 32 },
-              },
-              "selectionRange": {
-                "start": { "line": 11, "character": 9 },
-                "end": { "line": 11, "character": 18 },
-              },
-            },
-            {
-              "name": "(get) value",
-              "kind": 8,
-              "range": {
-                "start": { "line": 9, "character": 2 },
-                "end": { "line": 9, "character": 35 },
-              },
-              "selectionRange": {
-                "start": { "line": 9, "character": 6 },
-                "end": { "line": 9, "character": 11 },
-              },
-            },
-            {
-              "name": "(set) value",
-              "kind": 8,
-              "range": {
-                "start": { "line": 10, "character": 2 },
-                "end": { "line": 10, "character": 42 },
-              },
-              "selectionRange": {
-                "start": { "line": 10, "character": 6 },
-                "end": { "line": 10, "character": 11 },
-              },
-            },
-            {
-              "name": "x",
-              "kind": 8,
-              "range": {
-                "start": { "line": 5, "character": 14 },
-                "end": { "line": 5, "character": 30 },
-              },
-              "selectionRange": {
-                "start": { "line": 5, "character": 21 },
-                "end": { "line": 5, "character": 22 },
-              },
-            },
-          ],
-        },
-        {
-          "name": "IFoo",
-          "kind": 11,
-          "range": {
-            "start": { "line": 0, "character": 0 },
-            "end": { "line": 2, "character": 1 },
-          },
-          "selectionRange": {
-            "start": { "line": 0, "character": 10 },
-            "end": { "line": 0, "character": 14 },
-          },
-          "children": [
-            {
-              "name": "foo",
-              "kind": 6,
-              "range": {
-                "start": { "line": 1, "character": 2 },
-                "end": { "line": 1, "character": 17 },
-              },
-              "selectionRange": {
-                "start": { "line": 1, "character": 2 },
-                "end": { "line": 1, "character": 5 },
-              },
-            },
-          ],
-        },
-        {
-          "name": "Values",
-          "kind": 10,
-          "range": {
-            "start": { "line": 15, "character": 0 },
-            "end": { "line": 15, "character": 30 },
-          },
-          "selectionRange": {
-            "start": { "line": 15, "character": 5 },
-            "end": { "line": 15, "character": 11 },
-          },
-          "children": [
-            {
-              "name": "value1",
-              "kind": 22,
-              "range": {
-                "start": { "line": 15, "character": 14 },
-                "end": { "line": 15, "character": 20 },
-              },
-              "selectionRange": {
-                "start": { "line": 15, "character": 14 },
-                "end": { "line": 15, "character": 20 },
-              },
-            },
-            {
-              "name": "value2",
-              "kind": 22,
-              "range": {
-                "start": { "line": 15, "character": 22 },
-                "end": { "line": 15, "character": 28 },
-              },
-              "selectionRange": {
-                "start": { "line": 15, "character": 22 },
-                "end": { "line": 15, "character": 28 },
-              },
-            },
-          ],
-        },
-      ])
-    },
+      ])),
   );
   client.shutdown();
 }
@@ -4516,11 +4299,10 @@ fn lsp_folding_range() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "startLine": 0,
         "startCharacter": 0,
-        "endLine": 13,
+        "endLine": 12,
         "endCharacter": 0,
         "kind": "region",
       }, {
@@ -4544,27 +4326,7 @@ fn lsp_folding_range() {
         "startCharacter": 16,
         "endLine": 7,
         "endCharacter": 5,
-      }])
-    } else {
-      json!([{
-        "startLine": 0,
-        "endLine": 12,
-        "kind": "region",
-      }, {
-        "startLine": 1,
-        "endLine": 3,
-        "kind": "comment",
-      }, {
-        "startLine": 4,
-        "endLine": 10,
-      }, {
-        "startLine": 5,
-        "endLine": 9,
-      }, {
-        "startLine": 6,
-        "endLine": 7,
-      }])
-    },
+      }])),
   );
   client.shutdown();
 }
@@ -4673,17 +4435,10 @@ fn lsp_selection_range() {
             "end": { "line": 4, "character": 5 }
           },
           "parent": {
-            "range": if false {
-              json!({
+            "range": (json!({
                 "start": { "line": 2, "character": 4 },
                 "end": { "line": 5, "character": 17 },
-              })
-            } else {
-              json!({
-                "start": { "line": 1, "character": 13 },
-                "end": { "line": 6, "character": 2 },
-              })
-            },
+              })),
             "parent": {
               "range": {
                 "start": { "line": 1, "character": 12 },
@@ -4694,27 +4449,12 @@ fn lsp_selection_range() {
                   "start": { "line": 1, "character": 2 },
                   "end": { "line": 6, "character": 3 }
                 },
-                "parent": if false {
-                  json!({
+                "parent": (json!({
                     "range": {
                       "start": { "line": 0, "character": 0 },
-                      "end": { "line": 8, "character": 0 },
-                    },
-                  })
-                } else {
-                  json!({
-                    "range": {
-                      "start": { "line": 0, "character": 11 },
                       "end": { "line": 7, "character": 0 },
                     },
-                    "parent": {
-                      "range": {
-                        "start": { "line": 0, "character": 0 },
-                        "end": { "line": 7, "character": 1 },
-                      },
-                    },
-                  })
-                }
+                  }))
               }
             }
           }
@@ -5748,8 +5488,7 @@ fn lsp_find_references() {
 
   assert_eq!(
     res,
-    if false {
-      json!([
+    (json!([
         {
           "uri": "file:///a/mod.test.ts",
           "range": {
@@ -5757,25 +5496,7 @@ fn lsp_find_references() {
             "end": { "line": 0, "character": 43 },
           },
         },
-      ])
-    } else {
-      json!([
-        {
-          "uri": "file:///a/mod.test.ts",
-          "range": {
-            "start": { "line": 0, "character": 9 },
-            "end": { "line": 0, "character": 10 },
-          },
-        },
-        {
-          "uri": "file:///a/mod.test.ts",
-          "range": {
-            "start": { "line": 0, "character": 42 },
-            "end": { "line": 0, "character": 43 },
-          },
-        },
-      ])
-    },
+      ])),
   );
 
   // test with including the declaration
@@ -5878,13 +5599,13 @@ fn lsp_signature_help() {
               "label": "a: number",
               "documentation": {
                 "kind": "markdown",
-                "value": "This is a first number.\n"
+                "value": "This is a first number."
               }
             }, {
               "label": "b: number",
               "documentation": {
                 "kind": "markdown",
-                "value": "This is a second number.\n"
+                "value": "This is a second number."
               }
             },
           ],
@@ -5936,13 +5657,13 @@ fn lsp_signature_help() {
               "label": "a: number",
               "documentation": {
                 "kind": "markdown",
-                "value": "This is a first number.\n"
+                "value": "This is a first number."
               }
             }, {
               "label": "b: number",
               "documentation": {
                 "kind": "markdown",
-                "value": "This is a second number.\n"
+                "value": "This is a second number."
               }
             }
           ],
@@ -7939,8 +7660,7 @@ fn lsp_cache_then_definition() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 47 },
@@ -7954,20 +7674,7 @@ fn lsp_cache_then_definition() {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
         },
-      }])
-    } else {
-      json!([{
-        "targetUri": "deno:/http/localhost:4545/run/002_hello.ts",
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])
-    },
+      }])),
   );
   client.shutdown();
 }
@@ -8112,7 +7819,7 @@ export class DuckConfig {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"./file02.ts\"",
+      "title": "Add import from \"./file02\"",
       "kind": "quickfix",
       "diagnostics": [{
         "range": {
@@ -8132,7 +7839,7 @@ export class DuckConfig {
                 "start": { "line": 0, "character": 0 },
                 "end": { "line": 0, "character": 0 },
               },
-              "newText": "import type { DuckConfigOptions } from \"./file02.ts\";\n\n",
+              "newText": "import type { DuckConfigOptions } from \"./file02\";\n\n",
             },
           ],
         },
@@ -8772,7 +8479,7 @@ fn lsp_code_actions_imports_respects_fmt_config() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"./file01.ts\"",
+      "title": "Add import from \"./file01\"",
       "kind": "quickfix",
       "diagnostics": [{
         "range": {
@@ -9116,11 +8823,11 @@ console.log(a, b, c);
   assert_eq!(
     res,
     // TODO(nayeemrmn): tsgo creates a redundant edit in this case. Report.
-    if false {
+    {
       json!([
         {
           "title": "Organize Imports",
-          "kind": "source.organizeImports",
+          "kind": "source.organizeImports.ts",
           "edit": {
             "changes": {
               file.uri().as_str(): [
@@ -9136,8 +8843,6 @@ console.log(a, b, c);
           },
         },
       ])
-    } else {
-      json!(null)
     },
   );
   client.shutdown();
@@ -9503,14 +9208,10 @@ fn lsp_completions() {
     json!({
       "label": "build",
       "kind": 6,
-      "detail": if false {
-        "const Deno.build: { target: string; arch: \"aarch64\" | \"x86_64\"; os: \"aix\" | \"android\" | \"darwin\" | \"freebsd\" | \"illumos\" | \"linux\" | \"netbsd\" | \"solaris\" | \"windows\"; standalone: boolean; vendor: string; env?: string | undefined; }"
-      } else {
-        "const Deno.build: {\n    target: string;\n    arch: \"x86_64\" | \"aarch64\";\n    os: \"darwin\" | \"linux\" | \"android\" | \"windows\" | \"freebsd\" | \"netbsd\" | \"aix\" | \"solaris\" | \"illumos\";\n    standalone: boolean;\n    vendor: string;\n    env?: string;\n}"
-      },
+      "detail": ("const Deno.build: { target: string; arch: \"aarch64\" | \"x86_64\"; os: \"aix\" | \"android\" | \"darwin\" | \"freebsd\" | \"illumos\" | \"linux\" | \"netbsd\" | \"solaris\" | \"windows\"; standalone: boolean; vendor: string; env?: string | undefined; }"),
       "documentation": {
         "kind": "markdown",
-        "value": "Information related to the build of the current Deno runtime.\n\nUsers are discouraged from code branching based on this information, as\nassumptions about what is available in what build environment might change\nover time. Developers should specifically sniff out the features they\nintend to use.\n\nThe intended use for the information is for logging and debugging purposes.\n\n*@category* — Runtime\n"
+        "value": "Information related to the build of the current Deno runtime.\n\nUsers are discouraged from code branching based on this information, as\nassumptions about what is available in what build environment might change\nover time. Developers should specifically sniff out the features they\nintend to use.\n\nThe intended use for the information is for logging and debugging purposes.\n\n*@category* — Runtime"
       },
       "sortText": "11",
     })
@@ -9574,11 +9275,7 @@ fn lsp_completions_optional() {
     json!({
       "label": "b?",
       "kind": 5,
-      "detail": if false {
-        "(property) A.b: string | undefined"
-      } else {
-        "(property) A.b?: string | undefined"
-      },
+      "detail": ("(property) A.b: string | undefined"),
       "sortText": "11",
       "filterText": "b",
       "insertText": "b"
@@ -9700,7 +9397,7 @@ fn lsp_completions_auto_import() {
             "start": { "line": 0, "character": 0 },
             "end": { "line": 0, "character": 0 }
           },
-          "newText": "import { add } from \"./🦕.ts\";\n\n"
+          "newText": "import { add } from \"./🦕\";\n\n"
         }
       ]
     })
@@ -13174,8 +12871,7 @@ fn lsp_lockfile_redirect_resolution() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
@@ -13189,20 +12885,7 @@ fn lsp_lockfile_redirect_resolution() {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
         },
-      }])
-    } else {
-      json!([{
-        "targetUri": "deno:/http/localhost:4545/subdir/mod2.ts",
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])
-    },
+      }])),
   );
   client.shutdown();
 }
@@ -13652,12 +13335,30 @@ fn lsp_jupyter_import_map_and_diagnostics() {
             "source": "deno-ts",
             "message": "Type 'number' is not assignable to type 'string'.",
           },
-          // Note: `const name = "Hello"` does not error here even though it
-          // shadows the ambient `name` global from `lib.deno.window.d.ts`.
-          // Notebook cells are classic scripts, so such a redeclaration would
-          // normally produce a spurious error; we filter it out because the
-          // conflicting declaration is in a default library.
-          // See https://github.com/denoland/deno/issues/22628.
+          // TODO(nayeemrmn): This only errors for classic scripts which we use
+          // for notebook cells. Figure out a workaround.
+          {
+            "range": {
+              "start": { "line": 12, "character": 16 },
+              "end": { "line": 12, "character": 20 },
+            },
+            "severity": 1,
+            "code": 2451,
+            "source": "deno-ts",
+            "message": "Cannot redeclare block-scoped variable 'name'.",
+            "relatedInformation": [
+              {
+                "location": {
+                  "uri": "deno:/asset/lib.deno.window.d.ts",
+                  "range": {
+                    "start": { "line": 599, "character": 12 },
+                    "end": { "line": 599, "character": 16 },
+                  },
+                },
+                "message": "'name' was also declared here.",
+              },
+            ],
+          },
         ],
         "version": 1,
       },
@@ -13793,14 +13494,10 @@ fn lsp_jupyter_completions() {
     json!({
       "label": "readTextFile",
       "kind": 3,
-      "detail": if false {
-        "function Deno.readTextFile(path: string | URL, options?: Deno.ReadFileOptions | undefined): Promise<string>"
-      } else {
-        "function Deno.readTextFile(path: string | URL, options?: Deno.ReadFileOptions): Promise<string>"
-      },
+      "detail": ("function Deno.readTextFile(path: string | URL, options?: Deno.ReadFileOptions | undefined): Promise<string>"),
       "documentation": {
         "kind": "markdown",
-        "value": "Asynchronously reads and returns the entire contents of a file as an UTF-8\ndecoded string.\n\n```ts\nconst data = await Deno.readTextFile(\"hello.txt\");\nconsole.log(data);\n```\n\nThe returned promise rejects if the operation fails, for example with\n[`Deno.errors.NotFound`](deno:/asset/lib.deno.ns.d.ts#176,5-176,43) if the file does not exist,\n[`Deno.errors.IsADirectory`](deno:/asset/lib.deno.ns.d.ts#309,5-309,47) if `path` refers to a directory, or\n[`Deno.errors.PermissionDenied`](deno:/asset/lib.deno.ns.d.ts#187,5-187,51) if the required permission has not\nbeen granted.\n\nRequires `allow-read` permission.\n\n*@tags* — allow-read\n\n\n*@category* — File System\n",
+        "value": "Asynchronously reads and returns the entire contents of a file as an UTF-8\ndecoded string. Reading a directory throws an error.\n\n```ts\nconst data = await Deno.readTextFile(\"hello.txt\");\nconsole.log(data);\n```\n\nRequires `allow-read` permission.\n\n*@tags* — allow-read\n\n\n*@category* — File System\n",
       },
       "sortText": "11",
     }),
@@ -14031,8 +13728,7 @@ fn lsp_non_normalized_uri_diagnostics_and_completions() {
       // Accordingly, the colon returned here is decoded.
       // Spec-compliant language clients must deal with that. See:
       // https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#uri
-      "data": if false {
-        json!({
+      "data": (json!({
           "tsGo": {
             "uri": "file:///foo:bar/file.ts",
             "data": {
@@ -14041,17 +13737,7 @@ fn lsp_non_normalized_uri_diagnostics_and_completions() {
               "name": "foo",
             },
           },
-        })
-      } else {
-        json!({
-          "tsJs": {
-            "uri": "file:///foo:bar/file.ts",
-            "position": 55,
-            "name": "foo",
-            "useCodeSnippet": false,
-          },
-        })
-      },
+        })),
     }),
   );
   client.shutdown();
@@ -15143,8 +14829,7 @@ fn lsp_completions_private_class_fields() {
   let res = client.write_request("completionItem/resolve", json!(item));
   assert_eq!(
     res,
-    if false {
-      json!({
+    (json!({
         "label": "#prop",
         "kind": 5,
         "detail": "(property) SomeClass.#prop: number",
@@ -15161,17 +14846,7 @@ fn lsp_completions_private_class_fields() {
             "end": { "line": 4, "character": 15 },
           },
         },
-      })
-    } else {
-      json!({
-        "label": "#prop",
-        "kind": 5,
-        "detail": "(property) SomeClass.#prop: number",
-        "sortText": "14",
-        "filterText": "prop",
-        "insertText": "this.#prop",
-      })
-    },
+      })),
   );
 
   let list = client.get_completion_list(
@@ -15187,8 +14862,7 @@ fn lsp_completions_private_class_fields() {
   let res = client.write_request("completionItem/resolve", json!(item));
   assert_eq!(
     res,
-    if false {
-      json!({
+    (json!({
         "label": "#prop",
         "kind": 5,
         "detail": "(property) SomeClass.#prop: number",
@@ -15204,17 +14878,7 @@ fn lsp_completions_private_class_fields() {
             "end": { "line": 5, "character": 16 },
           },
         },
-      })
-    } else {
-      json!({
-        "label": "#prop",
-        "kind": 5,
-        "detail": "(property) SomeClass.#prop: number",
-        "sortText": "14",
-        "filterText": "this.#prop",
-        "insertText": "this.#prop",
-      })
-    },
+      })),
   );
   client.shutdown();
 }
@@ -15285,7 +14949,7 @@ fn lsp_workspace_symbol() {
     }),
     json!({
       "name": "fieldA",
-      "kind": if false { 7 } else { 8 },
+      "kind": (7),
       "location": {
         "uri": "file:///a/file.ts",
         "range": {
@@ -15297,7 +14961,7 @@ fn lsp_workspace_symbol() {
     }),
     json!({
       "name": "fieldB",
-      "kind": if false { 7 } else { 8 },
+      "kind": (7),
       "location": {
         "uri": "file:///a/file.ts",
         "range": {
@@ -15309,7 +14973,7 @@ fn lsp_workspace_symbol() {
     }),
     json!({
       "name": "fieldC",
-      "kind": if false { 7 } else { 8 },
+      "kind": (7),
       "location": {
         "uri": "file:///a/file_01.ts",
         "range": {
@@ -15321,7 +14985,7 @@ fn lsp_workspace_symbol() {
     }),
     json!({
       "name": "fieldD",
-      "kind": if false { 7 } else { 8 },
+      "kind": (7),
       "location": {
         "uri": "file:///a/file_01.ts",
         "range": {
@@ -15333,7 +14997,7 @@ fn lsp_workspace_symbol() {
     }),
     json!({
       "name": "strictFieldWhitespaceValidation",
-      "kind": if false { 7 } else { 8 },
+      "kind": (7),
       "location": {
         "uri": "deno:/asset/node/http2.d.cts",
         "range": {
@@ -15344,7 +15008,7 @@ fn lsp_workspace_symbol() {
       "containerName": "SessionOptions",
     }),
   ];
-  if false {
+  {
     expected.insert(
       2,
       json!({
@@ -16092,7 +15756,7 @@ fn lsp_jsx_import_source_byonm_preact() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(property) JSXInternal.IntrinsicElements.div: JSXInternal.HTMLAttributes<HTMLDivElement>\n```\n",
+        "value": "```typescript\n(property) JSXInternal.IntrinsicElements.div: JSXInternal.HTMLAttributes<HTMLDivElement>\n```\n",
       },
       "range": {
         "start": { "line": 0, "character": 1 },
@@ -17439,8 +17103,7 @@ fn lsp_closed_file_find_references() {
 
   assert_eq!(
     res,
-    if false {
-      json!([
+    (json!([
         {
           "uri": url_to_uri(&temp_dir.url().join("mod.test.ts").unwrap()).unwrap(),
           "range": {
@@ -17448,25 +17111,7 @@ fn lsp_closed_file_find_references() {
             "end": { "line": 0, "character": 43 },
           },
         },
-      ])
-    } else {
-      json!([
-        {
-          "uri": url_to_uri(&temp_dir.url().join("mod.test.ts").unwrap()).unwrap(),
-          "range": {
-            "start": { "line": 0, "character": 9 },
-            "end": { "line": 0, "character": 10 },
-          },
-        },
-        {
-          "uri": url_to_uri(&temp_dir.url().join("mod.test.ts").unwrap()).unwrap(),
-          "range": {
-            "start": { "line": 0, "character": 42 },
-            "end": { "line": 0, "character": 43 },
-          },
-        },
-      ])
-    },
+      ])),
   );
 
   client.shutdown();
@@ -18210,13 +17855,12 @@ fn lsp_deno_json_scopes_vendor_dir() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
         },
-        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
+        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_4545/subdir/mod1.ts").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 17, "character": 0 },
@@ -18225,20 +17869,7 @@ fn lsp_deno_json_scopes_vendor_dir() {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 17, "character": 0 },
         },
-      }])
-    } else {
-      json!([{
-        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 17, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 17, "character": 0 },
-        },
-      }])
-    },
+      }])),
   );
   client.did_open(json!({
     "textDocument": {
@@ -18261,13 +17892,12 @@ fn lsp_deno_json_scopes_vendor_dir() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
         },
-        "targetUri": url_to_uri(&temp_dir.url().join("project2/vendor/http_localhost_port_4545/subdir/mod2.ts").unwrap()).unwrap(),
+        "targetUri": url_to_uri(&temp_dir.url().join("project2/vendor/http_localhost_4545/subdir/mod2.ts").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
@@ -18276,20 +17906,7 @@ fn lsp_deno_json_scopes_vendor_dir() {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
         },
-      }])
-    } else {
-      json!([{
-        "targetUri": url_to_uri(&temp_dir.url().join("project2/vendor/http_localhost_port_4545/subdir/mod2.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])
-    },
+      }])),
   );
   client.did_open(json!({
     "textDocument": {
@@ -18313,13 +17930,12 @@ fn lsp_deno_json_scopes_vendor_dir() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
         },
-        "targetUri": url_to_uri(&temp_dir.url().join("project2/project3/vendor/http_localhost_port_4545/subdir/mod3.js").unwrap()).unwrap(),
+        "targetUri": url_to_uri(&temp_dir.url().join("project2/project3/vendor/http_localhost_4545/subdir/mod3.js").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
@@ -18328,20 +17944,7 @@ fn lsp_deno_json_scopes_vendor_dir() {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
         },
-      }])
-    } else {
-      json!([{
-        "targetUri": url_to_uri(&temp_dir.url().join("project2/project3/vendor/http_localhost_port_4545/subdir/mod3.js").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])
-    },
+      }])),
   );
   client.shutdown();
 }
@@ -18920,11 +18523,7 @@ fn lsp_deno_json_scopes_call_hierarchy() {
           "uri": file3.uri(),
           "range": {
             "start": { "line": 1, "character": 6 },
-            "end": if false {
-              json!({ "line": 4, "character": 0 })
-            } else {
-              json!({ "line": 3, "character": 4 })
-            },
+            "end": (json!({ "line": 4, "character": 0 })),
           },
           "selectionRange": {
             "start": { "line": 0, "character": 0 },
@@ -19587,8 +19186,7 @@ fn lsp_workspace_lockfile() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
@@ -19602,20 +19200,7 @@ fn lsp_workspace_lockfile() {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
         },
-      }])
-    } else {
-      json!([{
-        "targetUri": "deno:/http/localhost:4545/subdir/mod2.ts",
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])
-    },
+      }])),
   );
   client.shutdown();
 }
@@ -19660,13 +19245,12 @@ fn lsp_deno_json_workspace_vendor_dir() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
         },
-        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
+        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_4545/subdir/mod1.ts").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 17, "character": 0 },
@@ -19675,20 +19259,7 @@ fn lsp_deno_json_workspace_vendor_dir() {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 17, "character": 0 },
         },
-      }])
-    } else {
-      json!([{
-        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 17, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 17, "character": 0 },
-        },
-      }])
-    },
+      }])),
   );
   client.shutdown();
 }
@@ -19736,8 +19307,7 @@ fn lsp_deno_json_workspace_node_modules_dir() {
     Url::from_directory_path(temp_dir.path().canonicalize()).unwrap();
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 28 },
@@ -19751,20 +19321,7 @@ fn lsp_deno_json_workspace_node_modules_dir() {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
         },
-      }])
-    } else {
-      json!([{
-        "targetUri": url_to_uri(&canon_temp_dir.join("project1/node_modules/.deno/@denotest+add@1.0.0/node_modules/@denotest/add/index.d.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])
-    },
+      }])),
   );
   client.shutdown();
 }
@@ -20389,8 +19946,7 @@ fn lsp_npm_workspace() {
   // The temp dir is symlinked on the CI
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 0, "character": 9 },
           "end": { "line": 0, "character": 12 },
@@ -20398,26 +19954,13 @@ fn lsp_npm_workspace() {
         "targetUri": url_to_uri(&temp_dir.url().join("packages/add/index.ts").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
+          "end": { "line": 0, "character": 0 },
         },
         "targetSelectionRange": {
           "start": { "line": 0, "character": 16 },
           "end": { "line": 0, "character": 19 },
         },
-      }])
-    } else {
-      json!([{
-        "targetUri": url_to_uri(&temp_dir.url().join("packages/add/index.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 0, "character": 67 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 16 },
-          "end": { "line": 0, "character": 19 },
-        },
-      }])
-    },
+      }])),
   );
   client.shutdown();
 }
@@ -20845,28 +20388,13 @@ fn lsp_sloppy_imports_prefers_dts() {
   );
   assert_eq!(
     response,
-    if false {
-      json!([
+    (json!([
         {
           "uri": file.uri(),
           // the usage
           "range": file.range_of_nth(1, "foo"),
         },
-      ])
-    } else {
-      json!([
-        {
-          "uri": file.uri(),
-          // the import
-          "range": file.range_of("foo"),
-        },
-        {
-          "uri": file.uri(),
-          // the usage
-          "range": file.range_of_nth(1, "foo"),
-        },
-      ])
-    },
+      ])),
   );
 }
 
@@ -22453,8 +21981,7 @@ fn lsp_import_raw_imports_goto_definition() {
   );
   assert_eq!(
     res,
-    if false {
-      json!([{
+    (json!([{
         "originSelectionRange": {
           "start": { "line": 2, "character": 18 },
           "end": { "line": 2, "character": 22 },
@@ -22468,24 +21995,7 @@ fn lsp_import_raw_imports_goto_definition() {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 0, "character": 0 },
         },
-      }])
-    } else {
-      // TODO(nayeemrmn): This URI here contains an unnecessary fragment, and
-      // the ranges target the position of the exported symbol in the synthetic
-      // types file. Both of these should be masked. There's no urgency though
-      // since our tsgo integration handles it properly.
-      json!([{
-        "targetUri": format!("{}#denoRawImport=text.ts", text_file.uri().as_str()),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 5 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 6 },
-          "end": { "line": 0, "character": 10 },
-        },
-      }])
-    },
+      }])),
   );
 }
 
