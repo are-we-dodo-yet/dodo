@@ -199,7 +199,7 @@ pub fn lib_has_dom(compiler_options: &serde_json::Value) -> bool {
 impl Shared {
   fn deno_uri_for_path(&self, path: &str) -> Option<String> {
     let url = if let Some(name) = path.strip_prefix("/$deno/types/deno/") {
-      if !name.starts_with("lib.") {
+      if name == "index.d.ts" {
         return None;
       }
       Url::parse(&format!("{ASSET_PREFIX}{name}")).ok()?
@@ -825,15 +825,51 @@ fn to_lsproto<T: Json>(value: &serde_json::Value) -> Result<T, AnyError> {
     .map_err(|e| anyhow!("failed to encode language service request: {e}"))
 }
 
+fn resolve_client_capabilities(
+  client_capabilities: &lsp::ClientCapabilities,
+) -> Option<lsproto::ResolvedClientCapabilities> {
+  let mut value = serde_json::to_value(client_capabilities).ok()?;
+  let semantic_tokens = &mut value["textDocument"]["semanticTokens"];
+  if semantic_tokens.get("tokenTypes").is_none() {
+    if !semantic_tokens.is_object() {
+      *semantic_tokens = serde_json::json!({
+        "requests": { "range": true, "full": true },
+        "formats": ["relative"],
+      });
+    }
+    semantic_tokens["tokenTypes"] = serde_json::json!([
+      "class",
+      "enum",
+      "interface",
+      "namespace",
+      "typeParameter",
+      "type",
+      "parameter",
+      "variable",
+      "enumMember",
+      "property",
+      "function",
+      "method",
+    ]);
+    semantic_tokens["tokenModifiers"] = serde_json::json!([
+      "declaration",
+      "static",
+      "async",
+      "readonly",
+      "defaultLibrary",
+      "local",
+    ]);
+  }
+  Some(to_lsproto::<lsproto::ClientCapabilities>(&value).ok()?.resolve())
+}
+
 pub fn semantic_tokens_legend(
   client_capabilities: &lsp::ClientCapabilities,
 ) -> lsp::SemanticTokensLegend {
-  let legend = serde_json::to_value(client_capabilities)
-    .ok()
-    .and_then(|value| to_lsproto::<lsproto::ClientCapabilities>(&value).ok())
+  let legend = resolve_client_capabilities(client_capabilities)
     .map(|capabilities| {
       tsrs_ls::semantic_tokens_legend(
-        &capabilities.resolve().text_document.semantic_tokens,
+        &capabilities.text_document.semantic_tokens,
       )
     })
     .and_then(|legend| tsrs_core::json::marshal(&legend.to_json()).ok())
@@ -909,12 +945,8 @@ fn create_session(
     .read()
     .as_ref()
     .and_then(|snapshot| {
-      serde_json::to_value(&*snapshot.config.client_capabilities).ok()
+      resolve_client_capabilities(&snapshot.config.client_capabilities)
     })
-    .and_then(|value| {
-      shared.params::<lsproto::ClientCapabilities>(value).ok()
-    })
-    .map(|capabilities| capabilities.resolve())
     .unwrap_or_default();
   let ctx = lsproto::with_client_capabilities(
     &Context::background(),
