@@ -8006,7 +8006,7 @@ fn lsp_code_actions_imports_dts() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"./decl.d.ts\"",
+      "title": "Add import from \"./decl\"",
       "kind": "quickfix",
       "diagnostics": [{
         "range": {
@@ -8628,7 +8628,7 @@ fn lsp_quote_style_from_workspace_settings() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"./file01.ts\"",
+      "title": "Add import from \"./file01\"",
       "kind": "quickfix",
       "diagnostics": [{
         "range": {
