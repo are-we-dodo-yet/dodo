@@ -243,37 +243,44 @@ impl TsServer {
 
   pub async fn provide_code_lenses(
     &self,
-    _module: &DocumentModule,
+    module: &DocumentModule,
   ) -> Result<Option<Vec<lsp::CodeLens>>, AnyError> {
-    Ok(None)
+    self.0.provide_code_lenses(module).await
+  }
+
+  pub async fn resolve_code_lens(
+    &self,
+    code_lens: lsp::CodeLens,
+  ) -> Result<lsp::CodeLens, AnyError> {
+    self.0.resolve_code_lens(code_lens).await
   }
 
   pub async fn provide_semantic_tokens_full(
     &self,
-    _module: &DocumentModule,
+    module: &DocumentModule,
   ) -> Result<Option<lsp::SemanticTokensResult>, AnyError> {
-    Ok(None)
+    self.0.provide_semantic_tokens_full(module).await
   }
 
   pub async fn provide_semantic_tokens_range(
     &self,
-    _module: &DocumentModule,
-    _range: lsp::Range,
+    module: &DocumentModule,
+    range: lsp::Range,
   ) -> Result<Option<lsp::SemanticTokensRangeResult>, AnyError> {
-    Ok(None)
+    self.0.provide_semantic_tokens_range(module, range).await
   }
 
   pub async fn provide_will_rename_files(
     &self,
-    _file_renames: &[lsp::FileRename],
+    file_renames: &[lsp::FileRename],
   ) -> Result<Option<lsp::WorkspaceEdit>, AnyError> {
-    Ok(None)
+    self.0.provide_will_rename_files(file_renames.to_vec()).await
   }
 
   pub async fn provide_workspace_symbol(
     &self,
-    _query: &str,
+    query: &str,
   ) -> Result<Option<Vec<lsp::SymbolInformation>>, AnyError> {
-    Ok(None)
+    self.0.provide_workspace_symbol(query.to_string()).await
   }
 }

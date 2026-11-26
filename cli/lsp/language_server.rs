@@ -901,10 +901,14 @@ impl Inner {
     if !exists_enabled_document {
       return;
     }
-    self.task_queue.queue_task(Box::new(|ls| {
+    let client_capabilities = self.config.client_capabilities.clone();
+    self.task_queue.queue_task(Box::new(move |ls| {
       spawn(async move {
         let register_options =
-          serde_json::to_value(semantic_tokens_registration_options()).unwrap();
+          serde_json::to_value(semantic_tokens_registration_options(
+            &client_capabilities,
+          ))
+          .unwrap();
         ls.client.when_outside_lsp_lock().register_capability(vec![Registration {
           id: "textDocument/semanticTokens".to_string(),
           method: "textDocument/semanticTokens".to_string(),
@@ -2526,8 +2530,18 @@ impl Inner {
     let mark = self
       .performance
       .mark_with_args("lsp.code_lens_resolve", &code_lens);
-    let _ = token;
-    let result = Ok(code_lens);
+    let result = if code_lens.data.is_some() && code_lens.command.is_none() {
+      self.ts_server.resolve_code_lens(code_lens).await.map_err(|err| {
+        if token.is_cancelled() {
+          LspError::request_cancelled()
+        } else {
+          error!("Unable to get resolved code lens: {:#}", err);
+          LspError::internal_error()
+        }
+      })
+    } else {
+      Ok(code_lens)
+    };
     self.performance.measure(mark);
     result
   }
