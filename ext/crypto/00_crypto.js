@@ -233,6 +233,15 @@ applyWebIdlInterfaceShape(SubtleCrypto);
 // call hands `webidl.brand` and `kKeyObject` to Rust so freshly-minted
 // `CryptoKey`s carry both brands.
 let subtleSingleton;
+
+core.addSnapshotHooks(() => {
+  subtleSingleton = undefined;
+  cryptoSingleton = undefined;
+  uuidBatchData = undefined;
+  uuidBatch = UUID_BATCH_SIZE;
+  Crypto.unregisterSymbols();
+});
+
 function getSubtleSingleton() {
   if (subtleSingleton === undefined) {
     Crypto.registerSymbols(webidl.brand, kKeyObject);

@@ -1836,6 +1836,15 @@ pub static COMPILE_SUBCOMMAND: CommandDef = CommandDef {
       .action(ArgAction::Set)
       .num_args(NumArgs::Exact(1))
 .help("Stable identity for the compiled app.\n  Determines where origin-bound storage such as the default `Deno.openKv()`,\n  `localStorage` and `caches` is persisted (under the platform's app data directory).\n  Defaults to the output file name. Set this to keep storage stable across renames."),
+    ArgDef::new("snapshot")
+      .long("snapshot")
+      .set_true()
+.help("Experimental. Evaluate the entrypoint at compile time and embed a V8 heap snapshot.\n  Top-level code runs once while compiling (with import.meta.main === false); at startup the\n  snapshot is restored and the entrypoint's exported main() function is called.\n  Only supported for the host target."),
+    ArgDef::new("strip-sources")
+      .long("strip-sources")
+      .set_true()
+      .requires(&["snapshot"])
+.help("Experimental. Leave the source code of modules evaluated into the snapshot out of the executable.\n  Writes source maps for decoding stack traces to <output>.sourcemaps/.\n  Function.prototype.toString() of stripped functions returns placeholder text."),
     ArgDef::new("exclude-unused-npm")
       .long("exclude-unused-npm")
       .set_true()

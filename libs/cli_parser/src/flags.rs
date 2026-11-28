@@ -222,6 +222,8 @@ pub struct CompileFlags {
   /// JS engine the compiled binary should run on. Named `engine` because
   /// `deno desktop --backend` already means the render backend.
   pub engine: JavaScriptEngine,
+  pub snapshot: bool,
+  pub strip_sources: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

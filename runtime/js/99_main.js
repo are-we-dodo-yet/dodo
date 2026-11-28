@@ -35,6 +35,7 @@ const {
   ArrayPrototypeFilter,
   ArrayPrototypeIncludes,
   ArrayPrototypeMap,
+  ArrayPrototypePush,
   Error,
   ErrorPrototype,
   FunctionPrototypeBind,
@@ -52,9 +53,12 @@ const {
   Promise,
   PromisePrototypeThen,
   PromiseResolve,
+  Proxy,
   queueMicrotask,
   ReflectApply,
+  ReflectConstruct,
   ReflectOwnKeys,
+  SafeWeakRef,
   StringPrototypePadEnd,
   Symbol,
   SymbolDispose,
@@ -125,6 +129,7 @@ import {
 import {
   mainRuntimeGlobalProperties,
   memoizeLazy,
+  resetMemoizedLazy,
 } from "ext:runtime/98_global_scope_window.js";
 import {
   workerRuntimeGlobalProperties,
@@ -1197,6 +1202,107 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
   }
 }
 
+function refreshMainRuntime(runtimeOptions) {
+  const {
+    6: argv0,
+    7: nodeDebug,
+    17: nodeClusterUniqueId,
+    18: nodeClusterSchedPolicy,
+  } = runtimeOptions;
+  resetMemoizedLazy();
+  performance.setTimeOrigin();
+  const runtimeArgs = {
+    argv0,
+    nodeDebug,
+    nodeClusterUniqueId,
+    nodeClusterSchedPolicy,
+    denoArgs: Deno.args,
+    get execPath() {
+      return Deno.execPath();
+    },
+    get pid() {
+      return Deno.pid;
+    },
+    get ppid() {
+      return Deno.ppid;
+    },
+  };
+  const nodeBootstrapArgs = internals.__nodeBootstrapArgs;
+  if (nodeBootstrapArgs) {
+    nodeBootstrapArgs.argv0 = argv0;
+    nodeBootstrapArgs.nodeDebug = nodeDebug;
+    nodeBootstrapArgs.nodeClusterUniqueId = nodeClusterUniqueId;
+    nodeBootstrapArgs.nodeClusterSchedPolicy = nodeClusterSchedPolicy;
+    nodeBootstrapArgs.denoArgs = runtimeArgs.denoArgs;
+  }
+  core.runSnapshotRestoreHooks(runtimeArgs);
+}
+
+const intlConstructorNames = [
+  "Collator",
+  "DateTimeFormat",
+  "DisplayNames",
+  "DurationFormat",
+  "ListFormat",
+  "Locale",
+  "NumberFormat",
+  "PluralRules",
+  "RelativeTimeFormat",
+  "Segmenter",
+];
+let snapshotBuildIntl = null;
+
+function startMainRuntimeSnapshotBuild() {
+  const originals = [];
+  const live = [];
+  for (let i = 0; i < intlConstructorNames.length; i++) {
+    const name = intlConstructorNames[i];
+    const original = Intl[name];
+    if (original === undefined) {
+      continue;
+    }
+    const track = (obj) => {
+      ArrayPrototypePush(live, { name, ref: new SafeWeakRef(obj) });
+      return obj;
+    };
+    Intl[name] = new Proxy(original, {
+      __proto__: null,
+      construct(target, args, newTarget) {
+        return track(ReflectConstruct(target, args, newTarget));
+      },
+      apply(target, thisArg, args) {
+        return track(ReflectApply(target, thisArg, args));
+      },
+    });
+    ArrayPrototypePush(originals, { name, original });
+  }
+  snapshotBuildIntl = { originals, live };
+}
+
+function prepareMainRuntimeSnapshot() {
+  core.runSnapshotPrepareHooks();
+  if (snapshotBuildIntl !== null) {
+    const { originals } = snapshotBuildIntl;
+    for (let i = 0; i < originals.length; i++) {
+      Intl[originals[i].name] = originals[i].original;
+    }
+  }
+}
+
+function liveSnapshotBlockers() {
+  const blockers = [];
+  if (snapshotBuildIntl !== null) {
+    const { live } = snapshotBuildIntl;
+    for (let i = 0; i < live.length; i++) {
+      if (live[i].ref.deref() !== undefined) {
+        ArrayPrototypePush(blockers, `Intl.${live[i].name}`);
+      }
+    }
+    snapshotBuildIntl = null;
+  }
+  return blockers;
+}
+
 function bootstrapWorkerRuntime(
   runtimeOptions,
   name,
@@ -1379,6 +1485,10 @@ const dispatchProcessBeforeExitEvent = (...args) =>
 
 globalThis.bootstrap = {
   mainRuntime: bootstrapMainRuntime,
+  refreshMainRuntime,
+  startMainRuntimeSnapshotBuild,
+  prepareMainRuntimeSnapshot,
+  liveSnapshotBlockers,
   workerRuntime: bootstrapWorkerRuntime,
   dispatchLoadEvent,
   dispatchUnloadEvent,

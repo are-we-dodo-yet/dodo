@@ -1054,8 +1054,35 @@
     }
   }
 
+  const snapshotPrepareHooks = [];
+  const snapshotRestoreHooks = [];
+
+  function addSnapshotHooks(prepare, restore) {
+    if (prepare) {
+      ArrayPrototypePush(snapshotPrepareHooks, prepare);
+    }
+    if (restore) {
+      ArrayPrototypePush(snapshotRestoreHooks, restore);
+    }
+  }
+
+  function runSnapshotPrepareHooks() {
+    for (let i = 0; i < snapshotPrepareHooks.length; i++) {
+      snapshotPrepareHooks[i]();
+    }
+  }
+
+  function runSnapshotRestoreHooks(args) {
+    for (let i = 0; i < snapshotRestoreHooks.length; i++) {
+      snapshotRestoreHooks[i](args);
+    }
+  }
+
   // Extra Deno.core.* exports
   const core = ObjectAssign(globalThis.Deno.core, {
+    addSnapshotHooks,
+    runSnapshotPrepareHooks,
+    runSnapshotRestoreHooks,
     internalRidSymbol: Symbol("Deno.internal.rid"),
     internalFdSymbol: Symbol("Deno.internal.fd"),
     resources,

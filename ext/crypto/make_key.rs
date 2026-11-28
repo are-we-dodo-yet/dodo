@@ -53,6 +53,12 @@ pub fn set_symbols(symbols: CryptoSymbols) {
   });
 }
 
+pub fn clear_symbols() {
+  SYMBOLS.with(|cell| {
+    cell.borrow_mut().take();
+  });
+}
+
 /// Lend the registered symbols to `f`. Returns `None` if [`set_symbols`]
 /// has not been called on this thread. The borrow scope is short — the
 /// callback only needs scope-local `v8::Local`s built from the cached

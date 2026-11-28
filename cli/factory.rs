@@ -1389,6 +1389,9 @@ impl CliFactory {
         std::env::var("DENO_DISABLE_OFFSCREEN_CANVAS").as_deref(),
         Ok("1") | Ok("true")
       ),
+      main_startup_snapshot: None,
+      will_snapshot: false,
+      main_trailing_external_references: Vec::new(),
     })
   }
 

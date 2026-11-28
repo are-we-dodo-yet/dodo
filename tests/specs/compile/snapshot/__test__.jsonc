@@ -1,0 +1,107 @@
+{
+  "tempDir": true,
+  "tests": {
+    "main_export": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app main.ts",
+        "output": "main_compile.out"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": "a b",
+        "output": "main_run.out"
+      }]
+    },
+    "default_fetch": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app default_fetch.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "default_fetch_run.out"
+      }]
+    },
+    "fork_other_module": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --include fork_child.js --output app fork_main.js",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "parent got: pong\n"
+      }]
+    },
+    "strip_sources": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --strip-sources --include strip_late.ts --output app strip_main.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "strip_run.out"
+      }, {
+        "if": "unix",
+        "args": "run -A strip_check.ts",
+        "output": "strip_check.out"
+      }]
+    },
+    "strip_sources_worker": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --strip-sources --include strip_worker.js --output app strip_worker_main.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "strip_worker_run.out"
+      }, {
+        "if": "unix",
+        "args": "run -A strip_worker_check.ts",
+        "output": "strip_worker_check.out"
+      }]
+    },
+    "strip_requires_snapshot": {
+      "args": "compile -A --strip-sources --output app main.ts",
+      "output": "[WILDCARD]--snapshot[WILDCARD]",
+      "exitCode": 1
+    },
+    "no_main": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app no_main.ts",
+      "output": "no_main.out",
+      "exitCode": 1
+    },
+    "pending_work": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app pending_work.ts",
+      "output": "pending_work.out",
+      "exitCode": 1
+    },
+    "native_object": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app native_object.ts",
+      "output": "native_object.out",
+      "exitCode": 1
+    },
+    "intl_object": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app intl_object.ts",
+      "output": "intl_object.out",
+      "exitCode": 1
+    },
+    "cross_target": {
+      "args": "compile -A --snapshot --target x86_64-pc-windows-msvc --output app main.ts",
+      "output": "cross_target.out",
+      "exitCode": 1
+    }
+  }
+}

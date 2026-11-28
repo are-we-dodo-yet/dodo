@@ -524,6 +524,8 @@ async fn compile_desktop(
     minify: false,
     exclude_unused_npm: desktop_flags.exclude_unused_npm,
     engine: desktop_flags.engine,
+    snapshot: false,
+    strip_sources: false,
   };
 
   let mut temp_flags = flags.clone();
