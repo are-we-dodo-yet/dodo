@@ -18,6 +18,7 @@ use deno_core::CompiledWasmModuleStore;
 use deno_core::Extension;
 use deno_core::InspectorSessionKind;
 use deno_core::JsRuntime;
+use deno_core::JsRuntimeForSnapshot;
 use deno_core::JsRuntimeInspector;
 use deno_core::LocalInspectorSession;
 use deno_core::ModuleCodeString;
@@ -197,19 +198,22 @@ pub struct MainWorker {
   should_wait_for_inspector_session: bool,
   exit_code: ExitCode,
   bootstrap_fn_global: Option<v8::Global<v8::Function>>,
+  bootstrap_ns_global: v8::Global<v8::Object>,
+  snapshotted_main_namespace: Option<v8::Global<v8::Object>>,
   dispatch_load_event_fn_global: v8::Global<v8::Function>,
   dispatch_beforeunload_event_fn_global: v8::Global<v8::Function>,
   dispatch_unload_event_fn_global: v8::Global<v8::Function>,
   dispatch_process_beforeexit_event_fn_global: v8::Global<v8::Function>,
   dispatch_process_exit_event_fn_global: v8::Global<v8::Function>,
-  memory_trim_handle: Option<tokio::task::JoinHandle<()>>,
+  memory_trim_handle: Option<MemoryTrimHandle>,
+  will_snapshot: bool,
 }
 
-impl Drop for MainWorker {
+struct MemoryTrimHandle(tokio::task::JoinHandle<()>);
+
+impl Drop for MemoryTrimHandle {
   fn drop(&mut self) {
-    if let Some(memory_trim_handle) = self.memory_trim_handle.take() {
-      memory_trim_handle.abort();
-    }
+    self.0.abort();
   }
 }
 
@@ -313,6 +317,10 @@ pub struct WorkerOptions {
   pub enable_stack_trace_arg_in_ops: bool,
 
   pub unconfigured_runtime: Option<UnconfiguredRuntime>,
+
+  pub will_snapshot: bool,
+
+  pub trailing_external_references: Vec<v8::ExternalReference>,
 }
 
 impl Default for WorkerOptions {
@@ -340,6 +348,8 @@ impl Default for WorkerOptions {
       enable_raw_imports: false,
       enable_stack_trace_arg_in_ops: false,
       unconfigured_runtime: None,
+      will_snapshot: false,
+      trailing_external_references: Vec::new(),
     }
   }
 }
@@ -454,6 +464,9 @@ impl MainWorker {
     let (mut worker, bootstrap_options) =
       Self::from_options(main_module, services, options);
     worker.bootstrap(bootstrap_options);
+    if worker.will_snapshot {
+      worker.call_bootstrap_ns_fn(b"startMainRuntimeSnapshotBuild");
+    }
     worker
   }
 
@@ -517,7 +530,8 @@ impl MainWorker {
     // check options that require configuring a new jsruntime
     if options.unconfigured_runtime.is_some()
       && (options.enable_stack_trace_arg_in_ops
-        || op_metrics_factory_fn.is_some())
+        || op_metrics_factory_fn.is_some()
+        || options.will_snapshot)
     {
       options.unconfigured_runtime = None;
     }
@@ -556,8 +570,17 @@ impl MainWorker {
         extensions,
         op_metrics_factory_fn,
         enable_stack_trace_arg_in_ops: options.enable_stack_trace_arg_in_ops,
+        will_snapshot: options.will_snapshot,
+        trailing_external_references: std::mem::take(
+          &mut options.trailing_external_references,
+        ),
       })
     };
+    let mut embedder_data =
+      js_runtime.take_snapshotted_embedder_data().into_iter();
+    let snapshotted_bootstrap_ns = embedder_data.next();
+    let snapshotted_main_namespace = embedder_data.next();
+    let from_bootstrapped_snapshot = snapshotted_bootstrap_ns.is_some();
 
     js_runtime
       .set_eval_context_code_cache_cbs(services.v8_code_cache.map(|cache| {
@@ -690,7 +713,9 @@ impl MainWorker {
 
       // Put inspector handle into the op state so we can put a breakpoint when
       // executing a CJS entrypoint.
-      state.put(js_runtime.inspector());
+      if js_runtime.has_inspector() {
+        state.put(js_runtime.inspector());
+      }
 
       state.put::<PermissionsContainer>(services.permissions);
       state.put(ops::TestingFeaturesEnabled(enable_testing_features));
@@ -700,7 +725,9 @@ impl MainWorker {
     // Register the uv_loop_t (created by deno_node extension state callback)
     // The uv loop is auto-created and registered by JsRuntime::new_inner.
 
-    if let Some(server) = get_inspector_server() {
+    if let Some(server) = get_inspector_server()
+      && js_runtime.has_inspector()
+    {
       let inspector_url = server.register_inspector(
         main_module.to_string(),
         js_runtime.inspector(),
@@ -712,6 +739,8 @@ impl MainWorker {
 
     let (
       bootstrap_fn_global,
+      bootstrap_ns_global,
+      snapshotted_main_namespace,
       dispatch_load_event_fn_global,
       dispatch_beforeunload_event_fn_global,
       dispatch_unload_event_fn_global,
@@ -722,15 +751,25 @@ impl MainWorker {
       deno_core::scope!(scope, &mut js_runtime);
       let context_local = v8::Local::new(scope, context);
       let global_obj = context_local.global(scope);
-      let bootstrap_str =
-        v8::String::new_external_onebyte_static(scope, b"bootstrap").unwrap();
-      let bootstrap_ns: v8::Local<v8::Object> = global_obj
-        .get(scope, bootstrap_str.into())
-        .unwrap()
-        .try_into()
-        .unwrap();
-      let main_runtime_str =
-        v8::String::new_external_onebyte_static(scope, b"mainRuntime").unwrap();
+      let bootstrap_ns: v8::Local<v8::Object> = match snapshotted_bootstrap_ns {
+        Some(ns) => v8::Local::new(scope, ns).try_into().unwrap(),
+        None => {
+          let bootstrap_str =
+            v8::String::new_external_onebyte_static(scope, b"bootstrap")
+              .unwrap();
+          global_obj
+            .get(scope, bootstrap_str.into())
+            .unwrap()
+            .try_into()
+            .unwrap()
+        }
+      };
+      let main_runtime_str = if from_bootstrapped_snapshot {
+        v8::String::new_external_onebyte_static(scope, b"refreshMainRuntime")
+          .unwrap()
+      } else {
+        v8::String::new_external_onebyte_static(scope, b"mainRuntime").unwrap()
+      };
       let bootstrap_fn =
         bootstrap_ns.get(scope, main_runtime_str.into()).unwrap();
       let bootstrap_fn =
@@ -789,8 +828,15 @@ impl MainWorker {
       let dispatch_process_exit_event_fn =
         v8::Local::<v8::Function>::try_from(dispatch_process_exit_event_fn)
           .unwrap();
+      let snapshotted_main_namespace = snapshotted_main_namespace.map(|ns| {
+        let ns: v8::Local<v8::Object> =
+          v8::Local::new(scope, ns).try_into().unwrap();
+        v8::Global::new(scope, ns)
+      });
       (
         v8::Global::new(scope, bootstrap_fn),
+        v8::Global::new(scope, bootstrap_ns),
+        snapshotted_main_namespace,
         v8::Global::new(scope, dispatch_load_event_fn),
         v8::Global::new(scope, dispatch_beforeunload_event_fn),
         v8::Global::new(scope, dispatch_unload_event_fn),
@@ -806,12 +852,15 @@ impl MainWorker {
         .should_wait_for_inspector_session,
       exit_code,
       bootstrap_fn_global: Some(bootstrap_fn_global),
+      bootstrap_ns_global,
+      snapshotted_main_namespace,
       dispatch_load_event_fn_global,
       dispatch_beforeunload_event_fn_global,
       dispatch_unload_event_fn_global,
       dispatch_process_beforeexit_event_fn_global,
       dispatch_process_exit_event_fn_global,
       memory_trim_handle: None,
+      will_snapshot: options.will_snapshot,
     };
     (worker, options.bootstrap)
   }
@@ -862,6 +911,45 @@ impl MainWorker {
     }
   }
 
+  fn namespace_has_entry(
+    &mut self,
+    namespace: &v8::Global<v8::Object>,
+  ) -> bool {
+    deno_core::scope!(scope, &mut self.js_runtime);
+    let namespace = v8::Local::new(scope, namespace);
+    let main_key =
+      v8::String::new_external_onebyte_static(scope, b"main").unwrap();
+    if namespace
+      .get(scope, main_key.into())
+      .is_some_and(|main| main.is_function())
+    {
+      return true;
+    }
+    let default_key =
+      v8::String::new_external_onebyte_static(scope, b"default").unwrap();
+    let fetch_key =
+      v8::String::new_external_onebyte_static(scope, b"fetch").unwrap();
+    namespace
+      .get(scope, default_key.into())
+      .and_then(|default| v8::Local::<v8::Object>::try_from(default).ok())
+      .and_then(|default| default.get(scope, fetch_key.into()))
+      .is_some_and(|fetch| fetch.is_function())
+  }
+
+  fn call_bootstrap_ns_fn(
+    &mut self,
+    name: &'static [u8],
+  ) -> Option<v8::Global<v8::Value>> {
+    deno_core::scope!(scope, &mut self.js_runtime);
+    let ns = v8::Local::new(scope, &self.bootstrap_ns_global);
+    let key = v8::String::new_external_onebyte_static(scope, name).unwrap();
+    let f: v8::Local<v8::Function> =
+      ns.get(scope, key.into())?.try_into().ok()?;
+    let undefined = v8::undefined(scope);
+    let result = f.call(scope, undefined.into(), &[])?;
+    Some(v8::Global::new(scope, result))
+  }
+
   #[cfg(not(target_os = "linux"))]
   pub fn setup_memory_trim_handler(&mut self) {
     // Noop
@@ -902,7 +990,149 @@ impl MainWorker {
       }
     });
 
-    self.memory_trim_handle = Some(memory_trim_handle);
+    self.memory_trim_handle = Some(MemoryTrimHandle(memory_trim_handle));
+  }
+
+  pub fn has_snapshotted_main_module(&self) -> bool {
+    self.snapshotted_main_namespace.is_some()
+  }
+
+  pub fn call_snapshotted_main_module(&mut self) -> Result<(), Box<JsError>> {
+    let Some(namespace) = self.snapshotted_main_namespace.take() else {
+      return Ok(());
+    };
+    self
+      .js_runtime
+      .call_main_module_handlers(namespace.clone())?;
+    deno_core::scope!(scope, &mut self.js_runtime);
+    v8::tc_scope!(scope, scope);
+    let namespace = v8::Local::new(scope, namespace);
+    let main_str =
+      v8::String::new_external_onebyte_static(scope, b"main").unwrap();
+    let main_fn = namespace.get(scope, main_str.into());
+    if let Some(main_fn) =
+      main_fn.and_then(|f| f.try_cast::<v8::Function>().ok())
+    {
+      let undefined = v8::undefined(scope);
+      main_fn.call(scope, undefined.into(), &[]);
+    }
+    if let Some(exception) = scope.exception() {
+      return Err(JsError::from_v8_exception(scope, exception));
+    }
+    Ok(())
+  }
+
+  pub fn prepare_snapshot(
+    &mut self,
+    main_module: Option<ModuleId>,
+  ) -> Result<(), JsErrorBox> {
+    let pending = self.js_runtime.pending_work_for_snapshot();
+    if !pending.is_empty() {
+      return Err(JsErrorBox::generic(format!(
+        "Cannot create a snapshot while the event loop has pending work: {}. Top-level code must finish all asynchronous work; start servers, timers and other long-running work from main() instead.",
+        pending.join(", ")
+      )));
+    }
+    let main_namespace =
+      main_module.map(|id| self.js_runtime.get_module_namespace(id).unwrap());
+    if let Some(namespace) = &main_namespace
+      && !self.namespace_has_entry(namespace)
+    {
+      return Err(JsErrorBox::generic(
+        "The entrypoint must export a main() function, or a default export with a fetch() handler, to be compiled with a snapshot.",
+      ));
+    }
+    let bootstrapped = self.bootstrap_fn_global.is_none();
+    if bootstrapped {
+      self.call_bootstrap_ns_fn(b"prepareMainRuntimeSnapshot");
+    }
+    self.js_runtime.v8_isolate().low_memory_notification();
+    let mut live = self
+      .js_runtime
+      .live_cppgc_objects()
+      .iter()
+      .map(|(name, count)| format!("{name} x{count}"))
+      .collect::<Vec<_>>();
+    if bootstrapped
+      && let Some(blockers) = self.call_bootstrap_ns_fn(b"liveSnapshotBlockers")
+    {
+      deno_core::scope!(scope, &mut self.js_runtime);
+      let blockers = v8::Local::new(scope, blockers);
+      if let Ok(blockers) = v8::Local::<v8::Array>::try_from(blockers) {
+        for i in 0..blockers.length() {
+          if let Some(name) = blockers.get_index(scope, i) {
+            live.push(name.to_rust_string_lossy(scope));
+          }
+        }
+      }
+    }
+    if !live.is_empty() {
+      let live = live.join(", ");
+      return Err(JsErrorBox::generic(format!(
+        "Cannot create a snapshot while native objects are alive: {live}. Create them inside main() instead of at the top level."
+      )));
+    }
+    Ok(())
+  }
+
+  pub fn snapshot(mut self, main_module: Option<ModuleId>) -> Box<[u8]> {
+    let main_namespace =
+      main_module.map(|id| self.js_runtime.get_module_namespace(id).unwrap());
+    let MainWorker {
+      js_runtime,
+      bootstrap_fn_global,
+      bootstrap_ns_global,
+      snapshotted_main_namespace,
+      dispatch_load_event_fn_global,
+      dispatch_beforeunload_event_fn_global,
+      dispatch_unload_event_fn_global,
+      dispatch_process_beforeexit_event_fn_global,
+      dispatch_process_exit_event_fn_global,
+      memory_trim_handle,
+      ..
+    } = self;
+    drop(memory_trim_handle);
+    drop(snapshotted_main_namespace);
+    drop(dispatch_load_event_fn_global);
+    drop(dispatch_beforeunload_event_fn_global);
+    drop(dispatch_unload_event_fn_global);
+    drop(dispatch_process_beforeexit_event_fn_global);
+    drop(dispatch_process_exit_event_fn_global);
+    let bootstrapped = bootstrap_fn_global.is_none();
+    drop(bootstrap_fn_global);
+    let Ok(mut js_runtime) = js_runtime.try_into_snapshot_runtime() else {
+      panic!("MainWorker was not created with will_snapshot");
+    };
+    let embedder_data = {
+      let isolate = js_runtime.v8_isolate();
+      v8::scope!(scope, isolate);
+      let tmpl = deno_node::init_global_template(
+        scope,
+        deno_node::ContextInitMode::ForSnapshot,
+      );
+      let ctx = deno_node::create_v8_context(
+        scope,
+        tmpl,
+        deno_node::ContextInitMode::ForSnapshot,
+        std::ptr::null_mut(),
+      );
+      assert_eq!(scope.add_context(ctx), deno_node::VM_CONTEXT_INDEX);
+      let bootstrap_ns = v8::Local::new(scope, bootstrap_ns_global);
+      let main_namespace = main_namespace.map(|ns| v8::Local::new(scope, ns));
+      let mut embedder_data = vec![];
+      if bootstrapped {
+        embedder_data.push(v8::Global::new(
+          scope,
+          v8::Local::<v8::Value>::from(bootstrap_ns),
+        ));
+        if let Some(ns) = main_namespace {
+          embedder_data
+            .push(v8::Global::new(scope, v8::Local::<v8::Value>::from(ns)));
+        }
+      }
+      embedder_data
+    };
+    js_runtime.snapshot_with_embedder_data(embedder_data)
   }
 
   /// See [JsRuntime::execute_script](deno_core::JsRuntime::execute_script)
@@ -1272,6 +1502,8 @@ struct CommonRuntimeOptions {
   extensions: Vec<Extension>,
   op_metrics_factory_fn: Option<OpMetricsFactoryFn>,
   enable_stack_trace_arg_in_ops: bool,
+  will_snapshot: bool,
+  trailing_external_references: Vec<v8::ExternalReference>,
 }
 
 struct EnableRawImports(Arc<AtomicBool>);
@@ -1279,11 +1511,12 @@ struct EnableRawImports(Arc<AtomicBool>);
 fn common_runtime(opts: CommonRuntimeOptions) -> JsRuntime {
   let enable_raw_imports = Arc::new(AtomicBool::new(false));
 
-  let js_runtime = JsRuntime::new(RuntimeOptions {
+  let runtime_options = RuntimeOptions {
     module_loader: Some(opts.module_loader),
     startup_snapshot: opts.startup_snapshot,
     residual_lazy_js_sources: opts.residual_lazy_js_sources,
     residual_lazy_esm_sources: opts.residual_lazy_esm_sources,
+    trailing_external_references: opts.trailing_external_references,
     create_params: opts.create_params,
     skip_op_registration: opts.skip_op_registration,
     shared_array_buffer_store: opts.shared_array_buffer_store,
@@ -1295,7 +1528,7 @@ fn common_runtime(opts: CommonRuntimeOptions) -> JsRuntime {
     })),
     #[cfg(not(feature = "transpile"))]
     extension_transpiler: None,
-    inspector: true,
+    inspector: !opts.will_snapshot,
     is_main: true,
     worker_id: None,
     op_metrics_factory_fn: opts.op_metrics_factory_fn,
@@ -1314,7 +1547,12 @@ fn common_runtime(opts: CommonRuntimeOptions) -> JsRuntime {
       create_custom_module_evaluation_callback(),
     ),
     eval_context_code_cache_cbs: None,
-  });
+  };
+  let js_runtime = if opts.will_snapshot {
+    JsRuntimeForSnapshot::new(runtime_options).into_runtime()
+  } else {
+    JsRuntime::new(runtime_options)
+  };
 
   js_runtime
     .op_state()
@@ -1386,6 +1624,8 @@ impl UnconfiguredRuntime {
       extensions,
       op_metrics_factory_fn: None,
       enable_stack_trace_arg_in_ops: false,
+      will_snapshot: false,
+      trailing_external_references: Vec::new(),
     });
 
     UnconfiguredRuntime {

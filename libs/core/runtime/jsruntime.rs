@@ -172,6 +172,7 @@ pub(crate) struct IsolateAllocations {
   /// empty bytes avoids duplicating residual sources (which the binary already
   /// ships via the residual table).
   pub(crate) lazy_source_specifiers: Box<[ModuleName]>,
+  pub(crate) inherited_snapshot_sources: Vec<&'static [u8]>,
   pub(crate) near_heap_limit_callback_data:
     Option<(Box<RefCell<dyn Any>>, v8::NearHeapLimitCallback)>,
 }
@@ -218,6 +219,7 @@ pub(crate) struct InnerIsolateState {
   op_count: usize,
   source_count: usize,
   addl_refs_count: usize,
+  trailing_refs_count: usize,
   main_realm: ManuallyDrop<JsRealm>,
   pub(crate) state: ManuallyDropRc<JsRuntimeState>,
   v8_isolate: ManuallyDrop<v8::OwnedIsolate>,
@@ -539,6 +541,7 @@ pub struct JsRuntimeState {
   pub(crate) cppgc_template: RefCell<Option<v8::Global<v8::FunctionTemplate>>>,
   pub(crate) function_templates: Rc<RefCell<FunctionTemplateData>>,
   pub(crate) callsite_prototype: RefCell<Option<v8::Global<v8::Object>>>,
+  snapshotted_embedder_data: RefCell<Vec<v8::Global<v8::Value>>>,
   waker: Arc<AtomicWaker>,
   /// Foreground V8 tasks queued by the custom platform. Shared with the
   /// global isolate registry so background threads can push tasks, while
@@ -597,6 +600,8 @@ pub struct RuntimeOptions {
   /// Source for `lazy_loaded_esm` files that were *not* consumed at snapshot
   /// build time. See [`Self::residual_lazy_js_sources`].
   pub residual_lazy_esm_sources: &'static [(&'static str, &'static str)],
+
+  pub trailing_external_references: Vec<v8::ExternalReference>,
 
   /// Should op registration be skipped?
   pub skip_op_registration: bool,
@@ -900,6 +905,7 @@ impl JsRuntime {
       cppgc_template: None.into(),
       function_templates: Default::default(),
       callsite_prototype: None.into(),
+      snapshotted_embedder_data: Default::default(),
       lazy_extensions,
       tla_stall_retries: Cell::new(0),
     });
@@ -956,11 +962,24 @@ impl JsRuntime {
       .as_ref()
       .map(|d| d.snapshot_data.source_count)
       .unwrap_or_default();
+    let trailing_refs_count = options.trailing_external_references.len();
+    if let Some(data) = &sidecar_data {
+      assert!(
+        trailing_refs_count >= data.snapshot_data.trailing_refs_count,
+        "the startup snapshot needs {} trailing external references, got {}",
+        data.snapshot_data.trailing_refs_count,
+        trailing_refs_count
+      );
+    }
 
     let snapshot_sources: Vec<&[u8]> = sidecar_data
       .as_mut()
       .map(|s| std::mem::take(&mut s.snapshot_data.external_strings))
       .unwrap_or_default();
+    debug_assert_eq!(snapshot_sources.len(), sources_in_snapshot);
+    if will_snapshot {
+      isolate_allocations.inherited_snapshot_sources = snapshot_sources.clone();
+    }
     (
       isolate_allocations.externalized_sources,
       isolate_allocations.original_sources,
@@ -977,6 +996,7 @@ impl JsRuntime {
       &isolate_allocations.externalized_sources,
       ops_in_snapshot,
       sources_in_snapshot,
+      &options.trailing_external_references,
     );
 
     let has_snapshot = maybe_startup_snapshot.is_some();
@@ -1085,12 +1105,23 @@ impl JsRuntime {
         bindings::initialize_deno_core_namespace(scope, context, init_mode);
         bindings::initialize_primordials_and_infra(scope)?;
       }
+      let snapshotted_core_obj =
+        snapshotted_data.as_mut().and_then(|(data, store)| {
+          let obj = store.get::<v8::Object>(scope, data.deno_core_obj?);
+          Some(v8::Local::new(scope, obj))
+        });
+      let deno_core_obj = snapshotted_core_obj
+        .unwrap_or_else(|| bindings::deno_core_obj_from_global(scope, context));
+      context_state
+        .deno_core_obj
+        .borrow_mut()
+        .replace(v8::Global::new(scope, deno_core_obj));
       // If we're creating a new runtime or there are new ops to register
       // set up JavaScript bindings for them.
       if init_mode.needs_ops_bindings() {
         bindings::initialize_deno_core_ops_bindings(
           scope,
-          context,
+          deno_core_obj,
           &context_state.op_ctxs,
           &context_state.op_method_decls,
           methods_ctx_offset,
@@ -1110,7 +1141,7 @@ impl JsRuntime {
         // still on the global — it's scrubbed from the public `Deno` after
         // bootstrap, so the post-bootstrap deferred caller can't read them.
         let (ops_obj, stub_fn) =
-          bindings::snapshotted_fast_op_refs(scope, context);
+          bindings::snapshotted_fast_op_refs(scope, deno_core_obj);
         *context_state.deferred_fast_ops.borrow_mut() = Some((
           v8::Global::new(scope, ops_obj),
           v8::Global::new(scope, stub_fn),
@@ -1164,6 +1195,17 @@ impl JsRuntime {
           snapshotted_data
             .js_handled_promise_rejection_cb
             .map(|cb| data_store.get(scope, cb));
+        *exception_state.js_format_exception_cb.borrow_mut() = snapshotted_data
+          .js_format_exception_cb
+          .map(|cb| data_store.get(scope, cb));
+        *context_state.js_wasm_streaming_cb.borrow_mut() = snapshotted_data
+          .js_wasm_streaming_cb
+          .map(|cb| data_store.get(scope, cb));
+        *state_rc.snapshotted_embedder_data.borrow_mut() = snapshotted_data
+          .embedder_data
+          .iter()
+          .map(|id| data_store.get(scope, *id))
+          .collect();
         module_map.update_with_snapshotted_data(
           scope,
           &mut data_store,
@@ -1240,6 +1282,7 @@ impl JsRuntime {
         extensions,
         source_count,
         addl_refs_count,
+        trailing_refs_count,
         main_realm: ManuallyDrop::new(main_realm),
         state: ManuallyDropRc(ManuallyDrop::new(state_rc)),
         v8_isolate: ManuallyDrop::new(isolate),
@@ -1317,7 +1360,7 @@ impl JsRuntime {
     // Every runtime gets a uv loop for the libuv compat layer (timers,
     // I/O, setImmediate, etc.). Stored in both OpState (for ext/node ops
     // that need the raw pointer) and ContextState (for event loop phases).
-    if !will_snapshot {
+    {
       // SAFETY: zeroed memory is valid for uv_loop_t before uv_loop_init.
       let mut uv_loop =
         Box::new(unsafe { std::mem::zeroed::<uv_compat::UvLoop>() });
@@ -1434,6 +1477,86 @@ impl JsRuntime {
   #[inline]
   pub fn inspector(&self) -> Rc<JsRuntimeInspector> {
     self.inner.state.inspector()
+  }
+
+  pub fn has_inspector(&self) -> bool {
+    self.inner.state.has_inspector.get()
+  }
+
+  pub fn live_cppgc_objects(&self) -> Vec<(&'static str, usize)> {
+    crate::cppgc::live_objects()
+  }
+
+  pub fn pending_work_for_snapshot(&mut self) -> Vec<&'static str> {
+    scope!(scope, self);
+    let state = EventLoopPendingState::new_from_scope(scope);
+    let mut kinds = vec![];
+    if state.has_pending_ops || state.has_pending_external_ops {
+      kinds.push("pending async operations");
+    }
+    if state.has_pending_timers {
+      kinds.push("timers");
+    }
+    if state.has_outstanding_immediates {
+      kinds.push("immediates");
+    }
+    if state.has_uv_alive_handles {
+      kinds.push("libuv handles");
+    }
+    if state.has_pending_dyn_imports || state.has_pending_dyn_module_evaluation
+    {
+      kinds.push("dynamic imports");
+    }
+    if state.has_pending_module_evaluation {
+      kinds.push("module evaluation");
+    }
+    if state.has_tick_scheduled {
+      kinds.push("next ticks");
+    }
+    if state.has_pending_promise_events {
+      kinds.push("unhandled promise rejections");
+    }
+    kinds
+  }
+
+  pub fn try_into_snapshot_runtime(
+    self,
+  ) -> Result<JsRuntimeForSnapshot, Box<JsRuntime>> {
+    if self.inner.will_snapshot {
+      Ok(JsRuntimeForSnapshot(self))
+    } else {
+      Err(Box::new(self))
+    }
+  }
+
+  pub fn take_snapshotted_embedder_data(
+    &mut self,
+  ) -> Vec<v8::Global<v8::Value>> {
+    std::mem::take(
+      &mut *self.inner.state.snapshotted_embedder_data.borrow_mut(),
+    )
+  }
+
+  pub fn call_main_module_handlers(
+    &mut self,
+    namespace: v8::Global<v8::Object>,
+  ) -> Result<(), Box<JsError>> {
+    let module_map = self.inner.main_realm.0.module_map().clone();
+    let handlers = std::mem::take(
+      &mut module_map.get_data().borrow_mut().main_module_callbacks,
+    );
+    scope!(scope, self);
+    v8::tc_scope!(tc_scope, scope);
+    let ns = v8::Local::new(tc_scope, namespace).into();
+    let recv = v8::undefined(tc_scope).into();
+    for handler in handlers {
+      let handler = v8::Local::new(tc_scope, handler);
+      handler.call(tc_scope, recv, &[ns]);
+      if let Some(exception) = tc_scope.exception() {
+        return Err(JsError::from_v8_exception(tc_scope, exception));
+      }
+    }
+    Ok(())
   }
 
   #[inline]
@@ -1704,10 +1827,11 @@ impl JsRuntime {
       let context = realm.context();
       let context_local = v8::Local::new(scope, context);
       let global = context_local.global(scope);
-      let deno_obj: v8::Local<v8::Object> =
-        bindings::get(scope, global, DENO, "Deno");
-      let core_obj: v8::Local<v8::Object> =
-        bindings::get(scope, deno_obj, CORE, "Deno.core");
+      let core_obj = realm.0.context_state.deno_core_obj.borrow().clone();
+      let core_obj: v8::Local<v8::Object> = match core_obj {
+        Some(obj) => v8::Local::new(scope, obj),
+        None => bindings::deno_core_obj_from_global(scope, context_local),
+      };
 
       let event_loop_tick_cb: v8::Local<v8::Function> = bindings::get(
         scope,
@@ -1822,7 +1946,9 @@ impl JsRuntime {
         set_tick_info_fn.call(scope, undefined, &[tick_info_array.into()]);
         // Clean up the init-only setter from Deno.core
         let key = SET_TICK_INFO.v8_string(scope).unwrap();
-        core_obj.delete(scope, key.into());
+        if !will_snapshot {
+          core_obj.delete(scope, key.into());
+        }
       }
 
       // Create a shared Uint32Array backed by ContextState::immediate_info
@@ -1853,7 +1979,9 @@ impl JsRuntime {
         let undefined: v8::Local<v8::Value> = v8::undefined(scope).into();
         set_imm_info_fn.call(scope, undefined, &[imm_info_array.into()]);
         let key = SET_IMMEDIATE_INFO.v8_string(scope).unwrap();
-        core_obj.delete(scope, key.into());
+        if !will_snapshot {
+          core_obj.delete(scope, key.into());
+        }
       }
 
       // Create a shared Int32Array backed by ContextState::timer_info
@@ -1884,7 +2012,9 @@ impl JsRuntime {
         let undefined: v8::Local<v8::Value> = v8::undefined(scope).into();
         set_timer_info_fn.call(scope, undefined, &[timer_info_array.into()]);
         let key = SET_TIMER_INFO.v8_string(scope).unwrap();
-        core_obj.delete(scope, key.into());
+        if !will_snapshot {
+          core_obj.delete(scope, key.into());
+        }
       }
 
       (
@@ -2925,14 +3055,91 @@ impl JsRuntimeForSnapshot {
       options.unsafe_expose_natives_and_gc(),
     );
 
+    crate::cppgc::set_track_live_objects(true);
     let runtime = JsRuntime::new_inner(options, true)?;
     Ok(JsRuntimeForSnapshot(runtime))
+  }
+
+  pub fn into_runtime(self) -> JsRuntime {
+    self.0
+  }
+
+  fn detach_shared_info_buffers(&mut self) {
+    let realm = JsRealm::clone(&self.inner.main_realm);
+    let Some(core_obj) = realm.0.context_state.deno_core_obj.borrow().clone()
+    else {
+      return;
+    };
+    let state_rc = realm.0.state();
+    let tick_info = state_rc.tick_info.to_vec();
+    let immediate_info: Vec<u8> = state_rc
+      .immediate_info
+      .iter()
+      .flat_map(|v| v.to_ne_bytes())
+      .collect();
+    let timer_info: Vec<u8> = state_rc
+      .timer_info
+      .iter()
+      .flat_map(|v| v.to_ne_bytes())
+      .collect();
+    jsrealm::context_scope!(scope, realm, self.v8_isolate());
+    let core_obj = v8::Local::new(scope, core_obj);
+    let undefined: v8::Local<v8::Value> = v8::undefined(scope).into();
+    fn new_buffer<'s>(
+      scope: &mut v8::PinScope<'s, '_>,
+      bytes: Vec<u8>,
+    ) -> v8::Local<'s, v8::ArrayBuffer> {
+      let backing_store =
+        v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared();
+      v8::ArrayBuffer::with_backing_store(scope, &backing_store)
+    }
+    let len = tick_info.len();
+    let ab = new_buffer(scope, tick_info);
+    let array = v8::Uint8Array::new(scope, ab, 0, len).unwrap();
+    let setter: v8::Local<v8::Function> =
+      bindings::get(scope, core_obj, SET_TICK_INFO, "Deno.core.__setTickInfo");
+    setter.call(scope, undefined, &[array.into()]);
+    let len = immediate_info.len() / 4;
+    let ab = new_buffer(scope, immediate_info);
+    let array = v8::Uint32Array::new(scope, ab, 0, len).unwrap();
+    let setter: v8::Local<v8::Function> = bindings::get(
+      scope,
+      core_obj,
+      SET_IMMEDIATE_INFO,
+      "Deno.core.__setImmediateInfo",
+    );
+    setter.call(scope, undefined, &[array.into()]);
+    let len = timer_info.len() / 4;
+    let ab = new_buffer(scope, timer_info);
+    let array = v8::Int32Array::new(scope, ab, 0, len).unwrap();
+    let setter: v8::Local<v8::Function> = bindings::get(
+      scope,
+      core_obj,
+      SET_TIMER_INFO,
+      "Deno.core.__setTimerInfo",
+    );
+    setter.call(scope, undefined, &[array.into()]);
   }
 
   /// Takes a snapshot and consumes the runtime.
   ///
   /// `Error` can usually be downcast to `JsError`.
-  pub fn snapshot(mut self) -> Box<[u8]> {
+  pub fn snapshot(self) -> Box<[u8]> {
+    self.snapshot_with_embedder_data(vec![])
+  }
+
+  pub fn snapshot_with_embedder_data(
+    mut self,
+    embedder_data: Vec<v8::Global<v8::Value>>,
+  ) -> Box<[u8]> {
+    std::mem::take(
+      &mut *self.inner.state.snapshotted_embedder_data.borrow_mut(),
+    );
+    self.detach_shared_info_buffers();
+    {
+      let realm = JsRealm::clone(&self.inner.main_realm);
+      realm.0.detach_uv_loop(self.v8_isolate());
+    }
     // Ensure there are no live inspectors to prevent crashes.
     self.inner.prepare_for_cleanup();
     let original_sources =
@@ -2950,10 +3157,13 @@ impl JsRuntimeForSnapshot {
       self.consumed_lazy_specifiers().into_iter().collect();
     let lazy_source_start =
       original_sources.len() - lazy_source_specifiers.len();
-    let external_strings = original_sources
-      .iter()
-      .enumerate()
-      .map(|(i, s)| {
+    let inherited_snapshot_sources =
+      std::mem::take(&mut self.0.allocations.inherited_snapshot_sources);
+    let source_count =
+      inherited_snapshot_sources.len() + self.inner.source_count;
+    let external_strings = inherited_snapshot_sources
+      .into_iter()
+      .chain(original_sources.iter().enumerate().map(|(i, s)| {
         if i >= lazy_source_start
           && !consumed
             .contains(lazy_source_specifiers[i - lazy_source_start].as_str())
@@ -2961,7 +3171,7 @@ impl JsRuntimeForSnapshot {
           return &[][..];
         }
         s.as_str().as_bytes()
-      })
+      }))
       .collect();
     let realm = JsRealm::clone(&self.inner.main_realm);
 
@@ -3019,6 +3229,32 @@ impl JsRuntimeForSnapshot {
           .clone()
       }
       .map(|cb| data_store.register(cb));
+      let js_format_exception_cb = realm
+        .0
+        .context_state
+        .exception_state
+        .js_format_exception_cb
+        .borrow()
+        .clone()
+        .map(|cb| data_store.register(cb));
+      let js_wasm_streaming_cb = realm
+        .0
+        .context_state
+        .js_wasm_streaming_cb
+        .borrow()
+        .clone()
+        .map(|cb| data_store.register(cb));
+      let deno_core_obj = realm
+        .0
+        .context_state
+        .deno_core_obj
+        .borrow()
+        .clone()
+        .map(|obj| data_store.register(obj));
+      let embedder_data = embedder_data
+        .into_iter()
+        .map(|value| data_store.register(value))
+        .collect();
 
       let ext_import_meta_proto = realm
         .0
@@ -3033,9 +3269,14 @@ impl JsRuntimeForSnapshot {
         function_templates_data,
         op_count: self.inner.op_count,
         addl_refs_count: self.inner.addl_refs_count,
-        source_count: self.inner.source_count,
+        trailing_refs_count: self.inner.trailing_refs_count,
+        source_count,
         extensions: self.inner.extensions.clone(),
         js_handled_promise_rejection_cb: maybe_js_handled_promise_rejection_cb,
+        js_format_exception_cb,
+        js_wasm_streaming_cb,
+        deno_core_obj,
+        embedder_data,
         ext_import_meta_proto,
         ext_source_maps,
         external_strings,
@@ -3057,7 +3298,6 @@ impl JsRuntimeForSnapshot {
       .prepare_for_snapshot()
       .create_blob(v8::FunctionCodeHandling::Keep)
       .unwrap();
-
     snapshot::serialize(v8_data, sidecar_data)
   }
 }

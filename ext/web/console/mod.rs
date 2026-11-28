@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use deno_core::GarbageCollected;
+use deno_core::JsRuntime;
 use deno_core::OpState;
 use deno_core::op2;
 use deno_core::v8;
@@ -1002,7 +1003,6 @@ pub fn op_console_strip_vt(#[string] s: &str) -> String {
 pub struct Console {
   print_func: v8::TracedReference<v8::Function>,
   intrinsics: v8::TracedReference<v8::Object>,
-  intr_cache: RefCell<Option<std::rc::Rc<CachedIntrinsics>>>,
   no_color_stdout: v8::TracedReference<v8::Function>,
   no_color_stderr: v8::TracedReference<v8::Function>,
   count_map: RefCell<HashMap<String, u64>>,
@@ -1088,14 +1088,8 @@ impl Console {
       .intrinsics
       .get(scope)
       .ok_or_else(|| type_err(scope, "console intrinsics are unavailable"))?;
-    if let Some(cached) = self.intr_cache.borrow().as_ref() {
-      if cached.matches(scope, obj) {
-        return Ok(cached.clone());
-      }
-    }
-    let parsed = std::rc::Rc::new(parse_intrinsics_global(scope, obj)?);
-    *self.intr_cache.borrow_mut() = Some(parsed.clone());
-    Ok(parsed)
+    let state = JsRuntime::op_state_from(scope);
+    cached_intrinsics(scope, &state, obj)
   }
 
   fn log_with_level<'a>(
@@ -1151,7 +1145,6 @@ impl Console {
     Console {
       print_func: v8::TracedReference::new(scope, print_func),
       intrinsics: v8::TracedReference::new(scope, intrinsics),
-      intr_cache: RefCell::new(None),
       no_color_stdout: v8::TracedReference::new(scope, no_color_stdout),
       no_color_stderr: v8::TracedReference::new(scope, no_color_stderr),
       count_map: RefCell::new(HashMap::new()),

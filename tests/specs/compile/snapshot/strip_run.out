@@ -1,0 +1,4 @@
+point_1:2
+toString hidden true
+loaded at run time
+at fail (file:///tmp/deno-compile-app/strip_util.ts:1:[WILDLINE]

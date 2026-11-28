@@ -48,6 +48,7 @@ pub(crate) fn create_external_references(
   sources: &[v8::OneByteConst],
   ops_in_snapshot: usize,
   sources_in_snapshot: usize,
+  trailing_references: &[v8::ExternalReference],
 ) -> Vec<v8::ExternalReference> {
   // Overallocate a bit, it's better than having to resize the vector.
   let mut references = Vec::with_capacity(
@@ -57,6 +58,7 @@ pub(crate) fn create_external_references(
       + additional_references.len()
       + sources.len()
       + 18 // for callsite_fns
+      + trailing_references.len()
       + 1, // nullptr
   );
 
@@ -172,6 +174,8 @@ pub(crate) fn create_external_references(
   references.push(v8::ExternalReference {
     function: callsite_fns::to_string.map_fn_to(),
   });
+
+  references.extend_from_slice(trailing_references);
 
   // null terminate so rusty_v8 doesn't have to make a copy.
   references.push(v8::ExternalReference {
@@ -418,22 +422,27 @@ fn name_key<'s, 'i>(
 }
 
 /// Set up JavaScript bindings for ops.
-pub(crate) fn initialize_deno_core_ops_bindings<'s, 'i>(
+pub(crate) fn deno_core_obj_from_global<'s, 'i>(
   scope: &mut v8::PinScope<'s, 'i>,
   context: v8::Local<'s, v8::Context>,
+) -> v8::Local<'s, v8::Object> {
+  let global = context.global(scope);
+  let deno_obj = get(scope, global, DENO, "Deno");
+  get(scope, deno_obj, CORE, "Deno.core")
+}
+
+pub(crate) fn initialize_deno_core_ops_bindings<'s, 'i>(
+  scope: &mut v8::PinScope<'s, 'i>,
+  deno_core_obj: v8::Local<'s, v8::Object>,
   op_ctxs: &[OpCtx],
   op_method_decls: &[OpMethodDecl],
   methods_ctx_offset: usize,
   fn_template_store: &mut FunctionTemplateData,
   will_snapshot: bool,
 ) {
-  let global = context.global(scope);
-
   // Set up JavaScript bindings for the defined op - this will insert proper
   // `v8::Function` into `Deno.core.ops` object. For async ops, there a bit
   // more machinery involved, see comment below.
-  let deno_obj = get(scope, global, DENO, "Deno");
-  let deno_core_obj = get(scope, deno_obj, CORE, "Deno.core");
   let deno_core_ops_obj: v8::Local<v8::Object> =
     get(scope, deno_core_obj, OPS, "Deno.core.ops");
 
@@ -728,11 +737,8 @@ pub(crate) fn upgrade_snapshotted_ops_with_fast_calls<'s, 'i>(
 /// stashes the result (`ContextState::deferred_fast_ops`) for later use.
 pub(crate) fn snapshotted_fast_op_refs<'s, 'i>(
   scope: &mut v8::PinScope<'s, 'i>,
-  context: v8::Local<'s, v8::Context>,
+  deno_core_obj: v8::Local<'s, v8::Object>,
 ) -> (v8::Local<'s, v8::Object>, v8::Local<'s, v8::Function>) {
-  let global = context.global(scope);
-  let deno_obj = get(scope, global, DENO, "Deno");
-  let deno_core_obj = get(scope, deno_obj, CORE, "Deno.core");
   let deno_core_ops_obj: v8::Local<v8::Object> =
     get(scope, deno_core_obj, OPS, "Deno.core.ops");
   let set_up_async_stub_fn: v8::Local<v8::Function> = get(

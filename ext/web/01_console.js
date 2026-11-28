@@ -67,6 +67,7 @@ const {
   SafeArrayIterator,
   SafeRegExp,
   Set,
+  SafeWeakMap,
   SetPrototype,
   String,
   StringPrototype,
@@ -495,8 +496,15 @@ function getConsoleInspectOptions(noColor) {
 
 const isConsoleInstance = Symbol("isConsoleInstance");
 
+let consoleWraps = new SafeWeakMap();
+
+function dropConsoleWraps() {
+  consoleWraps = new SafeWeakMap();
+}
+
+core.addSnapshotHooks(dropConsoleWraps);
+
 class Console {
-  #wrap = null;
   #printFunc = null;
   // Reference to the namespace object returned from the constructor; `group`
   // routes its label through the namespace's (possibly inspector-wrapped)
@@ -509,16 +517,18 @@ class Console {
   // The cppgc-backed implementation can't be created while snapshotting
   // (no cppgc heap exists yet), so it is created lazily on first use.
   #getWrap() {
-    if (this.#wrap === null) {
-      this.#wrap = new ConsoleWrap(
+    let wrap = consoleWraps.get(this);
+    if (wrap === undefined) {
+      wrap = new ConsoleWrap(
         this.#printFunc,
         intrinsics,
         getStdoutNoColor,
         getStderrNoColor,
       );
-      this.#wrap.indentLevel = this.#indentLevel;
+      wrap.indentLevel = this.#indentLevel;
+      consoleWraps.set(this, wrap);
     }
-    return this.#wrap;
+    return wrap;
   }
 
   constructor(printFunc) {
@@ -526,13 +536,15 @@ class Console {
     ObjectDefineProperty(this, "indentLevel", {
       __proto__: null,
       get: () => {
-        return this.#wrap === null ? this.#indentLevel : this.#wrap.indentLevel;
+        const wrap = consoleWraps.get(this);
+        return wrap === undefined ? this.#indentLevel : wrap.indentLevel;
       },
       set: (value) => {
-        if (this.#wrap === null) {
+        const wrap = consoleWraps.get(this);
+        if (wrap === undefined) {
           this.#indentLevel = value;
         } else {
-          this.#wrap.indentLevel = value;
+          wrap.indentLevel = value;
         }
       },
       enumerable: true,
@@ -745,6 +757,7 @@ return {
   getStdoutNoColor,
   inspect,
   inspectArgs,
+  dropConsoleWraps,
   quoteString,
   setNoColorFns,
   stripVTControlCharacters,

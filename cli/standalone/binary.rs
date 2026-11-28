@@ -37,6 +37,7 @@ use deno_lib::standalone::binary::SerializedWorkspaceResolver;
 use deno_lib::standalone::binary::SerializedWorkspaceResolverImportMap;
 use deno_lib::standalone::binary::SpecifierDataStore;
 use deno_lib::standalone::binary::SpecifierId;
+use deno_lib::standalone::binary::StrippedSourcesTable;
 use deno_lib::standalone::virtual_fs::BuiltVfs;
 use deno_lib::standalone::virtual_fs::DENO_COMPILE_GLOBAL_NODE_MODULES_DIR_NAME;
 use deno_lib::standalone::virtual_fs::OffsetWithLength;
@@ -347,6 +348,9 @@ pub struct WriteBinOptions<'a> {
   pub include_paths: &'a [ModuleSpecifier],
   pub exclude_paths: Vec<PathBuf>,
   pub compile_flags: &'a CompileFlags,
+  pub startup_snapshot: Option<StartupSnapshotSegment<'a>>,
+  pub strip_modules: &'a HashSet<ModuleSpecifier>,
+  pub log_summary: bool,
 }
 
 pub struct DenoCompileBinaryWriter<'a> {
@@ -396,7 +400,7 @@ impl<'a> DenoCompileBinaryWriter<'a> {
   pub async fn write_bin(
     &self,
     options: WriteBinOptions<'_>,
-  ) -> Result<(), AnyError> {
+  ) -> Result<WrittenBinary, AnyError> {
     // Select base binary based on target
     let mut original_binary =
       self.get_base_binary(options.compile_flags).await?;
@@ -636,7 +640,7 @@ impl<'a> DenoCompileBinaryWriter<'a> {
     &self,
     options: WriteBinOptions<'_>,
     original_bin: Vec<u8>,
-  ) -> Result<(), AnyError> {
+  ) -> Result<WrittenBinary, AnyError> {
     let WriteBinOptions {
       writer,
       display_output_filename,
@@ -645,6 +649,9 @@ impl<'a> DenoCompileBinaryWriter<'a> {
       include_paths,
       exclude_paths,
       compile_flags,
+      startup_snapshot,
+      strip_modules,
+      log_summary,
     } = options;
     let ca_data = match self.cli_options.ca_data() {
       Some(CaData::File(ca_file)) => Some(
@@ -656,6 +663,11 @@ impl<'a> DenoCompileBinaryWriter<'a> {
     let mut vfs = VfsBuilder::new();
     for path in exclude_paths {
       vfs.add_exclude_path(path);
+    }
+    for specifier in strip_modules {
+      if specifier.scheme() == "file" {
+        vfs.add_stripped_path(deno_path_util::url_to_file_path(specifier)?);
+      }
     }
     // Embed the workspace package.json files so the standalone binary's node
     // resolver can read their "exports" (and other) fields at runtime. Without
@@ -825,6 +837,14 @@ impl<'a> DenoCompileBinaryWriter<'a> {
         deno_graph::Module::Npm(_)
         | deno_graph::Module::Node(_)
         | deno_graph::Module::External(_) => (None, MediaType::Unknown),
+      };
+      let maybe_original_source = if strip_modules.contains(module.specifier())
+      {
+        maybe_transpiled = None;
+        maybe_source_map = None;
+        maybe_original_source.map(|_| Default::default())
+      } else {
+        maybe_original_source
       };
       if let Some(original_source) = maybe_original_source {
         asset_module_urls.swap_remove(module.specifier());
@@ -1106,7 +1126,9 @@ impl<'a> DenoCompileBinaryWriter<'a> {
       aggregated_env_vars
     };
 
-    output_vfs(&vfs, display_output_filename);
+    if log_summary {
+      output_vfs(&vfs, display_output_filename);
+    }
 
     let preload_modules = self
       .cli_options
@@ -1259,6 +1281,10 @@ impl<'a> DenoCompileBinaryWriter<'a> {
         .to_desktop_config()
         .ok()
         .and_then(|c| c.release.as_ref()?.base_url.clone()),
+      vfs_root: compile_flags
+        .snapshot
+        .then(|| snapshot_vfs_root(display_output_filename)),
+      strip_sources: compile_flags.strip_sources,
     };
 
     let (data_section_bytes, section_sizes) = serialize_binary_data_section(
@@ -1268,27 +1294,81 @@ impl<'a> DenoCompileBinaryWriter<'a> {
       &redirects_store,
       &remote_modules_store,
       &vfs,
+      startup_snapshot.as_ref(),
     )
     .context("Serializing binary data section.")?;
 
-    log::info!(
-      "\n{} {}",
-      crate::colors::bold("Files:"),
-      crate::util::display::human_size(section_sizes.vfs as f64)
-    );
-    log::info!(
-      "{} {}",
-      crate::colors::bold("Metadata:"),
-      crate::util::display::human_size(section_sizes.metadata as f64)
-    );
-    log::info!(
-      "{} {}\n",
-      crate::colors::bold("Remote modules:"),
-      crate::util::display::human_size(section_sizes.remote_modules as f64)
-    );
+    if log_summary {
+      log::info!(
+        "\n{} {}",
+        crate::colors::bold("Files:"),
+        crate::util::display::human_size(section_sizes.vfs as f64)
+      );
+      log::info!(
+        "{} {}",
+        crate::colors::bold("Metadata:"),
+        crate::util::display::human_size(section_sizes.metadata as f64)
+      );
+      log::info!(
+        "{} {}\n",
+        crate::colors::bold("Remote modules:"),
+        crate::util::display::human_size(section_sizes.remote_modules as f64)
+      );
+    }
 
-    write_binary_bytes(writer, original_bin, data_section_bytes, compile_flags)
-      .context("Writing binary bytes")
+    write_binary_bytes(
+      writer,
+      &original_bin,
+      &data_section_bytes,
+      compile_flags,
+    )
+    .context("Writing binary bytes")?;
+    Ok(WrittenBinary {
+      root_dir_url: match root_dir_url {
+        StandaloneRelativeFileBaseUrl::Path(url) => Some(url.clone()),
+        StandaloneRelativeFileBaseUrl::WindowsSystemRoot => None,
+      },
+    })
+  }
+
+  pub fn stripped_module_artifact(
+    &self,
+    graph: &ModuleGraph,
+    specifier: &ModuleSpecifier,
+  ) -> Result<Option<StrippedModuleArtifact>, AnyError> {
+    let Ok(Some(deno_graph::Module::Js(module))) = graph.try_get(specifier)
+    else {
+      return Ok(None);
+    };
+    if !module.media_type.is_emittable() {
+      return Ok(Some(StrippedModuleArtifact {
+        code: module.source.text.to_string(),
+        source_map: None,
+      }));
+    }
+    let (code, source_map) = self.emitter.emit_source_for_deno_compile(
+      &module.specifier,
+      module.media_type,
+      ModuleKind::Esm,
+      &module.source.text,
+    )?;
+    if code == module.source.text.as_ref() {
+      return Ok(Some(StrippedModuleArtifact {
+        code,
+        source_map: None,
+      }));
+    }
+    let mut source_map: serde_json::Value = serde_json::from_str(&source_map)?;
+    if let Some(map) = source_map.as_object_mut() {
+      map.insert(
+        "sourcesContent".to_string(),
+        serde_json::json!([module.source.text.as_ref()]),
+      );
+    }
+    Ok(Some(StrippedModuleArtifact {
+      code,
+      source_map: Some(serde_json::to_string(&source_map)?),
+    }))
   }
 
   async fn load_asset_bypass_permissions(
@@ -1636,32 +1716,58 @@ impl<'a> DenoCompileBinaryWriter<'a> {
 #[allow(clippy::too_many_arguments, reason = "private code")]
 fn write_binary_bytes(
   mut file_writer: File,
-  original_bin: Vec<u8>,
-  data_section_bytes: Vec<u8>,
+  original_bin: &[u8],
+  data_section_bytes: &[u8],
   compile_flags: &CompileFlags,
 ) -> Result<(), AnyError> {
   let target = resolve_compile_target(compile_flags);
   if target.contains("linux") {
-    libsui::Elf::new(&original_bin).append(
+    libsui::Elf::new(original_bin).append(
       "d3n0l4nd",
-      &data_section_bytes,
+      data_section_bytes,
       &mut file_writer,
     )?;
   } else if target.contains("windows") {
-    let mut pe = libsui::PortableExecutable::from(&original_bin)?;
+    let mut pe = libsui::PortableExecutable::from(original_bin)?;
     if let Some(icon) = compile_flags.icon.as_ref() {
       let icon = std::fs::read(icon)?;
       pe = pe.set_icon(&icon)?;
     }
 
-    pe.write_resource("d3n0l4nd", data_section_bytes)?
+    pe.write_resource("d3n0l4nd", data_section_bytes.to_vec())?
       .build(&mut file_writer)?;
   } else if target.contains("darwin") {
-    libsui::Macho::from(original_bin)?
-      .write_section("d3n0l4nd", data_section_bytes)?
+    libsui::Macho::from(original_bin.to_vec())?
+      .write_section("d3n0l4nd", data_section_bytes.to_vec())?
       .build_and_sign(&mut file_writer)?;
   }
   Ok(())
+}
+
+pub struct WrittenBinary {
+  pub root_dir_url: Option<Url>,
+}
+
+pub struct StartupSnapshotSegment<'a> {
+  pub snapshot: &'a [u8],
+  pub stripped_sources: Option<&'a StrippedSourcesTable>,
+}
+
+pub struct StrippedModuleArtifact {
+  pub code: String,
+  pub source_map: Option<String>,
+}
+
+pub fn snapshot_vfs_root(output_filename: &str) -> String {
+  let dir = if cfg!(windows) {
+    std::env::temp_dir()
+  } else {
+    PathBuf::from("/tmp")
+  };
+  dir
+    .join(format!("deno-compile-{output_filename}"))
+    .to_string_lossy()
+    .into_owned()
 }
 
 struct BinaryDataSectionSizes {
@@ -1688,11 +1794,17 @@ fn serialize_binary_data_section(
   redirects: &SpecifierDataStore<SpecifierId>,
   remote_modules: &SpecifierDataStore<RemoteModuleEntry<'_>>,
   vfs: &BuiltVfs,
+  startup_snapshot: Option<&StartupSnapshotSegment>,
 ) -> Result<(Vec<u8>, BinaryDataSectionSizes), AnyError> {
   let metadata = serde_json::to_string(metadata)?;
   let npm_snapshot =
     npm_snapshot.map(serialize_npm_snapshot).unwrap_or_default();
   let serialized_vfs = serde_json::to_string(&vfs.entries)?;
+  let stripped_sources_table =
+    match startup_snapshot.and_then(|segment| segment.stripped_sources) {
+      Some(table) => serde_json::to_vec(table)?,
+      None => Vec::new(),
+    };
 
   let remote_modules_len = Cell::new(0);
   let metadata_len = Cell::new(0);
@@ -1729,6 +1841,16 @@ fn serialize_binary_data_section(
       }
     }
     vfs_len.set(builder.len() - remote_modules_len.get());
+    if let Some(segment) = startup_snapshot {
+      builder.append_le(
+        (std::mem::size_of::<u64>()
+          + stripped_sources_table.len()
+          + segment.snapshot.len()) as u64,
+      );
+      builder.append_le(stripped_sources_table.len() as u64);
+      builder.append(stripped_sources_table.as_slice());
+      builder.append(segment.snapshot);
+    }
 
     // write the magic bytes at the end so we can use it
     // to make sure we've deserialized correctly
