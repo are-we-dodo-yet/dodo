@@ -2400,6 +2400,7 @@ impl Inner {
         &module,
         params.range,
         &params.context,
+        self.config.client_provided_organize_imports_capable(),
       )
       .await
       .map_err(|err| {
