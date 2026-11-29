@@ -81,6 +81,7 @@ struct ScopeConfig {
   roots: BTreeSet<String>,
   workspace_roots: BTreeSet<String>,
   alias_keys: Vec<CompilerOptionsKey>,
+  references: Vec<String>,
 }
 
 impl ScopeConfig {
@@ -94,6 +95,11 @@ impl ScopeConfig {
     serde_json::json!({
       "compilerOptions": self.compiler_options,
       "files": self.roots.union(&self.workspace_roots).collect::<Vec<_>>(),
+      "references": self
+        .references
+        .iter()
+        .map(|path| serde_json::json!({ "path": path }))
+        .collect::<Vec<_>>(),
     })
     .to_string()
   }
@@ -623,8 +629,22 @@ impl Shared {
             .collect(),
           workspace_roots: Default::default(),
           alias_keys: Vec::new(),
+          references: Vec::new(),
         },
       );
+    }
+    let paths = next.keys().cloned().collect::<Vec<_>>();
+    for path in paths {
+      let Some((dir, name)) = path.rsplit_once('/') else {
+        continue;
+      };
+      if name == "tsconfig.json" {
+        continue;
+      }
+      if let Some(root) = next.get_mut(&format!("{dir}/tsconfig.json")) {
+        root.references.push(path.clone());
+        changed.push(format!("{dir}/tsconfig.json"));
+      }
     }
     changed.extend(scopes.drain().map(|(path, _)| path));
     *scopes = next;
@@ -1083,12 +1103,31 @@ impl Resolver for DenoResolver {
     resolution_mode: ResolutionMode,
     redirected_reference: Option<&dyn ResolvedProjectReference>,
   ) -> (P<ResolvedTypeReferenceDirective>, Vec<DiagAndArgs>) {
-    self.fallback.resolve_type_reference_directive(
+    let (resolved, diagnostics) =
+      self.fallback.resolve_type_reference_directive(
+        type_reference_directive_name,
+        containing_file,
+        resolution_mode,
+        redirected_reference,
+      );
+    if resolved.is_resolved() {
+      return (resolved, diagnostics);
+    }
+    match self.resolve_from(
       type_reference_directive_name,
       containing_file,
       resolution_mode,
-      redirected_reference,
-    )
+    ) {
+      Some(module) => (
+        P::new(ResolvedTypeReferenceDirective {
+          resolved_file_name: module.resolved_file_name,
+          is_external_library_import: module.is_external_library_import,
+          ..Default::default()
+        }),
+        Vec::new(),
+      ),
+      None => (resolved, diagnostics),
+    }
   }
 
   fn get_resolution_data(&self) -> P<ResolutionData> {
@@ -1404,6 +1443,17 @@ fn create_session(
 
   let mut compiler_options =
     crate::tsc::tsconfig_gen::base_compiler_options();
+  if let Some(snapshot) = shared.snapshot.read().clone()
+    && let Ok(unscoped) = Url::parse("file:///")
+  {
+    let (_, data) = snapshot
+      .compiler_options_resolver
+      .entry_for_specifier(&unscoped);
+    crate::tsc::tsconfig_gen::merge_deno_options(
+      &mut compiler_options,
+      &data.compiler_options.0,
+    );
+  }
   compiler_options.insert("typeRoots".to_string(), serde_json::json!([TYPES_ROOT]));
   let config_text = serde_json::json!({
     "compilerOptions": compiler_options,

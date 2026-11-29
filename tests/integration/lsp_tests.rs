@@ -9684,31 +9684,19 @@ fn lsp_completions_string_union_with_dot() {
   // the editor's word-based replacement which would only replace `b`.
   assert_eq!(
     item.text_edit,
-    Some(lsp::CompletionTextEdit::InsertAndReplace(
-      lsp::InsertReplaceEdit {
-        new_text: "foo.bar".to_string(),
-        insert: lsp::Range {
-          start: lsp::Position {
-            line: 1,
-            character: 14,
-          },
-          end: lsp::Position {
-            line: 1,
-            character: 19,
-          },
+    Some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
+      range: lsp::Range {
+        start: lsp::Position {
+          line: 1,
+          character: 14,
         },
-        replace: lsp::Range {
-          start: lsp::Position {
-            line: 1,
-            character: 14,
-          },
-          end: lsp::Position {
-            line: 1,
-            character: 19,
-          },
+        end: lsp::Position {
+          line: 1,
+          character: 19,
         },
-      }
-    ))
+      },
+      new_text: "foo.bar".to_string(),
+    }))
   );
   client.shutdown();
 }
