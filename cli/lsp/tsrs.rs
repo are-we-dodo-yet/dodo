@@ -1462,7 +1462,11 @@ impl TsrsServer {
         ChangeKind::Closed => {
           changed_configs.extend(self.shared.remove_root(&path));
         }
-        ChangeKind::Modified => {}
+        ChangeKind::Modified => {
+          if document.open().is_none() {
+            changed_configs.push(path);
+          }
+        }
       }
     }
     changed_configs.extend(self.shared.update_workspace_roots(&snapshot));
@@ -1965,6 +1969,16 @@ impl TsrsServer {
       .await?;
     if let Some(path) = self.shared.module_path(module) {
       self.shared.rewrite_virtual_specifiers(&mut response, &path);
+    }
+    for action in response.as_array_mut().into_iter().flatten() {
+      let diagnostics = action
+        .get_mut("diagnostics")
+        .and_then(|diagnostics| diagnostics.as_array_mut());
+      for diagnostic in diagnostics.into_iter().flatten() {
+        if diagnostic.get("source").and_then(|s| s.as_str()) == Some("ts") {
+          diagnostic["source"] = serde_json::json!("deno-ts");
+        }
+      }
     }
     Ok(serde_json::from_value(response)?)
   }
