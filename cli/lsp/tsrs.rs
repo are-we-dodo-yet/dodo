@@ -82,6 +82,13 @@ struct ScopeConfig {
   compiler_options: serde_json::Map<String, serde_json::Value>,
   roots: BTreeSet<String>,
   workspace_roots: BTreeSet<String>,
+  alias_keys: Vec<CompilerOptionsKey>,
+}
+
+impl ScopeConfig {
+  fn has_key(&self, key: &CompilerOptionsKey) -> bool {
+    &self.scope.key == key || self.alias_keys.contains(key)
+  }
 }
 
 impl ScopeConfig {
@@ -423,6 +430,23 @@ impl Shared {
       || (path.ends_with(".json") && self.scopes.read().contains_key(path))
   }
 
+  fn load_scope_projects(&self, session: &Session, ctx: &Context) {
+    let uris = self
+      .scopes
+      .read()
+      .values()
+      .filter_map(|config| {
+        config.roots.iter().chain(&config.workspace_roots).next()
+      })
+      .filter_map(|path| url_from_file_path(Path::new(path)).ok())
+      .map(|url| lsproto::DocumentUri(url.to_string()))
+      .collect::<Vec<_>>();
+    if !uris.is_empty() {
+      session
+        .get_language_services_for_documents_loading_project_tree(ctx, &uris);
+    }
+  }
+
   fn scope_for_config(&self, config_path: &str) -> Option<Scope> {
     self
       .scopes
@@ -442,8 +466,10 @@ impl Shared {
       .compiler_options_resolver
       .entries()
       .collect::<Vec<_>>();
-    entries.sort_by_key(|(key, _)| {
-      matches!(key, CompilerOptionsKey::WorkspaceConfig(None))
+    entries.sort_by_key(|(key, _)| match key {
+      CompilerOptionsKey::TsConfig(_) => 0,
+      CompilerOptionsKey::WorkspaceConfig(Some(_)) => 1,
+      CompilerOptionsKey::WorkspaceConfig(None) => 2,
     });
     for (key, data) in entries {
       let config_path = match key {
@@ -477,6 +503,9 @@ impl Shared {
           else {
             continue;
           };
+          if dir_path.join("tsconfig.json").exists() {
+            continue;
+          }
           format!(
             "{}/tsconfig.json",
             dir_path
@@ -486,7 +515,12 @@ impl Shared {
           )
         }
       };
-      if !config_path.ends_with(".json") || next.contains_key(&config_path) {
+      if !config_path.ends_with(".json") {
+        continue;
+      }
+      if let Some(existing) = next.get_mut(&config_path) {
+        let existing: &mut ScopeConfig = existing;
+        existing.alias_keys.push(key.clone());
         continue;
       }
       let mut compiler_options =
@@ -532,6 +566,7 @@ impl Shared {
             }))
             .collect(),
           workspace_roots: Default::default(),
+          alias_keys: Vec::new(),
         },
       );
     }
@@ -604,7 +639,11 @@ impl Shared {
     let mut scopes = self.scopes.write();
     let mut changed = Vec::new();
     for (config_path, config) in scopes.iter_mut() {
-      let roots = roots_by_key.remove(&config.scope.key).unwrap_or_default();
+      let mut roots =
+        roots_by_key.remove(&config.scope.key).unwrap_or_default();
+      for key in &config.alias_keys {
+        roots.extend(roots_by_key.remove(key).unwrap_or_default());
+      }
       if roots != config.workspace_roots {
         config.workspace_roots = roots;
         changed.push(config_path.clone());
@@ -617,7 +656,7 @@ impl Shared {
     let mut scopes = self.scopes.write();
     let (config_path, config) = scopes
       .iter_mut()
-      .find(|(_, config)| &config.scope.key == key)?;
+      .find(|(_, config)| config.has_key(key))?;
     config.roots.insert(path).then(|| config_path.clone())
   }
 
@@ -1574,6 +1613,7 @@ impl TsrsServer {
     let shared = self.shared.clone();
     self
       .run(move |session, ctx| {
+        shared.load_scope_projects(session, ctx);
         let (default_project, language_service, all_projects) = session
           .get_language_service_and_projects_for_file(ctx, &uri)
           .map_err(|e| anyhow!("{}", e.message))?;
@@ -1779,6 +1819,7 @@ impl TsrsServer {
     let response: Option<lsp::WorkspaceSymbolResponse> = self
       .run(move |session, ctx| {
         let mut result = None;
+        shared.load_scope_projects(session, ctx);
         session.with_snapshot_loading_project_tree(ctx, None, |snapshot| {
           let programs = snapshot
             .project_collection
