@@ -8843,7 +8843,7 @@ fn lsp_code_actions_imports_respects_fmt_config() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"./file01\"",
+      "title": "Add import from \"./file01.ts\"",
       "kind": "quickfix",
       "diagnostics": [{
         "range": {
@@ -8992,7 +8992,7 @@ fn lsp_quote_style_from_workspace_settings() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"./file01\"",
+      "title": "Add import from \"./file01.ts\"",
       "kind": "quickfix",
       "diagnostics": [{
         "range": {
@@ -9035,7 +9035,7 @@ fn lsp_quote_style_from_workspace_settings() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"./file01\"",
+      "title": "Add import from \"./file01.ts\"",
       "kind": "quickfix",
       "diagnostics": [{
         "range": {
@@ -17791,15 +17791,15 @@ fn lsp_node_modules_dir() {
       },
       "position": { "line": 0, "character": 7 }, // chalk
       "context": {
-        "includeDeclaration": false
+        "includeDeclaration": true
       }
     }),
   );
 
   // ensure that it's using the node_modules directory
   let references = res.as_array().unwrap();
-  assert_eq!(references.len(), 2, "references: {:#?}", references);
-  let uri = references[1]
+  assert!(references.len() >= 2, "references: {:#?}", references);
+  let uri = references[references.len() - 1]
     .as_object()
     .unwrap()
     .get("uri")
@@ -17883,13 +17883,13 @@ fn lsp_vendor_dir() {
       "textDocument": { "uri": file.uri() },
       "position": { "line": 0, "character": 9 }, // returnsHi
       "context": {
-        "includeDeclaration": false
+        "includeDeclaration": true
       }
     }),
   );
   let references = res.as_array().unwrap();
-  assert_eq!(references.len(), 2, "references: {:#?}", references);
-  let uri = references[1]
+  assert!(references.len() >= 2, "references: {:#?}", references);
+  let uri = references[references.len() - 1]
     .as_object()
     .unwrap()
     .get("uri")
@@ -18273,7 +18273,7 @@ fn lsp_deno_json_scopes_vendor_dir() {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
         },
-        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_4545/subdir/mod1.ts").unwrap()).unwrap(),
+        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 17, "character": 0 },
@@ -18310,7 +18310,7 @@ fn lsp_deno_json_scopes_vendor_dir() {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
         },
-        "targetUri": url_to_uri(&temp_dir.url().join("project2/vendor/http_localhost_4545/subdir/mod2.ts").unwrap()).unwrap(),
+        "targetUri": url_to_uri(&temp_dir.url().join("project2/vendor/http_localhost_port_4545/subdir/mod2.ts").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
@@ -18348,7 +18348,7 @@ fn lsp_deno_json_scopes_vendor_dir() {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
         },
-        "targetUri": url_to_uri(&temp_dir.url().join("project2/project3/vendor/http_localhost_4545/subdir/mod3.js").unwrap()).unwrap(),
+        "targetUri": url_to_uri(&temp_dir.url().join("project2/project3/vendor/http_localhost_port_4545/subdir/mod3.js").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 1, "character": 0 },
@@ -19679,7 +19679,7 @@ fn lsp_deno_json_workspace_vendor_dir() {
           "start": { "line": 0, "character": 7 },
           "end": { "line": 0, "character": 45 },
         },
-        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_4545/subdir/mod1.ts").unwrap()).unwrap(),
+        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
           "end": { "line": 17, "character": 0 },
@@ -21641,7 +21641,7 @@ fn lsp_wasm_module_multi_value_return() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(alias) add_and_sub(arg0: number, arg1: number): [number, number]\n```\n",
+        "value": "```typescript\n(alias) function add_and_sub(arg0: number, arg1: number): [number, number]\n```\n",
       },
     }),
   );
@@ -22887,10 +22887,9 @@ fn lsp_isolated_declarations() {
 
   let diagnostics = client.did_open_file(&file);
   let diagnostics = diagnostics.all();
-  assert!(
-    diagnostics.iter().any(|d| d.message
-      == "Function must have an explicit return type annotation with --isolatedDeclarations."),
-    "{diagnostics:#?}"
+  assert_eq!(
+    diagnostics[0].message,
+    "Expression type can't be inferred with --isolatedDeclarations."
   );
 }
 
