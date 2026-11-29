@@ -319,6 +319,16 @@ fn types_lib_text(path: &str) -> Option<String> {
   )
 }
 
+fn with_upper_drive_letter(path: String) -> String {
+  let bytes = path.as_bytes();
+  if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_lowercase() {
+    let mut path = path;
+    path[..1].make_ascii_uppercase();
+    return path;
+  }
+  path
+}
+
 impl Shared {
   fn deno_uri_for_path(&self, path: &str) -> Option<String> {
     let url = if let Some(name) = path.strip_prefix(STOCK_LIBS_DIR) {
@@ -329,9 +339,17 @@ impl Shared {
       }
       Url::parse(&format!("{ASSET_PREFIX}{name}")).ok()?
     } else {
-      let (url, scope) = self.remote_specifiers.get(path)?.clone();
+      let (mut url, scope) = self.remote_specifiers.get(path)?.clone();
+      if crate::tsc::load_raw_import_source(&url).is_some() {
+        url.set_fragment(None);
+      }
       if let Some(module) = self.module_for_specifier(&url, scope.as_ref()) {
         return Some(module.uri.as_str().to_string());
+      }
+      if url.scheme() == "file" {
+        return super::urls::url_to_uri(&url)
+          .ok()
+          .map(|uri| uri.as_str().to_string());
       }
       url
     };
@@ -350,7 +368,11 @@ impl Shared {
           Url::parse(text).ok().and_then(|url| {
             let path = url_to_file_path(&url)
               .ok()
-              .map(|path| path.to_string_lossy().replace('\\', "/"))
+              .map(|path| {
+                with_upper_drive_letter(
+                  path.to_string_lossy().replace('\\', "/"),
+                )
+              })
               .filter(|path| {
                 is_virtual(path) || self.remote_specifiers.contains_key(path)
               });
@@ -374,6 +396,25 @@ impl Shared {
         }
       }
       serde_json::Value::Object(map) => {
+        for (uri_key, range_keys) in [
+          ("targetUri", &["targetRange", "targetSelectionRange"][..]),
+          ("uri", &["range"][..]),
+        ] {
+          let is_raw_import = map
+            .get(uri_key)
+            .and_then(|uri| uri.as_str())
+            .is_some_and(|uri| uri.contains("denoRawImport"));
+          if is_raw_import {
+            for range_key in range_keys {
+              if let Some(range) = map.get_mut(*range_key) {
+                *range = serde_json::json!({
+                  "start": { "line": 0, "character": 0 },
+                  "end": { "line": 0, "character": 0 },
+                });
+              }
+            }
+          }
+        }
         for item in map.values_mut() {
           self.rewrite_uris(item);
         }
@@ -940,6 +981,9 @@ impl Shared {
       query.hash(&mut hasher);
       path.push_str(&format!("_{:x}", hasher.finish()));
     }
+    if let Some(fragment) = specifier.fragment() {
+      path.push_str(&format!("${fragment}"));
+    }
     if media_type == MediaType::Wasm
       || MediaType::from_path(Path::new(&path)) != media_type
     {
@@ -986,6 +1030,9 @@ impl Shared {
       return Some(config.text());
     }
     let (specifier, scope) = self.remote_specifiers.get(path)?.clone();
+    if let Some(source) = crate::tsc::load_raw_import_source(&specifier) {
+      return Some(source.to_string());
+    }
     let module = self.module_for_specifier(&specifier, scope.as_ref())?;
     Some(module.text.to_string())
   }
@@ -1007,6 +1054,7 @@ impl Shared {
     referrer: &Url,
     is_cjs: bool,
     scope: Option<&Scope>,
+    type_attribute: Option<&str>,
   ) -> Option<P<ResolvedModule>> {
     let snapshot = self.snapshot.read().clone()?;
     let _runtime = self.runtime.get().map(|handle| handle.enter());
@@ -1063,6 +1111,18 @@ impl Shared {
         Some(module) => ((*module.specifier).clone(), module.media_type),
         None => (specifier, media_type),
       };
+    let raw_specifier = type_attribute
+      .and_then(|type_attribute| {
+        crate::tsc::append_raw_import_fragment(
+          specifier.as_str(),
+          type_attribute,
+        )
+      })
+      .and_then(|specifier| Url::parse(&specifier).ok());
+    let (specifier, media_type) = match raw_specifier {
+      Some(specifier) => (specifier, MediaType::TypeScript),
+      None => (specifier, media_type),
+    };
     let media_type = match media_type {
       MediaType::Unknown => return None,
       MediaType::Css => MediaType::JavaScript,
@@ -1224,6 +1284,7 @@ impl DenoResolver {
     module_name: &str,
     referrer_path: &str,
     resolution_mode: ResolutionMode,
+    type_attribute: Option<&str>,
   ) -> Option<P<ResolvedModule>> {
     let referrer = self.shared.specifier_for_path(referrer_path)?;
     self.shared.resolve(
@@ -1231,6 +1292,7 @@ impl DenoResolver {
       &referrer,
       resolution_mode == ModuleKind::COMMON_JS,
       self.scope.as_ref(),
+      type_attribute,
     )
   }
 }
@@ -1243,9 +1305,29 @@ impl Resolver for DenoResolver {
     resolution_mode: ResolutionMode,
     redirected_reference: Option<&dyn ResolvedProjectReference>,
   ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
-    if let Some(resolved) =
-      self.resolve_from(module_name, containing_file, resolution_mode)
-    {
+    self.resolve_module_name_with_type_attribute(
+      module_name,
+      None,
+      containing_file,
+      resolution_mode,
+      redirected_reference,
+    )
+  }
+
+  fn resolve_module_name_with_type_attribute(
+    &self,
+    module_name: &str,
+    type_attribute: Option<&str>,
+    containing_file: &str,
+    resolution_mode: ResolutionMode,
+    redirected_reference: Option<&dyn ResolvedProjectReference>,
+  ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
+    if let Some(resolved) = self.resolve_from(
+      module_name,
+      containing_file,
+      resolution_mode,
+      type_attribute,
+    ) {
       return Ok((resolved, Vec::new()));
     }
     self.fallback.resolve_module_name(
@@ -1267,7 +1349,7 @@ impl Resolver for DenoResolver {
       containing_directory.trim_end_matches('/')
     );
     if let Some(resolved) =
-      self.resolve_from(module_name, &referrer, resolution_mode)
+      self.resolve_from(module_name, &referrer, resolution_mode, None)
     {
       return Ok((resolved, Vec::new()));
     }
@@ -1299,6 +1381,7 @@ impl Resolver for DenoResolver {
       type_reference_directive_name,
       containing_file,
       resolution_mode,
+      None,
     ) {
       Some(module) => (
         P::new(ResolvedTypeReferenceDirective {
@@ -2304,12 +2387,28 @@ impl TsrsServer {
               continue;
             }
             if change.text_document_edit.as_ref().is_some_and(|edit| {
-              shared.is_virtual(&edit.text_document.uri.file_name())
+              shared.is_virtual(&with_upper_drive_letter(
+                edit.text_document.uri.file_name(),
+              ))
             }) {
               continue;
             }
             let mut value: serde_json::Value = convert(&shared, &change)?;
             shared.rewrite_uris(&mut value);
+            if let Some(edits) = value
+              .get_mut("edits")
+              .and_then(|edits| edits.as_array_mut())
+            {
+              edits.retain(|edit| {
+                !edit
+                  .get("newText")
+                  .and_then(|text| text.as_str())
+                  .is_some_and(|text| text.contains("$denoRawImport="))
+              });
+              if edits.is_empty() {
+                continue;
+              }
+            }
             if seen.insert(value.to_string()) {
               document_changes.push(value);
             }
