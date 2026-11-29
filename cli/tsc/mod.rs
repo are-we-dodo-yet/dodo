@@ -48,8 +48,8 @@ use crate::util::path::mapped_specifier_for_tsc;
 
 mod diagnostics;
 pub mod native;
-pub mod tsrs;
 pub mod tsconfig_gen;
+pub mod tsrs;
 
 pub use self::diagnostics::Diagnostic;
 pub use self::diagnostics::DiagnosticCategory;
