@@ -16,6 +16,7 @@ use deno_graph::ModuleGraph;
 use deno_path_util::url_to_file_path;
 use node_resolver::ResolutionMode;
 use tsrs_compiler::CompilerHost;
+use tsrs_compiler::ProgramLike;
 use tsrs_compiler::ProgramOptions;
 use tsrs_core::ModuleKind;
 use tsrs_core::P;
@@ -51,6 +52,7 @@ use crate::lsp::tsrs::virtual_types_entries;
 const REMOTE_ROOT: &str = "/$deno/remote/";
 const CONFIG_FILE: &str = "/$deno/tsconfig.json";
 const TYPES_LIB_DIR: &str = "/$deno/types/deno/";
+const BUILD_INFO_FILE: &str = "/$deno/tsconfig.tsbuildinfo";
 const STACK_SIZE: usize = 512 << 20;
 
 impl super::LoadContent for String {
@@ -245,6 +247,8 @@ fn sibling_declaration_path(path: &str) -> Option<String> {
 struct GraphFs {
   state: Arc<State>,
   config_text: String,
+  build_info: Option<String>,
+  emitted_build_info: Arc<Mutex<Option<String>>>,
   inner: Arc<dyn FS>,
 }
 
@@ -256,6 +260,9 @@ impl GraphFs {
   fn read_virtual(&self, path: &str) -> Option<String> {
     if path == CONFIG_FILE {
       return Some(self.config_text.clone());
+    }
+    if path == BUILD_INFO_FILE {
+      return self.build_info.clone();
     }
     if path.ends_with("/lib.node.d.ts")
       && let Some(text) = self.state.load(path)
@@ -299,7 +306,11 @@ impl FS for GraphFs {
     self.inner.read_file(path)
   }
 
-  fn write_file(&self, path: &str, _data: &str) -> Result<(), String> {
+  fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
+    if path == BUILD_INFO_FILE {
+      *self.emitted_build_info.lock().unwrap() = Some(data.to_string());
+      return Ok(());
+    }
     Err(format!("{path} is read-only"))
   }
 
@@ -545,6 +556,12 @@ fn exec_inner(
     compiler_options
       .insert("emitDeclarationOnly".to_string(), serde_json::json!(true));
     compiler_options.remove("allowImportingTsExtensions");
+  } else {
+    compiler_options.insert("incremental".to_string(), serde_json::json!(true));
+    compiler_options.insert(
+      "tsBuildInfoFile".to_string(),
+      serde_json::json!(BUILD_INFO_FILE),
+    );
   }
   let isolated_declarations = compiler_options
     .get("isolatedDeclarations")
@@ -556,9 +573,12 @@ fn exec_inner(
   })
   .to_string();
 
+  let emitted_build_info: Arc<Mutex<Option<String>>> = Default::default();
   let fs: Arc<dyn FS> = Arc::new(GraphFs {
     state: state.clone(),
     config_text: config_text.clone(),
+    build_info: request.maybe_tsbuildinfo,
+    emitted_build_info: emitted_build_info.clone(),
     inner: Arc::new(tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())),
   });
   let (config, _) = tsrs_tsoptions::parse_config_file_text_to_json(
@@ -587,7 +607,20 @@ fn exec_inner(
     None,
     None,
   );
-  let mut options = ProgramOptions::new(P::new(parsed), host);
+  let parsed = P::new(parsed);
+  let old_program = (!request.capture_emitted_files)
+    .then(|| {
+      tsrs_incremental::read_build_info_program(
+        parsed,
+        &*tsrs_incremental::new_build_info_reader_with_canonical_diagnostics(
+          host.clone(),
+          false,
+        ),
+        &*host,
+      )
+    })
+    .flatten();
+  let mut options = ProgramOptions::new(parsed, host.clone());
   options.canonical_diagnostics = false;
   let resolver_state = state.clone();
   options.create_module_resolver = Some(Arc::new(move |options| {
@@ -603,6 +636,23 @@ fn exec_inner(
   program.bind_source_files();
   let bind_time = bind_start.elapsed();
   let ctx = Context::background();
+  let incremental_program = (!request.capture_emitted_files).then(|| {
+    tsrs_incremental::new_program(
+      program,
+      old_program,
+      tsrs_incremental::create_host(host.clone()),
+      None,
+      false,
+    )
+  });
+  let program_like: Box<dyn ProgramLike> = match &incremental_program {
+    Some(incremental_program) => {
+      let incremental_program: &'static tsrs_incremental::Program =
+        incremental_program.get();
+      Box::new(incremental_program)
+    }
+    None => Box::new(program),
+  };
 
   let local_only = request.check_mode == TypeCheckMode::Local;
   let check_files = local_only.then(|| {
@@ -620,23 +670,28 @@ fn exec_inner(
     Some(files) => {
       for file in files {
         diagnostics
-          .extend(program.get_syntactic_diagnostics(&ctx, Some(*file)));
+          .extend(program_like.get_syntactic_diagnostics(&ctx, Some(*file)));
       }
     }
-    None => diagnostics.extend(program.get_syntactic_diagnostics(&ctx, None)),
+    None => {
+      diagnostics.extend(program_like.get_syntactic_diagnostics(&ctx, None))
+    }
   }
-  diagnostics.extend(program.get_program_diagnostics());
-  diagnostics.extend(program.get_global_diagnostics(&ctx));
+  diagnostics.extend(program_like.get_program_diagnostics());
+  diagnostics.extend(program_like.get_global_diagnostics(&ctx));
   match &check_files {
     Some(files) => {
       for file in files {
-        diagnostics.extend(program.get_semantic_diagnostics(&ctx, Some(*file)));
+        diagnostics
+          .extend(program_like.get_semantic_diagnostics(&ctx, Some(*file)));
       }
     }
-    None => diagnostics.extend(program.get_semantic_diagnostics(&ctx, None)),
+    None => {
+      diagnostics.extend(program_like.get_semantic_diagnostics(&ctx, None))
+    }
   }
   if isolated_declarations {
-    diagnostics.extend(program.get_declaration_diagnostics(&ctx, None));
+    diagnostics.extend(program_like.get_declaration_diagnostics(&ctx, None));
   }
   let check_time = check_start.elapsed();
 
@@ -663,6 +718,23 @@ fn exec_inner(
         ..Default::default()
       },
     );
+  } else {
+    let write_file = |path: &str,
+                      text: &str,
+                      _: &mut tsrs_compiler::WriteFileData|
+     -> Result<(), String> {
+      if path == BUILD_INFO_FILE {
+        *emitted_build_info.lock().unwrap() = Some(text.to_string());
+      }
+      Ok(())
+    };
+    program_like.emit(
+      &ctx,
+      tsrs_compiler::EmitOptions {
+        write_file: Some(&write_file),
+        ..Default::default()
+      },
+    );
   }
   let emit_time = emit_start.elapsed();
 
@@ -679,6 +751,21 @@ fn exec_inner(
       None => specifier,
     }
   };
+  diagnostics.sort_by_cached_key(|d| match d.file() {
+    Some(file) => {
+      let root_index = root_paths
+        .iter()
+        .position(|path| path == file.file_name())
+        .unwrap_or(usize::MAX);
+      (
+        1,
+        root_index,
+        file.file_name().to_string(),
+        d.pos().unwrap_or(0),
+      )
+    }
+    None => (0, 0, String::new(), 0),
+  });
   let diagnostics = diagnostics
     .iter()
     .filter(|d| {
@@ -730,5 +817,6 @@ fn exec_inner(
       ),
     ]),
     emitted_files: emitted_files.into_inner().unwrap(),
+    maybe_tsbuildinfo: emitted_build_info.lock().unwrap().take(),
   }
 }

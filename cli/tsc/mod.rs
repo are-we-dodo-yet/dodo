@@ -495,6 +495,7 @@ pub struct Request {
   /// When true, .d.ts and .d.ts.map files emitted by TSC will be captured
   /// in the response. Only set this for `deno transpile --declaration`.
   pub capture_emitted_files: bool,
+  pub maybe_tsbuildinfo: Option<String>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -506,6 +507,7 @@ pub struct Response {
   pub stats: Stats,
   /// Emitted files from the compiler (e.g., .d.ts declaration files).
   pub emitted_files: BTreeMap<String, String>,
+  pub maybe_tsbuildinfo: Option<String>,
 }
 
 pub const MISSING_DEPENDENCY_SPECIFIER: &str =
