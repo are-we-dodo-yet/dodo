@@ -194,9 +194,9 @@ tracing-opentelemetry = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"], optional = true }
 tsrs_ast.workspace = true
 tsrs_compiler.workspace = true
-tsrs_contentmapper.workspace = true
 tsrs_core.workspace = true
 tsrs_diagnostics.workspace = true
+tsrs_incremental.workspace = true
 tsrs_ls.workspace = true
 tsrs_lsproto.workspace = true
 tsrs_module.workspace = true
