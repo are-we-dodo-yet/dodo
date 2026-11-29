@@ -212,6 +212,11 @@ impl State {
       return None;
     }
     let path = self.path_for_specifier(&specifier, Some(extension));
+    let path = if path.contains("/node_modules/") {
+      sibling_declaration_path(&path).unwrap_or(path)
+    } else {
+      path
+    };
     Some(P::new(ResolvedModule {
       extension: tspath::try_get_extension_from_path(&path),
       is_external_library_import: path.contains("/node_modules/"),
@@ -220,6 +225,19 @@ impl State {
       ..Default::default()
     }))
   }
+}
+
+fn sibling_declaration_path(path: &str) -> Option<String> {
+  let (stem, extension) =
+    [(".mjs", ".d.mts"), (".cjs", ".d.cts"), (".js", ".d.ts")]
+      .iter()
+      .find_map(|(js, declaration)| {
+        path.strip_suffix(js).map(|stem| (stem, *declaration))
+      })?;
+  let candidate = format!("{stem}{extension}");
+  std::path::Path::new(&candidate)
+    .exists()
+    .then_some(candidate)
 }
 
 struct GraphFs {
@@ -482,6 +500,14 @@ fn exec_inner(
     &mut compiler_options,
     &request.config.0,
   );
+  if compiler_options
+    .get("isolatedDeclarations")
+    .and_then(|v| v.as_bool())
+    == Some(true)
+  {
+    compiler_options.insert("declaration".to_string(), serde_json::json!(true));
+    compiler_options.remove("allowJs");
+  }
   compiler_options.insert("module".to_string(), serde_json::json!("nodenext"));
   compiler_options.insert(
     "moduleResolution".to_string(),
@@ -533,7 +559,7 @@ fn exec_inner(
   let host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host(
     &cwd,
     fs,
-    &tsrs_vfs::bundled::lib_path(),
+    crate::lsp::tsrs::STOCK_LIBS_ROOT,
     None,
     None,
     None,
@@ -621,10 +647,10 @@ fn exec_inner(
   let diagnostics = diagnostics
     .iter()
     .filter(|d| {
-      if d
-        .file()
-        .is_some_and(|file| file.file_name().starts_with(TYPES_LIB_DIR))
-      {
+      if d.file().is_some_and(|file| {
+        file.file_name().starts_with(TYPES_LIB_DIR)
+          || file.file_name().starts_with("/$deno/libs/")
+      }) {
         return false;
       }
       let code = d.code().max(0) as u64;

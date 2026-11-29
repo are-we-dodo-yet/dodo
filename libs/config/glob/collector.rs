@@ -199,7 +199,7 @@ impl<TFilter: Fn(WalkEntry) -> bool> FileCollector<TFilter> {
         let dir_name = dir_name.to_string_lossy().to_lowercase();
 
         match dir_name.as_str() {
-          "node_modules" => self.ignore_node_modules,
+          "node_modules" | ".deno" => self.ignore_node_modules,
           ".git" => self.ignore_git_folder,
           _ => false,
         }
