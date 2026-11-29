@@ -212,7 +212,11 @@ impl Shared {
       }
       Url::parse(&format!("{ASSET_PREFIX}{name}")).ok()?
     } else {
-      self.remote_specifiers.get(path)?.0.clone()
+      let (url, scope) = self.remote_specifiers.get(path)?.clone();
+      if let Some(module) = self.module_for_specifier(&url, scope.as_ref()) {
+        return Some(module.uri.as_str().to_string());
+      }
+      url
     };
     Some(remote_or_asset_url_to_uri(&url)?.as_str().to_string())
   }
@@ -231,7 +235,9 @@ impl Shared {
             let path = url_to_file_path(&url)
               .ok()
               .map(|path| path.to_string_lossy().replace('\\', "/"))
-              .filter(|path| is_virtual(path));
+              .filter(|path| {
+                is_virtual(path) || self.remote_specifiers.contains_key(path)
+              });
             match path {
               Some(path) => self.deno_uri_for_path(&path),
               None => super::urls::url_to_uri(&url)
@@ -428,6 +434,7 @@ impl Shared {
   fn is_virtual(&self, path: &str) -> bool {
     is_virtual(path)
       || (path.ends_with(".json") && self.scopes.read().contains_key(path))
+      || self.remote_specifiers.contains_key(path)
   }
 
   fn load_scope_projects(&self, session: &Session, ctx: &Context) {
@@ -678,7 +685,23 @@ impl Shared {
   ) -> Option<String> {
     if specifier.scheme() == "file" {
       let path = url_to_file_path(specifier).ok()?;
-      return Some(path.to_string_lossy().replace('\\', "/"));
+      let mut path = path.to_string_lossy().replace('\\', "/");
+      if specifier.fragment().is_none()
+        && MediaType::from_path(Path::new(&path)) == media_type
+      {
+        return Some(path);
+      }
+      if let Some(fragment) = specifier.fragment() {
+        path.push_str(&format!("${fragment}"));
+      }
+      if MediaType::from_path(Path::new(&path)) != media_type {
+        path.push_str(media_type.as_ts_extension());
+      }
+      self
+        .remote_specifiers
+        .insert(path.clone(), (specifier.clone(), scope.cloned()));
+      self.remote_paths.insert(specifier.clone(), path.clone());
+      return Some(path);
     }
     let mut path = format!("{REMOTE_ROOT}{}/", specifier.scheme());
     if let Some(host) = specifier.host_str() {
@@ -704,8 +727,8 @@ impl Shared {
   }
 
   fn specifier_for_path(&self, path: &str) -> Option<Url> {
-    if path.starts_with(REMOTE_ROOT) {
-      return self.remote_specifiers.get(path).map(|s| s.0.clone());
+    if let Some(entry) = self.remote_specifiers.get(path) {
+      return Some(entry.0.clone());
     }
     if path.starts_with(VIRTUAL_ROOT) {
       return None;
@@ -731,8 +754,10 @@ impl Shared {
     if let Some(text) = read_virtual_types(path) {
       return Some(text);
     }
-    if !is_virtual(path) {
-      return self.scopes.read().get(path).map(|config| config.text());
+    if !is_virtual(path)
+      && let Some(config) = self.scopes.read().get(path)
+    {
+      return Some(config.text());
     }
     let (specifier, scope) = self.remote_specifiers.get(path)?.clone();
     let module = self.module_for_specifier(&specifier, scope.as_ref())?;
