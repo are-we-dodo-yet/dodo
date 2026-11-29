@@ -1149,7 +1149,10 @@ fn user_preferences(
   shared: &Shared,
 ) -> Option<tsrs_ls::lsutil::UserPreferences> {
   let snapshot = shared.snapshot.read().clone()?;
-  let settings = snapshot.config.workspace_settings();
+  let settings = match snapshot.config.root_url() {
+    Some(root) => snapshot.config.workspace_settings_for_specifier(root),
+    None => snapshot.config.workspace_settings(),
+  };
   let mut items = serde_json::json!({
     "typescript": settings.typescript,
     "javascript": settings.javascript,

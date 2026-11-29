@@ -3408,7 +3408,7 @@ impl Inner {
     params: RenameFilesParams,
     token: &CancellationToken,
   ) -> LspResult<Option<WorkspaceEdit>> {
-    self
+    let mut workspace_edit = self
       .ts_server
       .provide_will_rename_files(&params.files)
       .await
@@ -3422,7 +3422,54 @@ impl Inner {
           );
           LspError::internal_error()
         }
-      })
+      })?;
+    let new_file_hints = params
+      .files
+      .iter()
+      .filter_map(|file| file.new_uri.parse::<Uri>().ok())
+      .map(|uri| uri_to_url(&uri))
+      .collect::<Vec<_>>();
+    let document_changes = workspace_edit
+      .as_mut()
+      .and_then(|edit| edit.document_changes.as_mut());
+    if let Some(tower_lsp_server::ls_types::DocumentChanges::Edits(edits)) =
+      document_changes
+    {
+      for edit in edits {
+        let Ok(Some(document)) = self.get_document(
+          &edit.text_document.uri,
+          Enabled::Filter,
+          Exists::Filter,
+          Diagnosable::Filter,
+        ) else {
+          continue;
+        };
+        if let Some(open) = document.open() {
+          edit.text_document.version = Some(open.version);
+        }
+        let Ok(Some(module)) = self.get_primary_module(&document) else {
+          continue;
+        };
+        let import_mapper = self.get_ts_response_import_mapper(&module);
+        for text_edit in &mut edit.edits {
+          let tower_lsp_server::ls_types::OneOf::Left(text_edit) = text_edit
+          else {
+            continue;
+          };
+          if let Some(new_specifier) = import_mapper
+            .check_unresolved_specifier(
+              &text_edit.new_text,
+              &module.specifier,
+              module.resolution_mode,
+              &new_file_hints,
+            )
+          {
+            text_edit.new_text = new_specifier;
+          }
+        }
+      }
+    }
+    Ok(workspace_edit)
   }
 
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
