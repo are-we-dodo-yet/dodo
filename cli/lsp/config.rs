@@ -511,15 +511,7 @@ impl Default for InspectSetting {
   }
 }
 
-impl InspectSetting {
-  pub fn to_address(&self) -> Option<String> {
-    match self {
-      InspectSetting::Bool(false) => None,
-      InspectSetting::Bool(true) => Some("127.0.0.1:9222".to_string()),
-      InspectSetting::String(s) => Some(s.clone()),
-    }
-  }
-}
+impl InspectSetting {}
 
 /// Deno language server specific settings that are applied to a workspace.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -1154,10 +1146,6 @@ impl Config {
     self.settings.unscoped.log_file
   }
 
-  pub fn internal_inspect(&self) -> &InspectSetting {
-    &self.settings.unscoped.internal_inspect
-  }
-
   pub fn set_client_capabilities(
     &mut self,
     client_capabilities: ClientCapabilities,
@@ -1212,27 +1200,10 @@ impl Config {
     .unwrap_or(false)
   }
 
-  pub fn line_folding_only_capable(&self) -> bool {
-    (|| {
-      let text_document = self.client_capabilities.text_document.as_ref()?;
-      text_document.folding_range.as_ref()?.line_folding_only
-    })()
-    .unwrap_or(false)
-  }
-
   pub fn code_action_disabled_capable(&self) -> bool {
     (|| {
       let text_document = self.client_capabilities.text_document.as_ref()?;
       text_document.code_action.as_ref()?.disabled_support
-    })()
-    .unwrap_or(false)
-  }
-
-  pub fn snippet_support_capable(&self) -> bool {
-    (|| {
-      let text_document = self.client_capabilities.text_document.as_ref()?;
-      let completion = text_document.completion.as_ref()?;
-      completion.completion_item.as_ref()?.snippet_support
     })()
     .unwrap_or(false)
   }
@@ -1811,15 +1782,6 @@ impl ConfigTree {
 
   pub fn data_by_scope(&self) -> &Arc<BTreeMap<Arc<Url>, Arc<ConfigData>>> {
     &self.scopes
-  }
-
-  pub fn workspace_dir_for_specifier(
-    &self,
-    specifier: &Url,
-  ) -> Option<&WorkspaceDirectory> {
-    self
-      .data_for_specifier(specifier)
-      .map(|d| d.member_dir.as_ref())
   }
 
   pub fn config_files(&self) -> Vec<&Arc<ConfigFile>> {

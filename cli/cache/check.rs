@@ -1,6 +1,5 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
-use deno_ast::ModuleSpecifier;
 use deno_core::error::AnyError;
 use deno_runtime::deno_webstorage::rusqlite::params;
 
@@ -14,15 +13,8 @@ pub static TYPE_CHECK_CACHE_DB: CacheDBConfiguration = CacheDBConfiguration {
     "CREATE TABLE IF NOT EXISTS checkcache (",
     "check_hash INT PRIMARY KEY",
     ");",
-    "CREATE TABLE IF NOT EXISTS tsbuildinfo (",
-    "specifier TEXT PRIMARY KEY,",
-    "text TEXT NOT NULL",
-    ");",
   ),
-  on_version_change: concat!(
-    "DELETE FROM checkcache;",
-    "DELETE FROM tsbuildinfo;"
-  ),
+  on_version_change: "DELETE FROM checkcache;",
   preheat_queries: &[],
   // If the cache fails, just ignore all caching attempts
   on_failure: CacheFailure::Blackhole,
@@ -86,40 +78,6 @@ impl TypeCheckCache {
     self.0.execute(sql, params![check_hash])?;
     Ok(())
   }
-
-  pub fn get_tsbuildinfo(&self, specifier: &ModuleSpecifier) -> Option<String> {
-    self
-      .0
-      .query_row(
-        "SELECT text FROM tsbuildinfo WHERE specifier=?1 LIMIT 1",
-        params![specifier.as_str()],
-        |row| Ok(row.get::<_, String>(0)?),
-      )
-      .ok()?
-  }
-
-  pub fn set_tsbuildinfo(&self, specifier: &ModuleSpecifier, text: &str) {
-    if let Err(err) = self.set_tsbuildinfo_result(specifier, text) {
-      // should never error here, but if it ever does don't fail
-      if cfg!(debug_assertions) {
-        panic!("Error saving tsbuildinfo: {err}");
-      } else {
-        log::debug!("Error saving tsbuildinfo: {}", err);
-      }
-    }
-  }
-
-  fn set_tsbuildinfo_result(
-    &self,
-    specifier: &ModuleSpecifier,
-    text: &str,
-  ) -> Result<(), AnyError> {
-    self.0.execute(
-      "INSERT OR REPLACE INTO tsbuildinfo (specifier, text) VALUES (?1, ?2)",
-      params![specifier.as_str(), text],
-    )?;
-    Ok(())
-  }
 }
 
 #[cfg(test)]
@@ -136,11 +94,6 @@ mod test {
     assert!(cache.has_check_hash(CacheDBHash::new(1)));
     assert!(!cache.has_check_hash(CacheDBHash::new(2)));
 
-    let specifier1 = ModuleSpecifier::parse("file:///test.json").unwrap();
-    assert_eq!(cache.get_tsbuildinfo(&specifier1), None);
-    cache.set_tsbuildinfo(&specifier1, "test");
-    assert_eq!(cache.get_tsbuildinfo(&specifier1), Some("test".to_string()));
-
     // try changing the cli version (should clear)
     let conn = cache.0.recreate_with_version("2.0.0");
     let cache = TypeCheckCache::new(conn);
@@ -148,9 +101,6 @@ mod test {
     assert!(!cache.has_check_hash(CacheDBHash::new(1)));
     cache.add_check_hash(CacheDBHash::new(1));
     assert!(cache.has_check_hash(CacheDBHash::new(1)));
-    assert_eq!(cache.get_tsbuildinfo(&specifier1), None);
-    cache.set_tsbuildinfo(&specifier1, "test");
-    assert_eq!(cache.get_tsbuildinfo(&specifier1), Some("test".to_string()));
 
     // recreating the cache should not remove the data because the CLI version is the same
     let conn = cache.0.recreate_with_version("2.0.0");
@@ -158,15 +108,9 @@ mod test {
 
     assert!(cache.has_check_hash(CacheDBHash::new(1)));
     assert!(!cache.has_check_hash(CacheDBHash::new(2)));
-    assert_eq!(cache.get_tsbuildinfo(&specifier1), Some("test".to_string()));
 
     // adding when already exists should not cause issue
     cache.add_check_hash(CacheDBHash::new(1));
     assert!(cache.has_check_hash(CacheDBHash::new(1)));
-    cache.set_tsbuildinfo(&specifier1, "other");
-    assert_eq!(
-      cache.get_tsbuildinfo(&specifier1),
-      Some("other".to_string())
-    );
   }
 }

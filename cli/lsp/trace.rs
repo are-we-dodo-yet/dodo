@@ -3,11 +3,11 @@
 use std::fmt;
 
 #[cfg(feature = "lsp-tracing")]
-pub use real_tracing::*;
+pub(crate) use real_tracing::*;
 use serde::Deserialize;
 use serde::Serialize;
 #[cfg(not(feature = "lsp-tracing"))]
-pub use stub_tracing::*;
+pub(crate) use stub_tracing::*;
 
 pub(crate) struct TracingGuard {
   #[allow(dead_code, reason = "guard")]
@@ -31,15 +31,11 @@ mod real_tracing {
   use std::sync::Mutex;
 
   use deno_core::anyhow;
-  pub use opentelemetry::Context;
   use opentelemetry::trace::TracerProvider;
   use opentelemetry_otlp::WithExportConfig;
   use opentelemetry_sdk::Resource;
-  pub use tracing::Span;
   use tracing::level_filters::LevelFilter;
-  pub use tracing::span::EnteredSpan;
   use tracing_opentelemetry::OpenTelemetryLayer;
-  pub use tracing_opentelemetry::OpenTelemetrySpanExt as SpanExt;
   use tracing_subscriber::fmt::format::FmtSpan;
   use tracing_subscriber::layer::SubscriberExt;
 
@@ -136,40 +132,6 @@ mod real_tracing {
 
 #[cfg(not(feature = "lsp-tracing"))]
 mod stub_tracing {
-  pub trait SpanExt {
-    #[allow(dead_code)]
-    fn set_parent(&self, _context: Context);
-
-    fn context(&self) -> Context;
-  }
-  #[derive(Debug, Clone)]
-  pub struct Span {}
-
-  impl SpanExt for Span {
-    #[allow(dead_code)]
-    fn set_parent(&self, _context: Context) {}
-
-    fn context(&self) -> Context {
-      Context {}
-    }
-  }
-
-  impl Span {
-    pub fn entered(self) -> EnteredSpan {
-      EnteredSpan {}
-    }
-
-    pub fn current() -> Self {
-      Self {}
-    }
-  }
-
-  #[derive(Debug)]
-  pub struct EnteredSpan {}
-
-  #[derive(Clone, Debug)]
-  pub struct Context {}
-
   pub(crate) fn init_tracing_subscriber(
     _config: &super::TracingConfig,
   ) -> Result<super::TracingGuard, deno_core::anyhow::Error> {

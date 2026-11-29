@@ -22,8 +22,6 @@ use deno_core::url::Url;
 use deno_graph::Module;
 use deno_graph::ModuleGraph;
 use deno_lib::util::checksum;
-use deno_lib::util::hash::FastInsecureHasher;
-use deno_resolver::deno_json::JsxImportSourceConfigResolver;
 use deno_resolver::npm::ResolvePkgFolderFromDenoReqError;
 use deno_resolver::npm::managed::ResolvePkgFolderFromDenoModuleError;
 use deno_semver::npm::NpmPackageReqReference;
@@ -76,18 +74,8 @@ pub const DENO_TYPES_LIBS: &[&str] = &[
   "deno.unstable",
 ];
 
-pub const DENO_NS_TYPES_LIBS: &[&str] = &["deno.ns", "deno.net"];
-
 pub fn get_types_declaration_file_text() -> String {
   concat_lib_texts(DENO_TYPES_LIBS)
-}
-
-/// The `Deno` namespace only, without Deno's web-platform globals (`fetch`,
-/// `FormData`, `console`, WebGPU, ...). For projects that opt into the `dom`
-/// lib those globals come from `dom` instead, and including Deno's copies too
-/// collides. Mirrors the userland `"lib": ["deno.ns", "dom"]` pattern.
-pub fn get_deno_ns_declaration_file_text() -> String {
-  concat_lib_texts(DENO_NS_TYPES_LIBS)
 }
 
 fn concat_lib_texts(lib_names: &[&str]) -> String {
@@ -140,7 +128,6 @@ macro_rules! maybe_compressed_static_asset {
     (
       $name,
       StaticAsset {
-        is_lib: $is_lib,
         source: maybe_compressed_source!(concat!("tsc/dts/", $file)),
       },
     )
@@ -195,7 +182,6 @@ impl StaticAssetSource {
 }
 
 pub struct StaticAsset {
-  pub is_lib: bool,
   pub source: StaticAssetSource,
 }
 
@@ -351,7 +337,6 @@ pub static LAZILY_LOADED_STATIC_ASSETS: Lazy<
       // This is used for `node:` specifiers.
       "reference_types_node.d.ts",
       StaticAsset {
-        is_lib: false,
         source: StaticAssetSource::Uncompressed(
           // causes either the built-in node types to be used or it
           // prefers the @types/node if it exists
@@ -364,22 +349,6 @@ pub static LAZILY_LOADED_STATIC_ASSETS: Lazy<
   .chain(node_type_libs!())
   .collect()
 });
-
-pub fn lib_names() -> Vec<String> {
-  let mut out =
-    Vec::with_capacity(crate::tsc::LAZILY_LOADED_STATIC_ASSETS.len());
-  for (key, value) in crate::tsc::LAZILY_LOADED_STATIC_ASSETS.iter() {
-    if !value.is_lib {
-      continue;
-    }
-    let lib = key
-      .replace("lib.", "")
-      .replace(".d.ts", "")
-      .replace("deno_", "deno.");
-    out.push(lib);
-  }
-  out
-}
 
 /// A structure representing stats from a type check operation for a graph.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -420,21 +389,6 @@ fn get_lazily_loaded_asset(asset: &str) -> Option<&'static str> {
   LAZILY_LOADED_STATIC_ASSETS
     .get(asset)
     .map(|s| s.source.as_str())
-}
-
-fn get_maybe_hash(
-  maybe_source: Option<&str>,
-  hash_data: u64,
-) -> Option<String> {
-  maybe_source.map(|source| get_hash(source, hash_data))
-}
-
-fn get_hash(source: &str, hash_data: u64) -> String {
-  FastInsecureHasher::new_without_deno_version()
-    .write_str(source)
-    .write_u64(hash_data)
-    .finish()
-    .to_string()
 }
 
 /// Hash the URL so it can be sent to `tsc` in a supportable way
@@ -527,19 +481,11 @@ pub struct RequestNpmState {
   pub npm_resolver: CliNpmResolver,
 }
 
-/// A structure representing a request to be sent to the tsc runtime.
 #[derive(Debug)]
 pub struct Request {
-  /// The TypeScript compiler options which will be serialized and sent to
-  /// tsc.
   pub config: Arc<CompilerOptions>,
-  /// Indicates to the tsc runtime if debug logging should occur.
-  pub debug: bool,
   pub graph: Arc<ModuleGraph>,
-  pub jsx_import_source_config_resolver: Arc<JsxImportSourceConfigResolver>,
-  pub hash_data: u64,
   pub maybe_npm: Option<RequestNpmState>,
-  pub maybe_tsbuildinfo: Option<String>,
   /// A vector of strings that represent the root/entry point modules for the
   /// program.
   pub root_names: Vec<(ModuleSpecifier, MediaType)>,
@@ -555,39 +501,11 @@ pub struct Request {
 pub struct Response {
   /// Any diagnostics that have been returned from the checker.
   pub diagnostics: Diagnostics,
-  /// If there was any build info associated with the exec request.
-  pub maybe_tsbuildinfo: Option<String>,
   pub ambient_modules: Vec<String>,
   /// Statistics from the check.
   pub stats: Stats,
   /// Emitted files from the compiler (e.g., .d.ts declaration files).
   pub emitted_files: BTreeMap<String, String>,
-}
-
-pub fn as_ts_script_kind(media_type: MediaType) -> i32 {
-  match media_type {
-    MediaType::JavaScript => 1,
-    MediaType::Jsx => 2,
-    MediaType::Mjs => 1,
-    MediaType::Cjs => 1,
-    MediaType::TypeScript => 3,
-    MediaType::Mts => 3,
-    MediaType::Cts => 3,
-    MediaType::Dts => 3,
-    MediaType::Dmts => 3,
-    MediaType::Dcts => 3,
-    MediaType::Tsx => 4,
-    MediaType::Json => 6,
-    MediaType::SourceMap
-    | MediaType::Css
-    | MediaType::Html
-    | MediaType::Jsonc
-    | MediaType::Json5
-    | MediaType::Markdown
-    | MediaType::Sql
-    | MediaType::Wasm
-    | MediaType::Unknown => 0,
-  }
 }
 
 pub const MISSING_DEPENDENCY_SPECIFIER: &str =
@@ -682,17 +600,6 @@ pub enum ResolveError {
   #[class(inherit)]
   #[error(transparent)]
   Specifier(#[from] deno_path_util::SpecifierError),
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ResolveArgs<'a> {
-  /// The base specifier that the supplied specifier strings should be resolved
-  /// relative to.
-  pub base: &'a str,
-  /// A list of specifiers that should be resolved.
-  /// (is_cjs: bool, raw_specifier: String)
-  pub specifiers: Vec<(bool, String)>,
 }
 
 fn resolve_graph_specifier_types(
@@ -900,9 +807,6 @@ pub enum ExecError {
   #[class(generic)]
   #[error("The response for the exec request was not set.")]
   ResponseNotSet,
-  #[class(inherit)]
-  #[error(transparent)]
-  Js(Box<deno_core::error::JsError>),
 }
 
 #[derive(Clone)]
@@ -1108,16 +1012,13 @@ pub fn resolve_specifier_for_tsc(
 
 pub trait LoadContent: AsRef<str> {
   fn from_static(source: &'static str) -> Self;
-  fn from_string(source: String) -> Self;
   fn from_arc_str(source: Arc<str>) -> Self;
 }
 
 #[derive(Debug)]
 pub struct LoadResponse<T: LoadContent> {
   data: T,
-  version: Option<String>,
   is_cjs: bool,
-  media_type: MediaType,
 }
 
 pub trait Mapper {
@@ -1132,8 +1033,6 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
   maybe_npm: Option<&RequestNpmState>,
   current_dir: &Path,
   graph: &ModuleGraph,
-  maybe_tsbuildinfo: Option<&str>,
-  hash_data: u64,
   remapper: &M,
 ) -> Result<Option<LoadResponse<T>>, LoadError> {
   fn load_from_node_modules<T: LoadContent>(
@@ -1168,15 +1067,12 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
   let specifier =
     deno_path_util::resolve_url_or_path(load_specifier, current_dir)?;
 
-  let mut hash: Option<String> = None;
   let mut media_type = MediaType::Unknown;
   let mut is_cjs = false;
 
-  let data = if load_specifier == "internal:///.tsbuildinfo" {
-    maybe_tsbuildinfo.map(|s| T::from_string(s.to_string()))
   // in certain situations we return a "blank" module to tsc and we need to
   // handle the request for that module here.
-  } else if load_specifier == MISSING_DEPENDENCY_SPECIFIER {
+  let data = if load_specifier == MISSING_DEPENDENCY_SPECIFIER {
     None
   } else if load_specifier == "asset:///lib.node.d.ts" {
     // With a single global symbol table, loading both the built-in `@types/node`
@@ -1219,21 +1115,16 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
       .into(),
       None => get_lazily_loaded_asset("lib.node.d.ts").unwrap_or_default().into(),
     };
-    hash = get_maybe_hash(Some(source.as_ref()), hash_data);
-    media_type = MediaType::Dts;
     Some(T::from_arc_str(source))
   } else if let Some(name) = load_specifier.strip_prefix("asset:///") {
     let maybe_source = get_lazily_loaded_asset(name);
-    hash = get_maybe_hash(maybe_source, hash_data);
     media_type = MediaType::from_str(load_specifier);
     is_cjs = media_type == MediaType::Dcts;
     maybe_source.map(T::from_static)
   } else if let Some(source) = load_raw_import_source(&specifier) {
     return Ok(Some(LoadResponse {
       data: T::from_static(source),
-      version: Some("1".to_string()),
       is_cjs: false,
-      media_type: MediaType::TypeScript,
     }));
   } else {
     let specifier = if let Some(remapped_specifier) =
@@ -1244,10 +1135,9 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
       &specifier
     };
     let maybe_module = graph.try_get(specifier).ok().flatten();
-    let maybe_source = if let Some(module) = maybe_module {
+    if let Some(module) = maybe_module {
       match module {
         Module::Js(module) => {
-          media_type = module.media_type;
           if let Some(npm_state) = &maybe_npm {
             is_cjs = npm_state.cjs_tracker.is_cjs_with_known_is_script(
               specifier,
@@ -1263,11 +1153,9 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
           )
         }
         Module::Json(module) => {
-          media_type = MediaType::Json;
           Some(T::from_arc_str(module.source.text.clone()))
         }
         Module::Wasm(module) => {
-          media_type = MediaType::Dts;
           Some(T::from_arc_str(module.source_dts.clone()))
         }
         Module::Npm(_) | Module::Node(_) => None,
@@ -1301,19 +1189,12 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
       )?
     } else {
       None
-    };
-    hash = get_maybe_hash(maybe_source.as_ref().map(|s| s.as_ref()), hash_data);
-    maybe_source
+    }
   };
   let Some(data) = data else {
     return Ok(None);
   };
-  Ok(Some(LoadResponse {
-    data,
-    version: hash,
-    is_cjs,
-    media_type,
-  }))
+  Ok(Some(LoadResponse { data, is_cjs }))
 }
 
 pub static IGNORED_DIAGNOSTIC_CODES: LazyLock<HashSet<u64>> =
@@ -1375,96 +1256,3 @@ pub static IGNORED_DIAGNOSTIC_CODES: LazyLock<HashSet<u64>> =
     .into_iter()
     .collect()
   });
-
-// Names of globals that `@types/node` redeclares but that Deno already
-// declares natively (typically in `lib.deno.web.d.ts`). When the TypeScript
-// fork merges `@types/node` into the global symbol table, declarations for
-// these names are dropped so the user-visible global remains Deno's.
-//
-// This keeps `new AbortController().signal` assignable to the `AbortSignal`
-// parameters of `node:fs`, `node:timers/promises`, etc., and avoids the
-// `TS2300` / `TS2320` duplicate-identifier diagnostics reported in
-// https://github.com/denoland/deno/issues/19527.
-pub static TYPES_NODE_IGNORABLE_NAMES: &[&str] = &[
-  "AbortController",
-  "AbortSignal",
-  "AsyncIteratorObject",
-  "atob",
-  "Blob",
-  "BroadcastChannel",
-  "btoa",
-  "ByteLengthQueuingStrategy",
-  "CloseEvent",
-  "CompressionStream",
-  "CountQueuingStrategy",
-  "Crypto",
-  "CryptoKey",
-  "CustomEvent",
-  "DecompressionStream",
-  "Disposable",
-  "DOMException",
-  "ErrorEvent",
-  "Event",
-  "EventListenerObject",
-  "EventSource",
-  "EventTarget",
-  "fetch",
-  "File",
-  "Float32Array",
-  "Float64Array",
-  "FormData",
-  "Headers",
-  "ImportMeta",
-  "MessageChannel",
-  "MessageEvent",
-  "MessagePort",
-  "navigator",
-  "Navigator",
-  "performance",
-  "Performance",
-  "PerformanceEntry",
-  "PerformanceMark",
-  "PerformanceMeasure",
-  "PerformanceObserver",
-  "PerformanceObserverEntryList",
-  "PerformanceResourceTiming",
-  "QueuingStrategy",
-  "QueuingStrategySize",
-  "QuotaExceededError",
-  "QuotaExceededErrorOptions",
-  "ReadableByteStreamController",
-  "ReadableStream",
-  "ReadableStreamBYOBReader",
-  "ReadableStreamBYOBRequest",
-  "ReadableStreamDefaultController",
-  "ReadableStreamDefaultReader",
-  "ReadonlyArray",
-  "Request",
-  "RequestInit",
-  "Response",
-  "ResponseInit",
-  "Storage",
-  "SubtleCrypto",
-  "TextDecoder",
-  "TextDecoderStream",
-  "TextEncoder",
-  "TextEncoderStream",
-  "TransformStream",
-  "TransformStreamDefaultController",
-  "URL",
-  "URLPattern",
-  "URLSearchParams",
-  "WebSocket",
-  "WritableStream",
-  "WritableStreamDefaultController",
-  "WritableStreamDefaultWriter",
-];
-
-pub static NODE_ONLY_GLOBALS: &[&str] = &[
-  "console",
-  "Console",
-  "crypto",
-  "gc",
-  "localStorage",
-  "sessionStorage",
-];

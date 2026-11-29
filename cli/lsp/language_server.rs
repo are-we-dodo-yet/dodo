@@ -45,7 +45,6 @@ use deno_semver::jsr::JsrPackageReqReference;
 use indexmap::IndexSet;
 use log::error;
 use serde::Deserialize;
-use serde_json::from_value;
 use tokio::sync::OnceCell;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::UnboundedSender;
@@ -84,7 +83,6 @@ use super::lsp_custom::TaskDefinition;
 use super::npm::CliNpmSearchApi;
 use super::parent_process_checker;
 use super::performance::Performance;
-use super::refactor;
 use super::registries::ModuleRegistry;
 use super::resolver::ImportMapHover;
 use super::resolver::LspResolver;
@@ -244,14 +242,12 @@ pub struct LanguageServer {
 /// Snapshot of the state used by TSC.
 #[derive(Clone, Debug, Default)]
 pub struct StateSnapshot {
-  pub project_version: usize,
   pub config: Arc<Config>,
   pub compiler_options_resolver: Arc<LspCompilerOptionsResolver>,
   pub linter_resolver: Arc<LspLinterResolver>,
   pub document_modules: DocumentModules,
   pub resolver: Arc<LspResolver>,
   pub cache: Arc<LspCache>,
-  pub client_needs_file_uris_for_virtual_documents: bool,
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
@@ -743,15 +739,12 @@ impl Inner {
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
   pub fn snapshot(&self) -> Arc<StateSnapshot> {
     Arc::new(StateSnapshot {
-      project_version: self.project_version,
       config: Arc::new(self.config.clone()),
       compiler_options_resolver: self.compiler_options_resolver.clone(),
       linter_resolver: self.linter_resolver.clone(),
       document_modules: self.document_modules.clone(),
       resolver: self.resolver.snapshot(),
       cache: Arc::new(self.cache.clone()),
-      client_needs_file_uris_for_virtual_documents: self
-        .client_needs_file_uris_for_virtual_documents,
     })
   }
 
@@ -2209,7 +2202,7 @@ impl Inner {
           .starts_with(kind.as_str())
       })
     }) {
-      let snapshot = self.snapshot();
+      let _snapshot = self.snapshot();
       let response = self
         .ts_server
         .provide_inferred_type(&module, params.range.start)
@@ -4707,7 +4700,7 @@ impl Inner {
     let Some(module) = self.get_primary_module(&document)? else {
       return Ok(None);
     };
-    let snapshot = self.snapshot();
+    let _snapshot = self.snapshot();
     let response = self
       .ts_server
       .provide_inferred_type(&module, params.position)

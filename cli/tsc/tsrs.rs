@@ -58,10 +58,6 @@ impl super::LoadContent for String {
     source.to_string()
   }
 
-  fn from_string(source: String) -> Self {
-    source
-  }
-
   fn from_arc_str(source: Arc<str>) -> Self {
     source.to_string()
   }
@@ -82,7 +78,6 @@ struct State {
   graph: Arc<ModuleGraph>,
   maybe_npm: Option<RequestNpmState>,
   current_dir: PathBuf,
-  hash_data: u64,
   remapped: Mutex<Remapped>,
   specifiers_by_path: Mutex<HashMap<String, String>>,
 }
@@ -152,8 +147,6 @@ impl State {
       self.maybe_npm.as_ref(),
       &self.current_dir,
       &self.graph,
-      None,
-      self.hash_data,
       &*remapped,
     )
     .ok()
@@ -169,8 +162,6 @@ impl State {
       self.maybe_npm.as_ref(),
       &self.current_dir,
       &self.graph,
-      None,
-      self.hash_data,
       &*remapped,
     )
     .ok()
@@ -482,7 +473,6 @@ fn exec_inner(
     graph: request.graph.clone(),
     maybe_npm: request.maybe_npm,
     current_dir: request.initial_cwd.clone(),
-    hash_data: request.hash_data,
     remapped: Mutex::new(Remapped(remapped_specifiers)),
     specifiers_by_path: Default::default(),
   });
@@ -674,7 +664,6 @@ fn exec_inner(
 
   Response {
     diagnostics: Diagnostics::from(diagnostics),
-    maybe_tsbuildinfo: None,
     ambient_modules,
     stats: Stats(vec![(
       "Files".to_string(),

@@ -4,7 +4,6 @@ use deno_core::serde_json::Map;
 use deno_core::serde_json::Value;
 use deno_core::serde_json::json;
 
-/// Base compiler options for stock tsc that approximate Deno's defaults.
 pub(crate) fn base_compiler_options() -> Map<String, Value> {
   let obj = json!({
     // Deno defaults
@@ -16,7 +15,6 @@ pub(crate) fn base_compiler_options() -> Map<String, Value> {
     "isolatedModules": true,
     "noEmit": true,
 
-    // Module settings for stock tsc
     "target": "esnext",
     "module": "esnext",
     "moduleResolution": "bundler",
@@ -25,24 +23,11 @@ pub(crate) fn base_compiler_options() -> Map<String, Value> {
     // Allow .ts extensions in imports (TS 5.0+)
     "allowImportingTsExtensions": true,
 
-    // Standard libs (Deno-specific libs like deno.window are replaced by
-    // the @types/deno package under .deno/types/)
     "lib": ["esnext"],
 
-    // typeRoots points at our private .deno/types/ dir; "types: [deno]"
-    // tells tsc to load exactly that and nothing else. Without this, tsc
-    // would auto-include every @types/* in node_modules, which would
-    // collide with Deno's runtime types when this file is read by Deno's
-    // own checker.
     "typeRoots": ["./types"],
     "types": ["deno"],
 
-    // Skip checking node_modules types for speed. TypeScript's own default is
-    // false, but turning it off currently surfaces a raft of duplicate-identifier
-    // conflicts between Deno's bundled libs and the stock dom/node/esnext libs
-    // (Buffer/Uint8Array, FormData/DomIterable, NodeJS namespace, ...). Once
-    // Deno's core libs are stock-tsgo-clean this should flip to false to match
-    // TypeScript and check `.d.ts` entrypoints.
     "skipLibCheck": true,
   });
 
@@ -52,8 +37,6 @@ pub(crate) fn base_compiler_options() -> Map<String, Value> {
   }
 }
 
-/// Merge user's deno.json compilerOptions into the base, filtering to only
-/// options that stock tsc understands.
 pub(crate) fn merge_deno_options(
   base: &mut Map<String, Value>,
   user_opts: &Value,
@@ -86,10 +69,6 @@ pub(crate) fn merge_deno_options(
     "noUncheckedIndexedAccess",
     "noUnusedLocals",
     "noUnusedParameters",
-    // NOTE: `paths`, `baseUrl`, `rootDirs` are deliberately NOT passed through
-    // here - they hold project-root-relative paths that must be rebased onto
-    // `.deno/` (the generated tsconfig lives one level down). They're handled in
-    // `build_tsconfig`.
     "skipLibCheck",
     "strict",
     "strictBindCallApply",
@@ -107,7 +86,6 @@ pub(crate) fn merge_deno_options(
     }
   }
 
-  // Handle jsx: "precompile" -> "react-jsx" (stock tsc doesn't know precompile)
   if let Some(jsx) = user_map.get("jsx").and_then(|v| v.as_str())
     && jsx == "precompile"
   {
@@ -120,9 +98,6 @@ pub(crate) fn merge_deno_options(
   }
 }
 
-/// Keep only libs stock tsc recognizes, always including `esnext`. Deno-specific
-/// libs (`deno.*`) and the `node` pseudo-lib (provided instead via `@types/node`)
-/// would make stock tsc error (TS6046), so they're dropped.
 fn filter_stock_libs(libs: &[Value]) -> Value {
   let mut out: Vec<Value> = vec![json!("esnext")];
   for lib in libs {

@@ -6,7 +6,6 @@ use imara_diff::Diff;
 use imara_diff::InternedInput;
 use text_size::TextRange;
 use text_size::TextSize;
-use tower_lsp_server::jsonrpc;
 use tower_lsp_server::ls_types as lsp;
 use tower_lsp_server::ls_types::TextEdit;
 
@@ -39,16 +38,6 @@ impl LineIndex {
     self.inner.offset(position.line, position.character)
   }
 
-  /// Convert an lsp Position into a tsc/TypeScript "position", which is really
-  /// an u16 byte offset from the start of the string represented as an u32.
-  pub fn offset_tsc(&self, position: lsp::Position) -> jsonrpc::Result<u32> {
-    self
-      .inner
-      .offset_utf16(position.line, position.character)
-      .map(|ts| ts.into())
-      .map_err(|err| jsonrpc::Error::invalid_params(err.to_string()))
-  }
-
   /// Returns a u16 position based on a u16 offset, which TypeScript offsets are
   /// returned as u16.
   pub fn position_utf16(&self, offset: TextSize) -> lsp::Position {
@@ -57,14 +46,6 @@ impl LineIndex {
       line: lc.line_index as u32,
       character: lc.column_index as u32,
     }
-  }
-
-  pub fn line_length_utf16(&self, line: u32) -> TextSize {
-    self.inner.line_length_utf16(line)
-  }
-
-  pub fn text_content_length_utf16(&self) -> TextSize {
-    self.inner.text_content_length_utf16()
   }
 }
 
