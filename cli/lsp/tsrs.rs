@@ -1157,9 +1157,20 @@ fn user_preferences(
     "typescript": settings.typescript,
     "javascript": settings.javascript,
   });
+  let single_quote = snapshot.config.root_url().is_some_and(|root| {
+    snapshot
+      .config
+      .tree
+      .fmt_config_for_specifier(root)
+      .options
+      .single_quote
+      == Some(true)
+  });
   for language in ["typescript", "javascript"] {
     items[language]["preferences"]["importModuleSpecifierEnding"] =
       serde_json::json!("index");
+    items[language]["preferences"]["quoteStyle"] =
+      serde_json::json!(if single_quote { "single" } else { "double" });
     if let Some(language) = items[language].as_object_mut() {
       language.insert(
         "referencesCodeLens".to_string(),

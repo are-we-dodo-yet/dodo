@@ -3423,12 +3423,18 @@ impl Inner {
           LspError::internal_error()
         }
       })?;
-    let new_file_hints = params
+    let renames = params
       .files
       .iter()
-      .filter_map(|file| file.new_uri.parse::<Uri>().ok())
-      .map(|uri| uri_to_url(&uri))
+      .filter_map(|file| {
+        Some((
+          uri_to_url(&file.old_uri.parse::<Uri>().ok()?),
+          uri_to_url(&file.new_uri.parse::<Uri>().ok()?),
+        ))
+      })
       .collect::<Vec<_>>();
+    let new_file_hints =
+      renames.iter().map(|(_, new)| new.clone()).collect::<Vec<_>>();
     let document_changes = workspace_edit
       .as_mut()
       .and_then(|edit| edit.document_changes.as_mut());
@@ -3459,7 +3465,11 @@ impl Inner {
           if let Some(new_specifier) = import_mapper
             .check_unresolved_specifier(
               &text_edit.new_text,
-              &module.specifier,
+              renames
+                .iter()
+                .find(|(old, _)| old == &*module.specifier)
+                .map(|(_, new)| new)
+                .unwrap_or(&module.specifier),
               module.resolution_mode,
               &new_file_hints,
             )
