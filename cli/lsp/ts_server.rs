@@ -235,10 +235,29 @@ impl TsServer {
 
   pub async fn provide_inferred_type(
     &self,
-    _module: &DocumentModule,
-    _position: lsp::Position,
+    module: &DocumentModule,
+    position: lsp::Position,
   ) -> Result<Option<lsp_custom::InferredTypeResponse>, AnyError> {
-    Ok(None)
+    let Some(hover) = self.0.provide_hover(module, position).await? else {
+      return Ok(None);
+    };
+    let (Some(range), lsp::HoverContents::Markup(contents)) =
+      (hover.range, hover.contents)
+    else {
+      return Ok(None);
+    };
+    let text = match contents.value.split_once("```") {
+      Some((_, rest)) => rest
+        .split_once('\n')
+        .and_then(|(_, code)| code.split_once("```"))
+        .map(|(code, _)| code.trim_end().to_string()),
+      None => Some(contents.value.clone()),
+    };
+    Ok(
+      text
+        .filter(|text| !text.is_empty())
+        .map(|text| lsp_custom::InferredTypeResponse { text, range }),
+    )
   }
 
   pub async fn provide_code_lenses(

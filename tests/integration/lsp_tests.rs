@@ -8671,7 +8671,7 @@ fn lsp_quote_style_from_workspace_settings() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"./file01.ts\"",
+      "title": "Add import from \"./file01\"",
       "kind": "quickfix",
       "diagnostics": [{
         "range": {
