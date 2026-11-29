@@ -2310,9 +2310,9 @@ dependencies = [
  "tracing-subscriber",
  "tsrs_ast",
  "tsrs_compiler",
- "tsrs_contentmapper",
  "tsrs_core",
  "tsrs_diagnostics",
+ "tsrs_incremental",
  "tsrs_ls",
  "tsrs_lsproto",
  "tsrs_module",
@@ -11865,6 +11865,7 @@ dependencies = [
 [[package]]
 name = "tsrs_ast"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "hashbrown 0.17.1",
@@ -11878,6 +11879,7 @@ dependencies = [
 [[package]]
 name = "tsrs_astnav"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "tsrs_ast",
  "tsrs_core",
@@ -11887,6 +11889,7 @@ dependencies = [
 [[package]]
 name = "tsrs_binder"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "rustc-hash 2.1.3",
@@ -11899,6 +11902,7 @@ dependencies = [
 [[package]]
 name = "tsrs_checker"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "hashbrown 0.17.1",
@@ -11923,6 +11927,7 @@ dependencies = [
 [[package]]
 name = "tsrs_compiler"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rayon",
  "rustc-hash 2.1.3",
@@ -11948,6 +11953,7 @@ dependencies = [
 [[package]]
 name = "tsrs_contentmapper"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_ast",
@@ -11963,6 +11969,7 @@ dependencies = [
 [[package]]
 name = "tsrs_core"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "dragonbox_ecma",
  "hashbrown 0.17.1",
@@ -11980,6 +11987,7 @@ dependencies = [
 [[package]]
 name = "tsrs_declarations"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_ast",
@@ -11996,13 +12004,36 @@ dependencies = [
 [[package]]
 name = "tsrs_diagnostics"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rustc-hash 2.1.3",
 ]
 
 [[package]]
+name = "tsrs_incremental"
+version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
+dependencies = [
+ "bitflags 2.13.2",
+ "rayon",
+ "rustc-hash 2.1.3",
+ "tsrs_ast",
+ "tsrs_binder",
+ "tsrs_checker",
+ "tsrs_compiler",
+ "tsrs_contentmapper",
+ "tsrs_core",
+ "tsrs_diagnostics",
+ "tsrs_module",
+ "tsrs_tsoptions",
+ "tsrs_vfs",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "tsrs_ipc"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_core",
@@ -12011,6 +12042,7 @@ dependencies = [
 [[package]]
 name = "tsrs_ls"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "indexmap",
@@ -12039,6 +12071,7 @@ dependencies = [
 [[package]]
 name = "tsrs_lsproto"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_core",
@@ -12048,6 +12081,7 @@ dependencies = [
 [[package]]
 name = "tsrs_module"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "hashbrown 0.17.1",
@@ -12061,6 +12095,7 @@ dependencies = [
 [[package]]
 name = "tsrs_modulespecifiers"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "regex",
  "rustc-hash 2.1.3",
@@ -12073,6 +12108,7 @@ dependencies = [
 [[package]]
 name = "tsrs_parser"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "rustc-hash 2.1.3",
@@ -12085,6 +12121,7 @@ dependencies = [
 [[package]]
 name = "tsrs_printer"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "rustc-hash 2.1.3",
@@ -12097,6 +12134,7 @@ dependencies = [
 [[package]]
 name = "tsrs_project"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_ast",
@@ -12119,6 +12157,7 @@ dependencies = [
 [[package]]
 name = "tsrs_projectutil"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_core",
@@ -12127,6 +12166,7 @@ dependencies = [
 [[package]]
 name = "tsrs_pseudochecker"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "tsrs_ast",
  "tsrs_core",
@@ -12135,6 +12175,7 @@ dependencies = [
 [[package]]
 name = "tsrs_scanner"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "memchr",
@@ -12147,6 +12188,7 @@ dependencies = [
 [[package]]
 name = "tsrs_sourcemap"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_ast",
@@ -12157,6 +12199,7 @@ dependencies = [
 [[package]]
 name = "tsrs_spanmap"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "tsrs_core",
@@ -12165,6 +12208,7 @@ dependencies = [
 [[package]]
 name = "tsrs_transformers"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "rustc-hash 2.1.3",
@@ -12180,6 +12224,7 @@ dependencies = [
 [[package]]
 name = "tsrs_tsoptions"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_ast",
@@ -12195,6 +12240,7 @@ dependencies = [
 [[package]]
 name = "tsrs_vfs"
 version = "7.1.0-beta.tsrs5"
+source = "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa"
 dependencies = [
  "bitflags 2.13.2",
  "rayon",
