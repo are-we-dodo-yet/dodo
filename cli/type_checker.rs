@@ -207,6 +207,7 @@ impl TypeChecker {
         check_mode: TypeCheckMode::All,
         initial_cwd: self.cli_options.initial_cwd().to_path_buf(),
         capture_emitted_files: true,
+        maybe_tsbuildinfo: None,
       },
       None,
     )?;
@@ -635,10 +636,15 @@ impl DiagnosticsByFolderRealIterator<'_> {
 
     // the first root will always either be the specifier that the user provided
     // or the first specifier in a directory
-    let _first_root = check_group
+    let first_root = check_group
       .roots
       .first()
       .expect("must be at least one root");
+    let maybe_tsbuildinfo = if self.options.reload {
+      None
+    } else {
+      self.type_check_cache.get_tsbuildinfo(first_root)
+    };
 
     let compiler_options = check_group.compiler_options.clone();
     let code_cache = self.code_cache.as_ref().map(|c| {
@@ -658,9 +664,15 @@ impl DiagnosticsByFolderRealIterator<'_> {
         check_mode: self.options.type_check_mode,
         initial_cwd: self.initial_cwd.clone(),
         capture_emitted_files: false,
+        maybe_tsbuildinfo,
       },
       code_cache,
     )?;
+    if let Some(tsbuildinfo) = &response.maybe_tsbuildinfo {
+      self
+        .type_check_cache
+        .set_tsbuildinfo(first_root, tsbuildinfo);
+    }
 
     let ambient_modules = response.ambient_modules;
     log::debug!("Ambient Modules: {:?}", ambient_modules);
