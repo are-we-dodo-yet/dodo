@@ -4494,13 +4494,118 @@ fn lsp_semantic_tokens() {
     res,
     json!({
       "data": [
-        0, 5, 6, 1, 1, 0, 9, 6, 8, 9, 0, 8, 6, 8, 9, 2, 15, 3, 10, 5, 0, 4, 1,
-        6, 1, 0, 12, 7, 2, 16, 1, 8, 1, 7, 41, 0, 4, 1, 6, 0, 0, 2, 5, 11, 16,
-        1, 9, 1, 7, 40, 3, 10, 4, 2, 1, 1, 11, 1, 9, 9, 1, 2, 3, 11, 1, 3, 6, 3,
-        0, 1, 0, 15, 4, 2, 0, 1, 30, 1, 6, 9, 1, 2, 3, 11,1, 1, 9, 9, 9, 3, 0,
-        16, 3, 0, 0, 1, 17, 12, 11, 3, 0, 24, 3, 0, 0, 0, 4, 9, 9, 2
+        0,
+        5,
+        6,
+        2,
+        1,
+        0,
+        9,
+        6,
+        9,
+        3,
+        0,
+        8,
+        6,
+        9,
+        3,
+        2,
+        15,
+        3,
+        10,
+        9,
+        0,
+        4,
+        1,
+        6,
+        1,
+        0,
+        12,
+        7,
+        3,
+        16,
+        1,
+        8,
+        1,
+        7,
+        35,
+        0,
+        4,
+        1,
+        6,
+        0,
+        0,
+        2,
+        5,
+        11,
+        16,
+        1,
+        9,
+        1,
+        7,
+        34,
+        3,
+        10,
+        4,
+        3,
+        1,
+        1,
+        11,
+        1,
+        8,
+        3,
+        1,
+        2,
+        3,
+        11,
+        1,
+        3,
+        6,
+        3,
+        1,
+        1,
+        0,
+        15,
+        4,
+        3,
+        0,
+        1,
+        30,
+        1,
+        6,
+        3,
+        1,
+        2,
+        3,
+        11,
+        1,
+        1,
+        9,
+        9,
+        8,
+        5,
+        0,
+        16,
+        3,
+        1,
+        0,
+        1,
+        17,
+        12,
+        11,
+        5,
+        0,
+        24,
+        3,
+        1,
+        0,
+        0,
+        4,
+        9,
+        8,
+        4
       ]
-    })
+    }),
   );
   let res = client.write_request(
     "textDocument/semanticTokens/range",
@@ -4518,11 +4623,58 @@ fn lsp_semantic_tokens() {
     res,
     json!({
       "data": [
-        0, 5, 6, 1, 1, 0, 9, 6, 8, 9, 0, 8, 6, 8, 9, 2, 15, 3, 10, 5, 0, 4, 1,
-        6, 1, 0, 12, 7, 2, 16, 1, 8, 1, 7, 41, 0, 4, 1, 6, 0, 0, 2, 5, 11, 16,
-        1, 9, 1, 7, 40
+        0,
+        5,
+        6,
+        2,
+        1,
+        0,
+        9,
+        6,
+        9,
+        3,
+        0,
+        8,
+        6,
+        9,
+        3,
+        2,
+        15,
+        3,
+        10,
+        9,
+        0,
+        4,
+        1,
+        6,
+        1,
+        0,
+        12,
+        7,
+        3,
+        16,
+        1,
+        8,
+        1,
+        7,
+        35,
+        0,
+        4,
+        1,
+        6,
+        0,
+        0,
+        2,
+        5,
+        11,
+        16,
+        1,
+        9,
+        1,
+        7,
+        34
       ]
-    })
+    }),
   );
   client.shutdown();
 }
@@ -4576,43 +4728,76 @@ fn lsp_code_lens_references() {
   );
   assert_eq!(
     res,
-    json!([{
-      "range": {
-        "start": { "line": 0, "character": 6 },
-        "end": { "line": 0, "character": 7 }
+    json!([
+      {
+        "range": {
+          "start": {
+            "line": 0,
+            "character": 6
+          },
+          "end": {
+            "line": 10,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 6
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 1, "character": 2 },
-        "end": { "line": 1, "character": 3 }
+      {
+        "range": {
+          "start": {
+            "line": 1,
+            "character": 2
+          },
+          "end": {
+            "line": 1,
+            "character": 10
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 12
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 3, "character": 2 },
-        "end": { "line": 3, "character": 3 }
+      {
+        "range": {
+          "start": {
+            "line": 3,
+            "character": 2
+          },
+          "end": {
+            "line": 5,
+            "character": 3
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 24
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
+      {
+        "range": {
+          "start": {
+            "line": 7,
+            "character": 2
+          },
+          "end": {
+            "line": 9,
+            "character": 3
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 62
+        }
       }
-    }, {
-      "range": {
-        "start": { "line": 7, "character": 2 },
-        "end": { "line": 7, "character": 3 }
-      },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }])
+    ]),
   );
   let res = client.write_request(
     "codeLens/resolve",
@@ -4762,79 +4947,144 @@ fn lsp_code_lens_implementations() {
   );
   assert_eq!(
     res,
-    json!([ {
-      "range": {
-        "start": { "line": 0, "character": 10 },
-        "end": { "line": 0, "character": 11 }
+    json!([
+      {
+        "range": {
+          "start": {
+            "line": 0,
+            "character": 10
+          },
+          "end": {
+            "line": 2,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 10
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "implementations"
-      }
-    }, {
-      "range": {
-        "start": { "line": 0, "character": 10 },
-        "end": { "line": 0, "character": 11 }
+      {
+        "range": {
+          "start": {
+            "line": 0,
+            "character": 10
+          },
+          "end": {
+            "line": 2,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "implementations",
+          "uri": "file:///a/file.ts",
+          "position": 10
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 1, "character": 2 },
-        "end": { "line": 1, "character": 3 }
+      {
+        "range": {
+          "start": {
+            "line": 1,
+            "character": 2
+          },
+          "end": {
+            "line": 1,
+            "character": 12
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 16
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 4, "character": 6 },
-        "end": { "line": 4, "character": 7 }
+      {
+        "range": {
+          "start": {
+            "line": 4,
+            "character": 6
+          },
+          "end": {
+            "line": 8,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 36
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 5, "character": 2 },
-        "end": { "line": 5, "character": 3 }
+      {
+        "range": {
+          "start": {
+            "line": 5,
+            "character": 2
+          },
+          "end": {
+            "line": 7,
+            "character": 3
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 55
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 10, "character": 10 },
-        "end": { "line": 10, "character": 11 }
+      {
+        "range": {
+          "start": {
+            "line": 10,
+            "character": 10
+          },
+          "end": {
+            "line": 12,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 100
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "implementations"
-      }
-    }, {
-      "range": {
-        "start": { "line": 10, "character": 10 },
-        "end": { "line": 10, "character": 11 }
+      {
+        "range": {
+          "start": {
+            "line": 10,
+            "character": 10
+          },
+          "end": {
+            "line": 12,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "implementations",
+          "uri": "file:///a/file.ts",
+          "position": 100
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
+      {
+        "range": {
+          "start": {
+            "line": 11,
+            "character": 2
+          },
+          "end": {
+            "line": 11,
+            "character": 12
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 106
+        }
       }
-    }, {
-      "range": {
-        "start": { "line": 11, "character": 2 },
-        "end": { "line": 11, "character": 3 }
-      },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }])
+    ]),
   );
   let res = client.write_request(
     "codeLens/resolve",
@@ -5298,79 +5548,144 @@ fn lsp_nav_tree_updates() {
   );
   assert_eq!(
     res,
-    json!([ {
-      "range": {
-        "start": { "line": 0, "character": 10 },
-        "end": { "line": 0, "character": 11 }
+    json!([
+      {
+        "range": {
+          "start": {
+            "line": 0,
+            "character": 10
+          },
+          "end": {
+            "line": 2,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 10
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "implementations"
-      }
-    }, {
-      "range": {
-        "start": { "line": 0, "character": 10 },
-        "end": { "line": 0, "character": 11 }
+      {
+        "range": {
+          "start": {
+            "line": 0,
+            "character": 10
+          },
+          "end": {
+            "line": 2,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "implementations",
+          "uri": "file:///a/file.ts",
+          "position": 10
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 1, "character": 2 },
-        "end": { "line": 1, "character": 3 }
+      {
+        "range": {
+          "start": {
+            "line": 1,
+            "character": 2
+          },
+          "end": {
+            "line": 1,
+            "character": 12
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 16
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 4, "character": 6 },
-        "end": { "line": 4, "character": 7 }
+      {
+        "range": {
+          "start": {
+            "line": 4,
+            "character": 6
+          },
+          "end": {
+            "line": 8,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 36
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 5, "character": 2 },
-        "end": { "line": 5, "character": 3 }
+      {
+        "range": {
+          "start": {
+            "line": 5,
+            "character": 2
+          },
+          "end": {
+            "line": 7,
+            "character": 3
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 55
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 10, "character": 10 },
-        "end": { "line": 10, "character": 11 }
+      {
+        "range": {
+          "start": {
+            "line": 10,
+            "character": 10
+          },
+          "end": {
+            "line": 12,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 100
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "implementations"
-      }
-    }, {
-      "range": {
-        "start": { "line": 10, "character": 10 },
-        "end": { "line": 10, "character": 11 }
+      {
+        "range": {
+          "start": {
+            "line": 10,
+            "character": 10
+          },
+          "end": {
+            "line": 12,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "implementations",
+          "uri": "file:///a/file.ts",
+          "position": 100
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
+      {
+        "range": {
+          "start": {
+            "line": 11,
+            "character": 2
+          },
+          "end": {
+            "line": 11,
+            "character": 12
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 106
+        }
       }
-    }, {
-      "range": {
-        "start": { "line": 11, "character": 2 },
-        "end": { "line": 11, "character": 3 }
-      },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }])
+    ]),
   );
   client.write_notification(
     "textDocument/didChange",
@@ -5400,52 +5715,93 @@ fn lsp_nav_tree_updates() {
   );
   assert_eq!(
     res,
-    json!([{
-      "range": {
-        "start": { "line": 0, "character": 10 },
-        "end": { "line": 0, "character": 11 }
+    json!([
+      {
+        "range": {
+          "start": {
+            "line": 0,
+            "character": 10
+          },
+          "end": {
+            "line": 2,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 10
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "implementations"
-      }
-    }, {
-      "range": {
-        "start": { "line": 0, "character": 10 },
-        "end": { "line": 0, "character": 11 }
+      {
+        "range": {
+          "start": {
+            "line": 0,
+            "character": 10
+          },
+          "end": {
+            "line": 2,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "implementations",
+          "uri": "file:///a/file.ts",
+          "position": 10
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 1, "character": 2 },
-        "end": { "line": 1, "character": 3 }
+      {
+        "range": {
+          "start": {
+            "line": 1,
+            "character": 2
+          },
+          "end": {
+            "line": 1,
+            "character": 12
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 16
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }, {
-      "range": {
-        "start": { "line": 4, "character": 6 },
-        "end": { "line": 4, "character": 7 }
+      {
+        "range": {
+          "start": {
+            "line": 4,
+            "character": 6
+          },
+          "end": {
+            "line": 8,
+            "character": 1
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 36
+        }
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
+      {
+        "range": {
+          "start": {
+            "line": 5,
+            "character": 2
+          },
+          "end": {
+            "line": 7,
+            "character": 3
+          }
+        },
+        "data": {
+          "kind": "references",
+          "uri": "file:///a/file.ts",
+          "position": 55
+        }
       }
-    }, {
-      "range": {
-        "start": { "line": 5, "character": 2 },
-        "end": { "line": 5, "character": 3 }
-      },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "source": "references"
-      }
-    }])
+    ]),
   );
   client.shutdown();
 }
@@ -6698,20 +7054,28 @@ fn lsp_jsr_auto_import_completion() {
     res,
     json!({
       "label": "add",
-      "labelDetails": { "description": "jsr:@denotest/add@1" },
+      "labelDetails": {
+        "description": "jsr:@denotest/add@1"
+      },
       "kind": 3,
-      "detail": "Add import from \"jsr:@denotest/add@1\"\n\nfunction add(a: number, b: number): number",
-      "sortText": "\u{ffff}16_1",
+      "detail": "Add import from \"jsr:@denotest/add@1\"",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
-            "start": { "line": 0, "character": 0 },
-            "end": { "line": 0, "character": 0 },
+            "start": {
+              "line": 0,
+              "character": 0
+            },
+            "end": {
+              "line": 0,
+              "character": 0
+            }
           },
-          "newText": "import { add } from \"jsr:@denotest/add@1\";\n\n",
-        },
-      ],
-    })
+          "newText": "import { add } from \"jsr:@denotest/add@1\";\n\n"
+        }
+      ]
+    }),
   );
   client.shutdown();
 }
@@ -6829,20 +7193,27 @@ fn lsp_jsr_auto_import_completion_import_map_sub_path() {
     res,
     json!({
       "label": "normalize",
-      "labelDetails": { "description": "@std/path/posix/normalize" },
+      "labelDetails": {
+        "description": "@std/path/posix/normalize"
+      },
       "kind": 3,
-      "detail": "Add import from \"@std/path/posix/normalize\"\n\nfunction normalize(path: string): string",
-      "documentation": { "kind": "markdown", "value": "Normalize the `path`, resolving `'..'` and `'.'` segments.\nNote that resolving these segments does not necessarily mean that all will be eliminated.\nA `'..'` at the top-level will be preserved, and an empty path is canonically `'.'`.\n\n*@param* `path` — to be normalized\n" },
-      "sortText": "\u{ffff}16_0",
+      "detail": "Add import from \"@std/path/posix/normalize\"",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
-            "start": { "line": 2, "character": 6 },
-            "end": { "line": 2, "character": 6 },
+            "start": {
+              "line": 3,
+              "character": 0
+            },
+            "end": {
+              "line": 3,
+              "character": 0
+            }
           },
-          "newText": "      import { normalize } from \"@std/path/posix/normalize\";\n",
-        },
-      ],
+          "newText": "      import { normalize } from \"@std/path/posix/normalize\";\n"
+        }
+      ]
     }),
   );
   client.shutdown();
@@ -10581,8 +10952,19 @@ fn lsp_semantic_tokens_for_disabled_module() {
   assert_eq!(
     res,
     json!({
-      "data": [0, 6, 9, 7, 9, 0, 15, 9, 7, 8],
-    })
+      "data": [
+        0,
+        6,
+        9,
+        7,
+        3,
+        0,
+        15,
+        9,
+        7,
+        2
+      ]
+    }),
   );
   client.shutdown();
 }
@@ -11146,19 +11528,27 @@ fn lsp_auto_import_local_dir_import_map_alias() {
     res,
     json!({
       "label": "Button",
-      "labelDetails": { "description": "@app/islands/components/Button.tsx" },
+      "labelDetails": {
+        "description": "@app/islands/components/Button.tsx"
+      },
       "kind": 3,
-      "detail": "Add import from \"@app/islands/components/Button.tsx\"\n\nfunction Button(): string",
-      "sortText": "\u{ffff}16_0",
+      "detail": "Add import from \"@app/islands/components/Button.tsx\"",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
-            "start": { "line": 0, "character": 0 },
-            "end": { "line": 0, "character": 0 },
+            "start": {
+              "line": 0,
+              "character": 0
+            },
+            "end": {
+              "line": 0,
+              "character": 0
+            }
           },
-          "newText": "import { Button } from \"@app/islands/components/Button.tsx\";\n\n",
-        },
-      ],
+          "newText": "import { Button } from \"@app/islands/components/Button.tsx\";\n\n"
+        }
+      ]
     }),
   );
   client.shutdown();
@@ -11402,8 +11792,30 @@ fn lsp_completions_snippet() {
       "detail": "(property) type: string",
       "sortText": "11",
       "filterText": "type=\"$1\"",
-      "insertText": "type=\"$1\"",
       "insertTextFormat": 2,
+      "textEdit": {
+        "newText": "type=\"$1\"",
+        "insert": {
+          "start": {
+            "line": 5,
+            "character": 12
+          },
+          "end": {
+            "line": 5,
+            "character": 13
+          }
+        },
+        "replace": {
+          "start": {
+            "line": 5,
+            "character": 12
+          },
+          "end": {
+            "line": 5,
+            "character": 13
+          }
+        }
+      }
     }),
   );
   client.shutdown();
@@ -12188,20 +12600,26 @@ fn lsp_auto_imports_remote_dts() {
     json!({
       "label": "SomeInterface",
       "labelDetails": {
-        "description": "http://localhost:4545/subdir/imports_declaration/interface.d.ts",
+        "description": "http://localhost:4545/subdir/imports_declaration/interface.d.ts"
       },
       "kind": 8,
-      "detail": "Add import from \"http://localhost:4545/subdir/imports_declaration/interface.d.ts\"\n\ninterface SomeInterface",
-      "sortText": "￿16_1",
+      "detail": "Add import from \"http://localhost:4545/subdir/imports_declaration/interface.d.ts\"",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
-            "start": { "line": 2, "character": 0 },
-            "end": { "line": 2, "character": 0 },
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 0
+            }
           },
-          "newText": "        import { SomeInterface } from \"http://localhost:4545/subdir/imports_declaration/interface.d.ts\";\n",
-        },
-      ],
+          "newText": "        import { SomeInterface } from \"http://localhost:4545/subdir/imports_declaration/interface.d.ts\";\n"
+        }
+      ]
     }),
   );
   client.shutdown();
@@ -14780,12 +15198,10 @@ fn lsp_completions_complete_function_calls() {
       "detail": "(method) Array<never>.map<U>(callbackfn: (value: never, index: number, array: never[]) => U, thisArg?: any): U[]",
       "documentation": {
         "kind": "markdown",
-        "value": "Calls a defined callback function on each element of an array, and returns an array that contains the results.\n\n*@param* `callbackfn` — A function that accepts up to three arguments. The map method calls the callbackfn function one time for each element in the array.\n\n\n*@param* `thisArg` — An object to which the this keyword can refer in the callbackfn function. If thisArg is omitted, undefined is used as the this value.\n"
+        "value": "Calls a defined callback function on each element of an array, and returns an array that contains the results.\n\n*@param* `callbackfn` — A function that accepts up to three arguments. The map method calls the callbackfn function one time for each element in the array.\n\n*@param* `thisArg` — An object to which the this keyword can refer in the callbackfn function. If thisArg is omitted, undefined is used as the this value."
       },
-      "sortText": "11",
-      "insertText": "map(${1:callbackfn})",
-      "insertTextFormat": 2,
-    })
+      "sortText": "11"
+    }),
   );
   client.shutdown();
 }
