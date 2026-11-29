@@ -53,6 +53,7 @@ use deno_package_json::PackageJsonDepValue;
 use deno_resolver::DenoResolveErrorKind;
 use deno_resolver::cjs::CjsTracker;
 use deno_resolver::cjs::IsCjsResolutionMode;
+use deno_resolver::file_fetcher::NpmSources;
 use deno_resolver::loader::NpmModuleLoader;
 use deno_resolver::npm::ByonmNpmResolverCreateOptions;
 use deno_resolver::npm::CreateInNpmPkgCheckerOptions;
@@ -125,6 +126,8 @@ struct SharedModuleLoaderState {
   vfs: Arc<FileBackedVfs>,
   workspace_resolver: WorkspaceResolver<DenoRtSys>,
   source_slots: Option<Arc<SourceSlots>>,
+  strict_npm: NpmSources,
+  in_npm_pkg_checker: DenoInNpmPackageChecker,
 }
 
 impl SharedModuleLoaderState {
@@ -481,7 +484,15 @@ impl EmbeddedModuleLoader {
       return deno_core::ModuleLoadResponse::Sync(Err(err));
     }
 
-    if self.shared.node_resolver.in_npm_package(original_specifier) {
+    if self.shared.node_resolver.in_npm_package(original_specifier)
+      && !self.shared.strict_npm.includes(
+        self
+          .shared
+          .in_npm_pkg_checker
+          .npm_package_name(original_specifier)
+          .as_deref(),
+      )
+    {
       if let Some(slots) = &self.shared.source_slots {
         slots.skip(original_specifier.as_str());
       }
@@ -1765,6 +1776,8 @@ pub async fn run_with_options(
       source_slots: source_slots
         .clone()
         .filter(|_| snapshot_build_out.is_some()),
+      strict_npm: metadata.strict_npm.clone(),
+      in_npm_pkg_checker: in_npm_pkg_checker.clone(),
     }),
     sys: sys.clone(),
   };

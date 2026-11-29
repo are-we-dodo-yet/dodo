@@ -1,0 +1,4 @@
+{
+  "nodeModulesDir": "manual",
+  "strictNpm": { "pruneUnused": true }
+}

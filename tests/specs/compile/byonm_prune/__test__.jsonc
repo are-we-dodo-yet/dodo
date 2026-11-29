@@ -1,0 +1,65 @@
+{
+  "tempDir": true,
+  "tests": {
+    "prune_unused": {
+      "steps": [{
+        "if": "unix",
+        "args": "run -A setup.ts",
+        "output": ""
+      }, {
+        "if": "unix",
+        "args": "compile --no-lock -A --output main main.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./main",
+        "args": [],
+        "output": "used+dep+sibling cjs+CJS_DEP_MARKER a+b root\n"
+      }, {
+        "if": "unix",
+        "args": "run -A check_binary.ts main",
+        "output": "prune_unused_binary.out"
+      }]
+    },
+    "strict_npm_embeds_graph_packages": {
+      "steps": [{
+        "if": "unix",
+        "args": "run -A setup.ts",
+        "output": ""
+      }, {
+        "if": "unix",
+        "args": "compile --no-lock -A --config strict.json --output main main.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./main",
+        "args": [],
+        "output": "used+dep+sibling cjs+CJS_DEP_MARKER a+b root\n"
+      }, {
+        "if": "unix",
+        "args": "run -A check_binary.ts main",
+        "output": "strict_binary.out"
+      }]
+    },
+    "default_embeds_everything": {
+      "steps": [{
+        "if": "unix",
+        "args": "run -A setup.ts",
+        "output": ""
+      }, {
+        "if": "unix",
+        "args": "compile --no-lock -A --config no_prune.json --output main main.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./main",
+        "args": [],
+        "output": "used+dep+sibling cjs+CJS_DEP_MARKER a+b root\n"
+      }, {
+        "if": "unix",
+        "args": "run -A check_binary.ts main",
+        "output": "default_binary.out"
+      }]
+    }
+  }
+}
