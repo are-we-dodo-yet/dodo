@@ -6840,7 +6840,7 @@ fn lsp_jsr_auto_import_completion_import_map_sub_path() {
             "start": { "line": 2, "character": 6 },
             "end": { "line": 2, "character": 6 },
           },
-          "newText": "import { normalize } from \"@std/path/posix/normalize\";\n",
+          "newText": "      import { normalize } from \"@std/path/posix/normalize\";\n",
         },
       ],
     }),

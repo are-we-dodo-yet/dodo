@@ -296,6 +296,93 @@ impl Shared {
     to_lsproto(&value)
   }
 
+  fn remote_specifier_for_relative(
+    &self,
+    referrer_path: &str,
+    specifier: &str,
+  ) -> Option<String> {
+    if !specifier.contains("$deno/remote/") {
+      return None;
+    }
+    let base = url_from_file_path(Path::new(referrer_path)).ok()?;
+    let resolved = base.join(specifier).ok()?;
+    let path = url_to_file_path(&resolved)
+      .ok()?
+      .to_string_lossy()
+      .replace('\\', "/");
+    for extension in
+      ["", ".ts", ".tsx", ".d.ts", ".mts", ".d.mts", ".js", ".jsx", ".mjs"]
+    {
+      if let Some(entry) =
+        self.remote_specifiers.get(&format!("{path}{extension}"))
+      {
+        return Some(entry.0.to_string());
+      }
+    }
+    None
+  }
+
+  fn rewrite_virtual_specifiers(
+    &self,
+    value: &mut serde_json::Value,
+    referrer_path: &str,
+  ) {
+    match value {
+      serde_json::Value::Object(map) => {
+        for (key, item) in map.iter_mut() {
+          match (key.as_str(), &mut *item) {
+            ("description", serde_json::Value::String(text)) => {
+              if let Some(specifier) =
+                self.remote_specifier_for_relative(referrer_path, text)
+              {
+                *text = specifier;
+              }
+            }
+            ("newText" | "detail", serde_json::Value::String(text))
+              if text.contains("$deno/remote/") =>
+            {
+              let mut result = String::with_capacity(text.len());
+              let mut rest = text.as_str();
+              while let Some(start) = rest.find(['"', '\'']) {
+                let quote = rest.as_bytes()[start] as char;
+                result.push_str(&rest[..=start]);
+                rest = &rest[start + 1..];
+                let Some(end) = rest.find(quote) else {
+                  break;
+                };
+                let inner = &rest[..end];
+                match self.remote_specifier_for_relative(referrer_path, inner) {
+                  Some(specifier) => result.push_str(&specifier),
+                  None => result.push_str(inner),
+                }
+                result.push(quote);
+                rest = &rest[end + 1..];
+              }
+              result.push_str(rest);
+              *text = result;
+            }
+            _ => self.rewrite_virtual_specifiers(item, referrer_path),
+          }
+        }
+      }
+      serde_json::Value::Array(items) => {
+        for item in items {
+          self.rewrite_virtual_specifiers(item, referrer_path);
+        }
+      }
+      _ => {}
+    }
+  }
+
+  fn module_path(&self, module: &DocumentModule) -> Option<String> {
+    Some(
+      url_to_file_path(&module.specifier)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/"),
+    )
+  }
+
   fn document_uri(
     &self,
     module: &DocumentModule,
@@ -1537,6 +1624,9 @@ impl TsrsServer {
           .map_err(ls_error)
       })
       .await?;
+    if let Some(path) = self.shared.module_path(module) {
+      self.shared.rewrite_virtual_specifiers(&mut response, &path);
+    }
     let items = match &mut response {
       serde_json::Value::Array(items) => Some(items),
       serde_json::Value::Object(list) => {
@@ -1568,7 +1658,7 @@ impl TsrsServer {
   ) -> Result<lsp::CompletionItem, AnyError> {
     item.data = Some(data);
     let original = item.clone();
-    let resolved: Option<lsp::CompletionItem> = self
+    let mut resolved: serde_json::Value = self
       .call(module, move |shared, ls, ctx, _| {
         let item: lsproto::CompletionItem =
           shared.params(serde_json::to_value(&item)?)?;
@@ -1577,7 +1667,16 @@ impl TsrsServer {
           .map_err(ls_error)
       })
       .await?;
-    Ok(resolved.unwrap_or(original))
+    if resolved.is_null() {
+      return Ok(original);
+    }
+    if let Some(path) = self.shared.module_path(module) {
+      self.shared.rewrite_virtual_specifiers(&mut resolved, &path);
+    }
+    if let Some(item) = resolved.as_object_mut() {
+      item.remove("data");
+    }
+    Ok(serde_json::from_value(resolved)?)
   }
 
   pub async fn get_ambient_modules(
@@ -1788,7 +1887,7 @@ impl TsrsServer {
     for diagnostic in &mut context.diagnostics {
       diagnostic.source = Some("ts".to_string());
     }
-    self
+    let mut response: serde_json::Value = self
       .call(module, move |shared, ls, ctx, uri| {
         let params = shared.params(serde_json::json!({
           "textDocument": { "uri": uri.0 },
@@ -1797,7 +1896,11 @@ impl TsrsServer {
         }))?;
         ls.provide_code_actions(ctx, &params).map_err(ls_error)
       })
-      .await
+      .await?;
+    if let Some(path) = self.shared.module_path(module) {
+      self.shared.rewrite_virtual_specifiers(&mut response, &path);
+    }
+    Ok(serde_json::from_value(response)?)
   }
 
   pub async fn provide_definition(
