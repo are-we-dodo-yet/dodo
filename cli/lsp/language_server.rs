@@ -2414,6 +2414,19 @@ impl Inner {
       .unwrap_or_default();
     let ts_actions = ts_actions
       .into_iter()
+      .filter(|action| {
+        let CodeActionOrCommand::CodeAction(code_action) = action else {
+          return true;
+        };
+        let Some(specifier) = code_action
+          .title
+          .strip_prefix("Add import from \"")
+          .and_then(|rest| rest.strip_suffix('"'))
+        else {
+          return true;
+        };
+        !deno_runtime::deno_node::is_builtin_node_module(specifier)
+      })
       .map(|action| match &action {
         CodeActionOrCommand::CodeAction(code_action)
           if code_action.kind
