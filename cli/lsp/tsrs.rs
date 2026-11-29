@@ -82,12 +82,34 @@ struct ScopeConfig {
   workspace_roots: BTreeSet<String>,
   alias_keys: Vec<CompilerOptionsKey>,
   references: Vec<String>,
+  notebook: Option<String>,
 }
 
 impl ScopeConfig {
   fn has_key(&self, key: &CompilerOptionsKey) -> bool {
-    &self.scope.key == key || self.alias_keys.contains(key)
+    self.notebook.is_none()
+      && (&self.scope.key == key || self.alias_keys.contains(key))
   }
+}
+
+fn notebook_parent_config_path(
+  scopes: &HashMap<String, ScopeConfig>,
+  base_path: &str,
+) -> String {
+  let dir = base_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+  let parent_path = format!("{dir}/tsconfig.json");
+  if scopes.contains_key(&parent_path) {
+    parent_path
+  } else {
+    base_path.to_string()
+  }
+}
+
+fn notebook_config_path(base_path: &str, notebook: &str) -> String {
+  let dir = base_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+  let mut hasher = DefaultHasher::new();
+  notebook.hash(&mut hasher);
+  format!("{dir}/$deno$notebook${:x}.tsconfig.json", hasher.finish())
 }
 
 impl ScopeConfig {
@@ -109,6 +131,7 @@ impl ScopeConfig {
 struct Shared {
   snapshot: RwLock<Option<Arc<StateSnapshot>>>,
   remote_specifiers: DashMap<String, (Url, Option<Scope>)>,
+  notebook_cell_paths: DashMap<String, ()>,
   remote_paths: DashMap<Url, String>,
   scopes: RwLock<HashMap<String, ScopeConfig>>,
   runtime: OnceLock<tokio::runtime::Handle>,
@@ -791,6 +814,7 @@ impl Shared {
           workspace_roots: Default::default(),
           alias_keys: Vec::new(),
           references: Vec::new(),
+          notebook: None,
         },
       );
     }
@@ -807,7 +831,27 @@ impl Shared {
         changed.push(format!("{dir}/tsconfig.json"));
       }
     }
-    changed.extend(scopes.drain().map(|(path, _)| path));
+    for (path, mut config) in scopes.drain() {
+      changed.push(path.clone());
+      if config.notebook.is_none() || config.roots.is_empty() {
+        continue;
+      }
+      let Some((base_path, base)) = next
+        .iter()
+        .find(|(_, base)| base.has_key(&config.scope.key))
+        .map(|(base_path, base)| (base_path.clone(), base))
+      else {
+        continue;
+      };
+      config.scope = base.scope.clone();
+      config.compiler_options = base.compiler_options.clone();
+      let parent_path = notebook_parent_config_path(&next, &base_path);
+      if let Some(parent) = next.get_mut(&parent_path) {
+        parent.references.push(path.clone());
+        changed.push(parent_path);
+      }
+      next.insert(path, config);
+    }
     *scopes = next;
     changed
   }
@@ -909,6 +953,9 @@ impl Shared {
     let mut scopes = self.scopes.write();
     let mut changed = Vec::new();
     for (config_path, config) in scopes.iter_mut() {
+      if config.notebook.is_some() {
+        continue;
+      }
       let mut roots =
         roots_by_key.remove(&config.scope.key).unwrap_or_default();
       for key in &config.alias_keys {
@@ -922,21 +969,84 @@ impl Shared {
     changed
   }
 
-  fn add_root(&self, key: &CompilerOptionsKey, path: String) -> Option<String> {
+  fn add_root(
+    &self,
+    key: &CompilerOptionsKey,
+    notebook: Option<&str>,
+    path: String,
+  ) -> Vec<String> {
     let mut scopes = self.scopes.write();
-    let (config_path, config) =
-      scopes.iter_mut().find(|(_, config)| config.has_key(key))?;
-    config.roots.insert(path).then(|| config_path.clone())
+    let Some(base_path) = scopes
+      .iter()
+      .find(|(_, config)| config.has_key(key))
+      .map(|(config_path, _)| config_path.clone())
+    else {
+      return Vec::new();
+    };
+    let Some(notebook) = notebook else {
+      let inserted = scopes
+        .get_mut(&base_path)
+        .is_some_and(|config| config.roots.insert(path));
+      return inserted.then_some(base_path).into_iter().collect();
+    };
+    let config_path = notebook_config_path(&base_path, notebook);
+    let mut changed = Vec::new();
+    if !scopes.contains_key(&config_path) {
+      let parent_path = notebook_parent_config_path(&scopes, &base_path);
+      let base = &scopes[&base_path];
+      let config = ScopeConfig {
+        scope: base.scope.clone(),
+        compiler_options: base.compiler_options.clone(),
+        roots: Default::default(),
+        workspace_roots: Default::default(),
+        alias_keys: Vec::new(),
+        references: Vec::new(),
+        notebook: Some(notebook.to_string()),
+      };
+      scopes.insert(config_path.clone(), config);
+      if let Some(parent) = scopes.get_mut(&parent_path) {
+        parent.references.push(config_path.clone());
+        changed.push(parent_path);
+      }
+    }
+    if scopes
+      .get_mut(&config_path)
+      .is_some_and(|config| config.roots.insert(path))
+    {
+      changed.push(config_path);
+    }
+    changed
   }
 
   fn remove_root(&self, path: &str) -> Vec<String> {
     let mut scopes = self.scopes.write();
-    scopes
+    let mut changed = scopes
       .iter_mut()
       .filter_map(|(config_path, config)| {
         config.roots.remove(path).then(|| config_path.clone())
       })
-      .collect()
+      .collect::<Vec<_>>();
+    let emptied = scopes
+      .iter()
+      .filter(|(_, config)| {
+        config.notebook.is_some() && config.roots.is_empty()
+      })
+      .map(|(config_path, _)| config_path.clone())
+      .collect::<Vec<_>>();
+    for config_path in emptied {
+      scopes.remove(&config_path);
+      for (parent_path, parent) in scopes.iter_mut() {
+        let count = parent.references.len();
+        parent
+          .references
+          .retain(|reference| reference != &config_path);
+        if parent.references.len() != count {
+          changed.push(parent_path.clone());
+        }
+      }
+      changed.push(config_path);
+    }
+    changed
   }
 
   fn path_for_specifier(
@@ -955,6 +1065,25 @@ impl Shared {
         return Some(path);
       }
       if let Some(fragment) = specifier.fragment() {
+        let in_memory = Path::new(&path)
+          .parent()
+          .is_some_and(|parent| parent.parent().is_none());
+        let scope_dir = scope
+          .and_then(|scope| scope.scope.as_deref())
+          .and_then(|scope| url_to_file_path(scope).ok());
+        if in_memory
+          && let Some(scope_dir) = scope_dir
+          && let Some(name) = Path::new(&path).file_name()
+        {
+          path = format!(
+            "{}/$deno$untitled/{}",
+            scope_dir
+              .to_string_lossy()
+              .replace('\\', "/")
+              .trim_end_matches('/'),
+            name.to_string_lossy()
+          );
+        }
         path.push_str(&format!("${fragment}"));
       }
       if media_type == MediaType::Wasm
@@ -1416,6 +1545,10 @@ impl Resolver for DenoResolver {
 
   fn resolve_lib_reference(&self, lib_name: &str) -> Option<String> {
     deno_lib_reference_path(lib_name)
+  }
+
+  fn is_classic_script(&self, file_name: &str) -> bool {
+    self.shared.notebook_cell_paths.contains_key(file_name)
   }
 }
 
@@ -1887,11 +2020,18 @@ impl TsrsServer {
         ChangeKind::Opened => {
           let module = snapshot.document_modules.primary_module(document);
           if let Some(module) = module {
-            changed_configs
-              .extend(self.shared.add_root(&module.compiler_options_key, path));
+            if module.notebook_uri.is_some() {
+              self.shared.notebook_cell_paths.insert(path.clone(), ());
+            }
+            changed_configs.extend(self.shared.add_root(
+              &module.compiler_options_key,
+              module.notebook_uri.as_ref().map(|uri| uri.as_str()),
+              path,
+            ));
           }
         }
         ChangeKind::Closed => {
+          self.shared.notebook_cell_paths.remove(&path);
           changed_configs.extend(self.shared.remove_root(&path));
         }
         ChangeKind::Modified => {
@@ -1990,6 +2130,7 @@ impl TsrsServer {
       return Ok(Vec::new());
     };
     let shared = self.shared.clone();
+    let is_classic_script = module.notebook_uri.is_some();
     self
       .run(move |session, ctx| {
         let language_service = match session.get_language_service(ctx, &uri) {
@@ -2017,6 +2158,7 @@ impl TsrsServer {
               .and_then(|code| code.integer)
               .unwrap_or_default();
             code != 6053
+              && !(is_classic_script && matches!(code, 1375 | 1431))
               && !crate::tsc::IGNORED_DIAGNOSTIC_CODES
                 .contains(&(code.max(0) as u64))
           })
