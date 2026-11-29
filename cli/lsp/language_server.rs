@@ -2668,7 +2668,7 @@ impl Inner {
         }
       })?;
     self.performance.measure(mark);
-    Ok(response)
+    Ok(response.map(|response| self.materialize_virtual_targets(response)))
   }
 
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
@@ -2708,7 +2708,77 @@ impl Inner {
         }
       })?;
     self.performance.measure(mark);
-    Ok(response)
+    Ok(response.map(|response| self.materialize_virtual_targets(response)))
+  }
+
+  fn materialize_virtual_targets(
+    &self,
+    mut response: GotoDefinitionResponse,
+  ) -> GotoDefinitionResponse {
+    if !self.client_needs_file_uris_for_virtual_documents {
+      return response;
+    }
+    match &mut response {
+      GotoDefinitionResponse::Scalar(location) => {
+        if let Some(uri) = self.virtual_document_file_uri(&location.uri) {
+          location.uri = uri;
+        }
+      }
+      GotoDefinitionResponse::Array(locations) => {
+        for location in locations {
+          if let Some(uri) = self.virtual_document_file_uri(&location.uri) {
+            location.uri = uri;
+          }
+        }
+      }
+      GotoDefinitionResponse::Link(links) => {
+        for link in links {
+          if let Some(uri) = self.virtual_document_file_uri(&link.target_uri)
+          {
+            link.target_uri = uri;
+          }
+        }
+      }
+    }
+    response
+  }
+
+  fn virtual_document_file_uri(&self, uri: &Uri) -> Option<Uri> {
+    if !uri.scheme().as_str().eq_ignore_ascii_case("deno") {
+      return None;
+    }
+    let document = self.document_modules.documents.get(uri)?;
+    let checksum = deno_lib::util::checksum::r#gen(&[uri.as_str().as_bytes()]);
+    let file_name = uri
+      .path()
+      .as_str()
+      .rsplit('/')
+      .next()
+      .map(|name| {
+        name
+          .chars()
+          .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+              c
+            } else {
+              '_'
+            }
+          })
+          .collect::<String>()
+      })
+      .filter(|name| !name.is_empty())
+      .unwrap_or_else(|| "mod.ts".to_string());
+    let file_path = self
+      .cache
+      .deno_dir()
+      .root
+      .join("lsp")
+      .join("virtual_documents")
+      .join(checksum)
+      .join(file_name);
+    std::fs::create_dir_all(file_path.parent()?).ok()?;
+    std::fs::write(&file_path, document.text().as_bytes()).ok()?;
+    url_to_uri(&Url::from_file_path(file_path).ok()?).ok()
   }
 
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
