@@ -2610,6 +2610,25 @@ impl TsrsServer {
       self.shared.rewrite_virtual_specifiers(&mut response, &path);
     }
     for action in response.as_array_mut().into_iter().flatten() {
+      if let Some(document_changes) = action
+        .pointer_mut("/edit/documentChanges")
+        .and_then(|changes| changes.as_array_mut())
+      {
+        document_changes.retain(|change| {
+          !change
+            .pointer("/textDocument/uri")
+            .and_then(|uri| uri.as_str())
+            .and_then(|uri| Url::parse(uri).ok())
+            .and_then(|url| url_to_file_path(&url).ok())
+            .is_some_and(|path| {
+              let path = with_upper_drive_letter(
+                path.to_string_lossy().replace('\\', "/"),
+              );
+              path.ends_with(".json")
+                && self.shared.scopes.read().contains_key(&path)
+            })
+        });
+      }
       if action.get("kind").and_then(|kind| kind.as_str())
         == Some("source.organizeImports.ts")
       {

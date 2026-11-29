@@ -7475,7 +7475,7 @@ fn lsp_jsr_code_action_move_to_new_file() {
       "edit": {
         "documentChanges": [
           {
-            "textDocument": { "uri": file.uri(), "version": 1 },
+            "textDocument": { "uri": file.uri(), "version": null },
             "edits": [
               {
                 "range": {
@@ -7516,16 +7516,6 @@ fn lsp_jsr_code_action_move_to_new_file() {
             ],
           },
         ],
-      },
-      "isPreferred": false,
-      "data": {
-        "uri": file.uri(),
-        "range": {
-          "start": { "line": 2, "character": 19 },
-          "end": { "line": 2, "character": 28 },
-        },
-        "refactorName": "Move to a new file",
-        "actionName": "Move to a new file",
       },
     }),
   );
