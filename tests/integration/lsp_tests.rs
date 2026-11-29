@@ -13897,10 +13897,10 @@ fn lsp_jupyter_completions() {
     json!({
       "label": "readTextFile",
       "kind": 3,
-      "detail": ("function Deno.readTextFile(path: string | URL, options?: Deno.ReadFileOptions | undefined): Promise<string>"),
+      "detail": ("function Deno.readTextFile(path: string | URL, options?: Deno.ReadFileOptions): Promise<string>"),
       "documentation": {
         "kind": "markdown",
-        "value": "Asynchronously reads and returns the entire contents of a file as an UTF-8\ndecoded string. Reading a directory throws an error.\n\n```ts\nconst data = await Deno.readTextFile(\"hello.txt\");\nconsole.log(data);\n```\n\nRequires `allow-read` permission.\n\n*@tags* — allow-read\n\n\n*@category* — File System\n",
+        "value": "Asynchronously reads and returns the entire contents of a file as an UTF-8\ndecoded string.\n\n```ts\nconst data = await Deno.readTextFile(\"hello.txt\");\nconsole.log(data);\n```\n\nThe returned promise rejects if the operation fails, for example with\n[`Deno.errors.NotFound`](file:///%24deno/types/deno/lib.deno.ns.d.ts#176,18-176,26) if the file does not exist,\n[`Deno.errors.IsADirectory`](file:///%24deno/types/deno/lib.deno.ns.d.ts#309,18-309,30) if `path` refers to a directory, or\n[`Deno.errors.PermissionDenied`](file:///%24deno/types/deno/lib.deno.ns.d.ts#187,18-187,34) if the required permission has not\nbeen granted.\n\nRequires `allow-read` permission.\n\n*@tags* — allow-read\n\n*@category* — File System",
       },
       "sortText": "11",
     }),
@@ -13959,7 +13959,7 @@ fn lsp_jupyter_tsx() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\n(property) JSXInternal.IntrinsicElements.div: preact.JSX.HTMLAttributes<HTMLDivElement>\n```\n",
+        "value": "```typescript\n(property) JSXInternal.IntrinsicElements.div: JSXInternal.HTMLAttributes<HTMLDivElement>\n```\n",
       },
       "range": {
         "start": { "line": 0, "character": 1 },
@@ -15355,7 +15355,7 @@ fn lsp_workspace_symbol() {
         "uri": "file:///a/file.ts",
         "range": {
           "start": { "line": 1, "character": 2 },
-          "end": { "line": 1, "character": 17 },
+          "end": { "line": 1, "character": 8 },
         },
       },
       "containerName": "A",
@@ -15367,7 +15367,7 @@ fn lsp_workspace_symbol() {
         "uri": "file:///a/file.ts",
         "range": {
           "start": { "line": 2, "character": 2 },
-          "end": { "line": 2, "character": 17 },
+          "end": { "line": 2, "character": 8 },
         },
       },
       "containerName": "A",
@@ -15379,7 +15379,7 @@ fn lsp_workspace_symbol() {
         "uri": "file:///a/file_01.ts",
         "range": {
           "start": { "line": 1, "character": 2 },
-          "end": { "line": 1, "character": 17 },
+          "end": { "line": 1, "character": 8 },
         },
       },
       "containerName": "B",
@@ -15391,10 +15391,22 @@ fn lsp_workspace_symbol() {
         "uri": "file:///a/file_01.ts",
         "range": {
           "start": { "line": 2, "character": 2 },
-          "end": { "line": 2, "character": 17 },
+          "end": { "line": 2, "character": 8 },
         },
       },
       "containerName": "B"
+    }),
+    json!({
+      "name": "filterCallsByMethod",
+      "kind": 6,
+      "location": {
+        "uri": "deno:/asset/node/undici/mock-call-history.d.ts",
+        "range": {
+          "start": { "line": 0, "character": 0 },
+          "end": { "line": 0, "character": 0 },
+        },
+      },
+      "containerName": "MockCallHistory",
     }),
     json!({
       "name": "strictFieldWhitespaceValidation",
@@ -15443,6 +15455,7 @@ fn lsp_workspace_symbol() {
     expected
       .retain(|v| v["name"].as_str().unwrap() != "ClassFieldDecoratorContext");
   }
+  expected.sort_by_key(|s| s["name"].as_str().unwrap().to_string());
   assert_eq!(json!(res), json!(expected));
   client.shutdown();
 }
@@ -21041,7 +21054,7 @@ fn lsp_open_file_in_managed_node_modules_dir() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\nfunction add(a: number, b: number): number\n```\n",
+        "value": "```typescript\nfunction add(a: number, b: number): number\n```\n",
       },
       "range": {
         "start": { "line": 0, "character": 16 },
