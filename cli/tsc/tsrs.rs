@@ -161,6 +161,23 @@ impl State {
     .map(|response| response.data)
   }
 
+  fn is_cjs(&self, path: &str) -> Option<bool> {
+    let specifier = self.specifier_for_path(path)?;
+    let remapped = self.remapped.lock().unwrap();
+    super::load_for_tsc::<String, _>(
+      &specifier,
+      self.maybe_npm.as_ref(),
+      &self.current_dir,
+      &self.graph,
+      None,
+      self.hash_data,
+      &*remapped,
+    )
+    .ok()
+    .flatten()
+    .map(|response| response.is_cjs)
+  }
+
   fn resolve(
     &self,
     module_name: &str,
@@ -393,6 +410,19 @@ impl Resolver for GraphResolver {
   fn get_resolution_data(&self) -> P<ResolutionData> {
     self.fallback.get_resolution_data()
   }
+
+  fn get_implied_node_format(
+    &self,
+    file_name: &str,
+  ) -> Option<tsrs_core::ResolutionMode> {
+    self.state.is_cjs(file_name).map(|is_cjs| {
+      if is_cjs {
+        ModuleKind::COMMON_JS
+      } else {
+        ModuleKind::ES_NEXT
+      }
+    })
+  }
 }
 
 struct ConfigHost {
@@ -452,6 +482,9 @@ fn exec_inner(
     &mut compiler_options,
     &request.config.0,
   );
+  compiler_options.insert("module".to_string(), serde_json::json!("nodenext"));
+  compiler_options
+    .insert("moduleResolution".to_string(), serde_json::json!("nodenext"));
   let types_root = types_root_for(&request.config.0);
   compiler_options
     .insert("typeRoots".to_string(), serde_json::json!([types_root]));
