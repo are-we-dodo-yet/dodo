@@ -33,8 +33,9 @@
 //! Only opens by path are sent. Other operations on a path (copying a file,
 //! truncating, `stat`, renaming, removing, ...) keep v1's yes / no answer, as
 //! do paths that name the opener's own objects (`/dev/tty`,
-//! `/dev/std{in,out,err}`, `/dev/fd/*` and, on Linux, `/proc/**`, also through
-//! a directory link), which a broker would resolve to its own: Deno opens
+//! `/dev/std{in,out,err}`, `/dev/fd/*` and, on Linux, `/proc/**`, as written:
+//! a path that reaches them through a directory link is sent to the broker
+//! like any other), which a broker would resolve to its own: Deno opens
 //! those itself after the permission check.
 //!
 //! The broker answers with one of:
@@ -398,21 +399,20 @@ impl PermissionBroker {
 /// link someone else planted (devtmpfs's fixed nodes; procfs links are made
 /// by the kernel), so the race v2 exists to close doesn't arise for them.
 ///
-/// Both the path as written and the path with its parent directory resolved
-/// (what the kernel reaches, see [`expected_fd_path`]) are considered: a
-/// directory link to `/dev` or `/proc` opens locally too.
+/// Only the path as written counts, never what its directories resolve to
+/// (or what a `stat` of it says): Deno opens a local path itself, after the
+/// decision, so a directory link that pointed into `/dev` or `/proc` when it
+/// was checked could point anywhere by the time of the open. Such a path goes
+/// to the broker, whose descriptor is checked by [`validate_fd`].
 #[cfg(unix)]
 fn opens_locally(path: &Path) -> bool {
-  fn special(path: &Path) -> bool {
-    path == Path::new("/dev/tty")
-      || path == Path::new("/dev/stdin")
-      || path == Path::new("/dev/stdout")
-      || path == Path::new("/dev/stderr")
-      || path.starts_with("/dev/fd")
-      || cfg!(any(target_os = "linux", target_os = "android"))
-        && path.starts_with("/proc")
-  }
-  special(path) || expected_fd_path(path).is_ok_and(|p| special(&p))
+  path == Path::new("/dev/tty")
+    || path == Path::new("/dev/stdin")
+    || path == Path::new("/dev/stdout")
+    || path == Path::new("/dev/stderr")
+    || path.starts_with("/dev/fd")
+    || cfg!(any(target_os = "linux", target_os = "android"))
+      && path.starts_with("/proc")
 }
 
 fn trim_ascii_end(bytes: &[u8]) -> &[u8] {
@@ -875,8 +875,6 @@ mod tests {
   #[test]
   fn v2_never_sends_paths_that_name_the_openers_own_objects() {
     let dir = tempfile::tempdir().unwrap();
-    let dev_link = dir.path().join("dev");
-    std::os::unix::fs::symlink("/dev", &dev_link).unwrap();
     let file = dir.path().join("data.txt");
     std::fs::write(&file, "public").unwrap();
     let sent = std::sync::Arc::new(Mutex::new(Vec::new()));
@@ -895,7 +893,6 @@ mod tests {
       PathBuf::from("/dev/stderr"),
       PathBuf::from("/dev/fd/0"),
       PathBuf::from("/dev/fd/../fd/3"),
-      dev_link.join("tty"),
     ];
     if cfg!(target_os = "linux") {
       local.extend([
@@ -930,6 +927,60 @@ mod tests {
       broker.open(path, &read_only()).unwrap().unwrap();
     }
     assert_eq!(sent.lock().len(), 2, "{:?}", sent.lock());
+  }
+
+  /// A directory link into `/dev` or `/proc` must not make a path open
+  /// locally: Deno would open it after the check, and the link can be
+  /// repointed in between (`<allowed>/link/id_rsa`, `link -> /proc` when
+  /// checked, `link -> ~/.ssh` when opened). Such paths go to the broker.
+  #[test]
+  fn v2_sends_paths_through_a_directory_link_to_the_broker() {
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = dir.path().join("secrets");
+    std::fs::create_dir(&secrets).unwrap();
+    std::fs::write(secrets.join("id_rsa"), "secret").unwrap();
+    let link = dir.path().join("link");
+    let special = if cfg!(any(target_os = "linux", target_os = "android")) {
+      "/proc"
+    } else {
+      "/dev"
+    };
+    std::os::unix::fs::symlink(special, &link).unwrap();
+    let sent = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let sent2 = sent.clone();
+    let broker = v2_broker(move |req| {
+      sent2
+        .lock()
+        .push(req["value"].as_str().unwrap().to_string());
+      let id = req["id"].as_u64().unwrap();
+      (
+        format!(r#"{{"id":{id},"result":"deny","reason":"no"}}"#),
+        vec![],
+      )
+    });
+    let paths = [link.join("id_rsa"), link.join("tty"), link.join("fd/0")];
+    let opened = |path: &Path| {
+      let outcome = broker.open(path, &read_only()).unwrap();
+      assert!(
+        matches!(&outcome, Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied),
+        "{} was not refused by the broker",
+        path.display()
+      );
+    };
+    for path in &paths {
+      opened(path);
+    }
+    // Repointed at the secrets after the check: still the broker's decision.
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&secrets, &link).unwrap();
+    opened(&link.join("id_rsa"));
+    let sent = sent.lock();
+    let expected: Vec<String> = paths
+      .iter()
+      .chain([&link.join("id_rsa")])
+      .map(|p| p.to_str().unwrap().to_string())
+      .collect();
+    assert_eq!(*sent, expected);
   }
 
   #[test]
