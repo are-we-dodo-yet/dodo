@@ -2073,10 +2073,7 @@ impl Inner {
     } else {
       self
         .ts_server
-        .provide_hover(
-          &module,
-          params.text_document_position_params.position,
-        )
+        .provide_hover(&module, params.text_document_position_params.position)
         .await
         .map_err(|err| {
           if token.is_cancelled() {
@@ -2544,14 +2541,18 @@ impl Inner {
       .performance
       .mark_with_args("lsp.code_lens_resolve", &code_lens);
     let result = if code_lens.data.is_some() && code_lens.command.is_none() {
-      self.ts_server.resolve_code_lens(code_lens).await.map_err(|err| {
-        if token.is_cancelled() {
-          LspError::request_cancelled()
-        } else {
-          error!("Unable to get resolved code lens: {:#}", err);
-          LspError::internal_error()
-        }
-      })
+      self
+        .ts_server
+        .resolve_code_lens(code_lens)
+        .await
+        .map_err(|err| {
+          if token.is_cancelled() {
+            LspError::request_cancelled()
+          } else {
+            error!("Unable to get resolved code lens: {:#}", err);
+            LspError::internal_error()
+          }
+        })
     } else {
       Ok(code_lens)
     };
@@ -2743,8 +2744,7 @@ impl Inner {
       }
       GotoDefinitionResponse::Link(links) => {
         for link in links {
-          if let Some(uri) = self.virtual_document_file_uri(&link.target_uri)
-          {
+          if let Some(uri) = self.virtual_document_file_uri(&link.target_uri) {
             link.target_uri = uri;
           }
         }
@@ -3186,10 +3186,7 @@ impl Inner {
     };
     let incoming_calls = self
       .ts_server
-      .provide_call_hierarchy_incoming_calls(
-        &module,
-        &params.item,
-      )
+      .provide_call_hierarchy_incoming_calls(&module, &params.item)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3226,10 +3223,7 @@ impl Inner {
     };
     let outgoing_calls = self
       .ts_server
-      .provide_call_hierarchy_outgoing_calls(
-        &module,
-        &params.item,
-      )
+      .provide_call_hierarchy_outgoing_calls(&module, &params.item)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3345,10 +3339,7 @@ impl Inner {
     };
     let selection_ranges = self
       .ts_server
-      .provide_selection_ranges(
-        &module,
-        &params.positions,
-      )
+      .provide_selection_ranges(&module, &params.positions)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3422,10 +3413,7 @@ impl Inner {
     };
     let result = self
       .ts_server
-      .provide_semantic_tokens_range(
-        &module,
-        params.range,
-      )
+      .provide_semantic_tokens_range(&module, params.range)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3514,8 +3502,10 @@ impl Inner {
         ))
       })
       .collect::<Vec<_>>();
-    let new_file_hints =
-      renames.iter().map(|(_, new)| new.clone()).collect::<Vec<_>>();
+    let new_file_hints = renames
+      .iter()
+      .map(|(_, new)| new.clone())
+      .collect::<Vec<_>>();
     let document_changes = workspace_edit
       .as_mut()
       .and_then(|edit| edit.document_changes.as_mut());
@@ -3543,18 +3533,16 @@ impl Inner {
           else {
             continue;
           };
-          if let Some(new_specifier) = import_mapper
-            .check_unresolved_specifier(
-              &text_edit.new_text,
-              renames
-                .iter()
-                .find(|(old, _)| old == &*module.specifier)
-                .map(|(_, new)| new)
-                .unwrap_or(&module.specifier),
-              module.resolution_mode,
-              &new_file_hints,
-            )
-          {
+          if let Some(new_specifier) = import_mapper.check_unresolved_specifier(
+            &text_edit.new_text,
+            renames
+              .iter()
+              .find(|(old, _)| old == &*module.specifier)
+              .map(|(_, new)| new)
+              .unwrap_or(&module.specifier),
+            module.resolution_mode,
+            &new_file_hints,
+          ) {
             text_edit.new_text = new_specifier;
           }
         }

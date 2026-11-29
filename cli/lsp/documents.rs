@@ -516,8 +516,8 @@ pub static ASSET_DOCUMENTS: Lazy<AssetDocuments> =
     inner: crate::tsc::LAZILY_LOADED_STATIC_ASSETS
       .iter()
       .map(|(k, v)| {
-        let text = super::tsrs::bundled_lib_text(k)
-          .unwrap_or_else(|| v.source.as_str());
+        let text =
+          super::tsrs::bundled_lib_text(k).unwrap_or_else(|| v.source.as_str());
         let doc = Arc::new(ServerDocument::asset(k, text));
         let uri = doc.uri.clone();
         (uri, doc)

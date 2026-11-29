@@ -3742,20 +3742,20 @@ fn lsp_goto_type_definition() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 12, "character": 0 },
-          "end": { "line": 12, "character": 1 },
-        },
-        "targetUri": "file:///a/file.ts",
-        "targetRange": {
-          "start": { "line": 4, "character": 0 },
-          "end": { "line": 9, "character": 1 }
-        },
-        "targetSelectionRange": {
-          "start": { "line": 4, "character": 13 },
-          "end": { "line": 4, "character": 14 }
-        }
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 12, "character": 0 },
+        "end": { "line": 12, "character": 1 },
+      },
+      "targetUri": "file:///a/file.ts",
+      "targetRange": {
+        "start": { "line": 4, "character": 0 },
+        "end": { "line": 9, "character": 1 }
+      },
+      "targetSelectionRange": {
+        "start": { "line": 4, "character": 13 },
+        "end": { "line": 4, "character": 14 }
+      }
+    }])),
   );
   client.shutdown();
 }
@@ -4090,183 +4090,183 @@ fn lsp_document_symbol() {
   assert_eq!(
     res,
     (json!([
-        {
-          "name": "IFoo",
-          "kind": 11,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 0, "character": 0 },
-              "end": { "line": 2, "character": 1 },
-            },
+      {
+        "name": "IFoo",
+        "kind": 11,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 0, "character": 0 },
+            "end": { "line": 2, "character": 1 },
           },
         },
-        {
-          "name": "foo",
-          "kind": 6,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 1, "character": 2 },
-              "end": { "line": 1, "character": 17 },
-            },
-          },
-          "containerName": "IFoo"
-        },
-        {
-          "name": "Bar",
-          "kind": 5,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 4, "character": 0 },
-              "end": { "line": 13, "character": 1 },
-            },
+      },
+      {
+        "name": "foo",
+        "kind": 6,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 1, "character": 2 },
+            "end": { "line": 1, "character": 17 },
           },
         },
-        {
-          "name": "constructor",
-          "kind": 9,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 5, "character": 2 },
-              "end": { "line": 5, "character": 35 },
-            },
-          },
-          "containerName": "Bar"
-        },
-        {
-          "name": "x",
-          "kind": 7,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 5, "character": 14 },
-              "end": { "line": 5, "character": 30 },
-            },
-          },
-          "containerName": "Bar"
-        },
-        {
-          "name": "foo",
-          "kind": 6,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 6, "character": 2 },
-              "end": { "line": 6, "character": 24 },
-            },
-          },
-          "containerName": "Bar"
-        },
-        {
-          "name": "baz",
-          "kind": 6,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 8, "character": 2 },
-              "end": { "line": 8, "character": 25 },
-            },
-          },
-          "containerName": "Bar"
-        },
-        {
-          "name": "value",
-          "kind": 7,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 9, "character": 2 },
-              "end": { "line": 9, "character": 35 },
-            },
-          },
-          "containerName": "Bar",
-        },
-        {
-          "name": "value",
-          "kind": 7,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 10, "character": 2 },
-              "end": { "line": 10, "character": 42 },
-            },
-          },
-          "containerName": "Bar"
-        },
-        {
-          "name": "staticBar",
-          "kind": 7,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 11, "character": 2 },
-              "end": { "line": 11, "character": 32 },
-            },
-          },
-          "containerName": "Bar",
-        },
-        {
-          "name": "getStaticBar",
-          "kind": 6,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 12, "character": 2 },
-              "end": { "line": 12, "character": 57 },
-            },
-          },
-          "containerName": "Bar",
-        },
-        {
-          "name": "Values",
-          "kind": 10,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 15, "character": 0 },
-              "end": { "line": 15, "character": 30 },
-            },
+        "containerName": "IFoo"
+      },
+      {
+        "name": "Bar",
+        "kind": 5,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 4, "character": 0 },
+            "end": { "line": 13, "character": 1 },
           },
         },
-        {
-          "name": "value1",
-          "kind": 22,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 15, "character": 14 },
-              "end": { "line": 15, "character": 20 },
-            },
-          },
-          "containerName": "Values"
-        },
-        {
-          "name": "value2",
-          "kind": 22,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 15, "character": 22 },
-              "end": { "line": 15, "character": 28 },
-            },
-          },
-          "containerName": "Values",
-        },
-        {
-          "name": "bar",
-          "kind": 13,
-          "location": {
-            "uri": "file:///a/file.ts",
-            "range": {
-              "start": { "line": 17, "character": 4 },
-              "end": { "line": 17, "character": 26 },
-            },
+      },
+      {
+        "name": "constructor",
+        "kind": 9,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 5, "character": 2 },
+            "end": { "line": 5, "character": 35 },
           },
         },
-      ])),
+        "containerName": "Bar"
+      },
+      {
+        "name": "x",
+        "kind": 7,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 5, "character": 14 },
+            "end": { "line": 5, "character": 30 },
+          },
+        },
+        "containerName": "Bar"
+      },
+      {
+        "name": "foo",
+        "kind": 6,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 6, "character": 2 },
+            "end": { "line": 6, "character": 24 },
+          },
+        },
+        "containerName": "Bar"
+      },
+      {
+        "name": "baz",
+        "kind": 6,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 8, "character": 2 },
+            "end": { "line": 8, "character": 25 },
+          },
+        },
+        "containerName": "Bar"
+      },
+      {
+        "name": "value",
+        "kind": 7,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 9, "character": 2 },
+            "end": { "line": 9, "character": 35 },
+          },
+        },
+        "containerName": "Bar",
+      },
+      {
+        "name": "value",
+        "kind": 7,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 10, "character": 2 },
+            "end": { "line": 10, "character": 42 },
+          },
+        },
+        "containerName": "Bar"
+      },
+      {
+        "name": "staticBar",
+        "kind": 7,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 11, "character": 2 },
+            "end": { "line": 11, "character": 32 },
+          },
+        },
+        "containerName": "Bar",
+      },
+      {
+        "name": "getStaticBar",
+        "kind": 6,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 12, "character": 2 },
+            "end": { "line": 12, "character": 57 },
+          },
+        },
+        "containerName": "Bar",
+      },
+      {
+        "name": "Values",
+        "kind": 10,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 15, "character": 0 },
+            "end": { "line": 15, "character": 30 },
+          },
+        },
+      },
+      {
+        "name": "value1",
+        "kind": 22,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 15, "character": 14 },
+            "end": { "line": 15, "character": 20 },
+          },
+        },
+        "containerName": "Values"
+      },
+      {
+        "name": "value2",
+        "kind": 22,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 15, "character": 22 },
+            "end": { "line": 15, "character": 28 },
+          },
+        },
+        "containerName": "Values",
+      },
+      {
+        "name": "bar",
+        "kind": 13,
+        "location": {
+          "uri": "file:///a/file.ts",
+          "range": {
+            "start": { "line": 17, "character": 4 },
+            "end": { "line": 17, "character": 26 },
+          },
+        },
+      },
+    ])),
   );
   client.shutdown();
 }
@@ -4297,33 +4297,33 @@ fn lsp_folding_range() {
   assert_eq!(
     res,
     (json!([{
-        "startLine": 0,
-        "startCharacter": 0,
-        "endLine": 12,
-        "endCharacter": 13,
-        "kind": "region",
-      }, {
-        "startLine": 1,
-        "startCharacter": 0,
-        "endLine": 3,
-        "endCharacter": 3,
-        "kind": "comment",
-      }, {
-        "startLine": 4,
-        "startCharacter": 9,
-        "endLine": 10,
-        "endCharacter": 1,
-      }, {
-        "startLine": 5,
-        "startCharacter": 11,
-        "endLine": 9,
-        "endCharacter": 3,
-      }, {
-        "startLine": 6,
-        "startCharacter": 16,
-        "endLine": 7,
-        "endCharacter": 5,
-      }])),
+      "startLine": 0,
+      "startCharacter": 0,
+      "endLine": 12,
+      "endCharacter": 13,
+      "kind": "region",
+    }, {
+      "startLine": 1,
+      "startCharacter": 0,
+      "endLine": 3,
+      "endCharacter": 3,
+      "kind": "comment",
+    }, {
+      "startLine": 4,
+      "startCharacter": 9,
+      "endLine": 10,
+      "endCharacter": 1,
+    }, {
+      "startLine": 5,
+      "startCharacter": 11,
+      "endLine": 9,
+      "endCharacter": 3,
+    }, {
+      "startLine": 6,
+      "startCharacter": 16,
+      "endLine": 7,
+      "endCharacter": 5,
+    }])),
   );
   client.shutdown();
 }
@@ -5838,14 +5838,14 @@ fn lsp_find_references() {
   assert_eq!(
     res,
     (json!([
-        {
-          "uri": "file:///a/mod.test.ts",
-          "range": {
-            "start": { "line": 0, "character": 42 },
-            "end": { "line": 0, "character": 43 },
-          },
+      {
+        "uri": "file:///a/mod.test.ts",
+        "range": {
+          "start": { "line": 0, "character": 42 },
+          "end": { "line": 0, "character": 43 },
         },
-      ])),
+      },
+    ])),
   );
 
   // test with including the declaration
@@ -6739,7 +6739,10 @@ fn lsp_tsrs_backend() {
     }),
   );
   let hover = res.to_string();
-  assert!(hover.contains("add(a: number, b: number): number"), "{hover}");
+  assert!(
+    hover.contains("add(a: number, b: number): number"),
+    "{hover}"
+  );
   client.shutdown();
 }
 
@@ -6747,7 +6750,10 @@ fn lsp_tsrs_backend() {
 fn lsp_tsrs_scoped_options() {
   let context = TestContextBuilder::new().use_temp_cwd().build();
   let temp_dir = context.temp_dir();
-  temp_dir.write("deno.json", json!({ "workspace": ["./a", "./b"] }).to_string());
+  temp_dir.write(
+    "deno.json",
+    json!({ "workspace": ["./a", "./b"] }).to_string(),
+  );
   temp_dir.write(
     "a/deno.json",
     json!({
@@ -6844,7 +6850,10 @@ fn lsp_tsrs_definition() {
     }),
   );
   let hover = res.to_string();
-  assert!(hover.contains("add(a: number, b: number): number"), "{hover}");
+  assert!(
+    hover.contains("add(a: number, b: number): number"),
+    "{hover}"
+  );
   client.shutdown();
 }
 
@@ -6960,7 +6969,12 @@ fn lsp_tsrs_completion() {
     .items
     .iter()
     .find(|item| item.label == "toUpperCase")
-    .unwrap_or_else(|| panic!("{:#?}", list.items.iter().map(|i| &i.label).collect::<Vec<_>>()));
+    .unwrap_or_else(|| {
+      panic!(
+        "{:#?}",
+        list.items.iter().map(|i| &i.label).collect::<Vec<_>>()
+      )
+    });
   let res = client.write_request("completionItem/resolve", json!(item));
   let resolved = res.to_string();
   assert!(resolved.contains("toUpperCase(): string"), "{resolved}");
@@ -8025,20 +8039,20 @@ fn lsp_cache_then_definition() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 47 },
-        },
-        "targetUri": "deno:/http/localhost:4545/run/002_hello.ts",
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 47 },
+      },
+      "targetUri": "deno:/http/localhost:4545/run/002_hello.ts",
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+    }])),
   );
   client.shutdown();
 }
@@ -8182,151 +8196,114 @@ export class DuckConfig {
   );
   assert_eq!(
     res,
-    json!([{
-      "title": "Add import from \"./file02\"",
-      "kind": "quickfix",
-      "diagnostics": [{
-        "range": {
-          "start": { "line": 0, "character": 50 },
-          "end": { "line": 0, "character": 67 }
-        },
-        "severity": 1,
-        "code": 2304,
-        "source": "deno-ts",
-        "message": "Cannot find name 'DuckConfigOptions'."
-      }],
-      "edit": {
-        "changes": {
-          "file:///a/file00.ts": [
-            {
-              "range": {
-                "start": { "line": 0, "character": 0 },
-                "end": { "line": 0, "character": 0 },
+    json!([
+      {
+        "title": "Add import from \"./file02.ts\"",
+        "kind": "quickfix",
+        "diagnostics": [
+          {
+            "range": {
+              "start": {
+                "line": 0,
+                "character": 50
               },
-              "newText": "import type { DuckConfigOptions } from \"./file02.ts\";\n\n",
+              "end": {
+                "line": 0,
+                "character": 67
+              }
             },
-          ],
-        },
+            "severity": 1,
+            "code": 2304,
+            "source": "deno-ts",
+            "message": "Cannot find name 'DuckConfigOptions'."
+          }
+        ],
+        "edit": {
+          "changes": {
+            "file:///a/file00.ts": [
+              {
+                "range": {
+                  "start": {
+                    "line": 0,
+                    "character": 0
+                  },
+                  "end": {
+                    "line": 0,
+                    "character": 0
+                  }
+                },
+                "newText": "import type { DuckConfigOptions } from \"./file02.ts\";\n\n"
+              }
+            ]
+          }
+        }
       },
-    }, {
-      "title": "Add all missing imports",
-      "kind": "quickfix",
-      "diagnostics": [{
-        "range": {
-          "start": { "line": 0, "character": 50 },
-          "end": { "line": 0, "character": 67 }
-        },
-        "severity": 1,
-        "code": 2304,
-        "source": "deno-ts",
-        "message": "Cannot find name 'DuckConfigOptions'."
-      }],
-      "data": {
-        "uri": "file:///a/file00.ts",
-        "fixId": "fixMissingImport"
-      }
-    }, {
-      "title": "Add import from \"./file01.ts\"",
-      "kind": "quickfix",
-      "diagnostics": [{
-        "range": {
-          "start": { "line": 4, "character": 39 },
-          "end": { "line": 4, "character": 49 }
-        },
-        "severity": 1,
-        "code": 2304,
-        "source": "deno-ts",
-        "message": "Cannot find name 'DuckConfig'."
-      }],
-      "edit": {
-        "changes": {
-          "file:///a/file00.ts": [
-            {
-              "range": {
-                "start": { "line": 0, "character": 0 },
-                "end": { "line": 0, "character": 0 },
+      {
+        "title": "Add import from \"./file01.ts\"",
+        "kind": "quickfix",
+        "diagnostics": [
+          {
+            "range": {
+              "start": {
+                "line": 4,
+                "character": 39
               },
-              "newText": "import { DuckConfig } from \"./file01.ts\";\n\n",
+              "end": {
+                "line": 4,
+                "character": 49
+              }
             },
-          ],
-        },
+            "severity": 1,
+            "code": 2304,
+            "source": "deno-ts",
+            "message": "Cannot find name 'DuckConfig'."
+          }
+        ],
+        "edit": {
+          "changes": {
+            "file:///a/file00.ts": [
+              {
+                "range": {
+                  "start": {
+                    "line": 0,
+                    "character": 0
+                  },
+                  "end": {
+                    "line": 0,
+                    "character": 0
+                  }
+                },
+                "newText": "import { DuckConfig } from \"./file01.ts\";\n\n"
+              }
+            ]
+          }
+        }
       },
-    }]),
-  );
-  let res = client.write_request(
-    "codeAction/resolve",
-    json!({
-      "title": "Add all missing imports",
-      "kind": "quickfix",
-      "diagnostics": [{
-        "range": {
-          "start": { "line": 0, "character": 50 },
-          "end": { "line": 0, "character": 67 }
-        },
-        "severity": 1,
-        "code": 2304,
-        "source": "deno-ts",
-        "message": "Cannot find name 'DuckConfigOptions'."
-      }, {
-        "range": {
-          "start": { "line": 4, "character": 39 },
-          "end": { "line": 4, "character": 49 }
-        },
-        "severity": 1,
-        "code": 2304,
-        "source": "deno-ts",
-        "message": "Cannot find name 'DuckConfig'."
-      }],
-      "data": {
-        "uri": "file:///a/file00.ts",
-        "fixId": "fixMissingImport"
+      {
+        "title": "Add all missing imports",
+        "kind": "quickfix",
+        "edit": {
+          "changes": {
+            "file:///a/file00.ts": [
+              {
+                "range": {
+                  "start": {
+                    "line": 0,
+                    "character": 0
+                  },
+                  "end": {
+                    "line": 0,
+                    "character": 0
+                  }
+                },
+                "newText": "import { DuckConfig } from \"./file01.ts\";\nimport type { DuckConfigOptions } from \"./file02.ts\";\n\n"
+              }
+            ]
+          }
+        }
       }
-    }),
+    ]),
   );
-  assert_eq!(
-    res,
-    json!({
-      "title": "Add all missing imports",
-      "kind": "quickfix",
-      "diagnostics": [{
-        "range": {
-          "start": { "line": 0, "character": 50 },
-          "end": { "line": 0, "character": 67 }
-        },
-        "severity": 1,
-        "code": 2304,
-        "source": "deno-ts",
-        "message": "Cannot find name 'DuckConfigOptions'."
-      }, {
-        "range": {
-          "start": { "line": 4, "character": 39 },
-          "end": { "line": 4, "character": 49 }
-        },
-        "severity": 1,
-        "code": 2304,
-        "source": "deno-ts",
-        "message": "Cannot find name 'DuckConfig'."
-      }],
-      "edit": {
-        "changes": {
-          "file:///a/file00.ts": [
-            {
-              "range": {
-                "start": { "line": 0, "character": 0 },
-                "end": { "line": 0, "character": 0 },
-              },
-              "newText": "import { DuckConfig } from \"./file01.ts\";\nimport type { DuckConfigOptions } from \"./file02.ts\";\n\n",
-            },
-          ],
-        },
-      },
-      "data": {
-        "uri": "file:///a/file00.ts",
-        "fixId": "fixMissingImport"
-      }
-    })
-  );
-
   client.shutdown();
 }
 
@@ -8870,62 +8847,6 @@ fn lsp_code_actions_imports_respects_fmt_config() {
       }
     }])
   );
-  let res = client.write_request(
-    "codeAction/resolve",
-    json!({
-      "title": "Add all missing imports",
-      "kind": "quickfix",
-      "diagnostics": [{
-        "range": {
-          "start": { "line": 1, "character": 55 },
-          "end": { "line": 1, "character": 64 }
-        },
-        "severity": 1,
-        "code": 2304,
-        "source": "deno-ts",
-        "message": "Cannot find name 'DuckConfigOptions'."
-      }],
-      "data": {
-        "uri": url_to_uri(&temp_dir.url().join("file00.ts").unwrap()).unwrap(),
-        "fixId": "fixMissingImport"
-      }
-    }),
-  );
-  assert_eq!(
-    res,
-    json!({
-      "title": "Add all missing imports",
-      "kind": "quickfix",
-      "diagnostics": [{
-        "range": {
-          "start": { "line": 1, "character": 55 },
-          "end": { "line": 1, "character": 64 }
-        },
-        "severity": 1,
-        "code": 2304,
-        "source": "deno-ts",
-        "message": "Cannot find name 'DuckConfigOptions'."
-      }],
-      "edit": {
-        "changes": {
-          url_to_uri(&temp_dir.url().join("file00.ts").unwrap()).unwrap().as_str(): [
-            {
-              "range": {
-                "start": { "line": 0, "character": 0 },
-                "end": { "line": 0, "character": 0 },
-              },
-              "newText": "import { DuckConfigOptions } from './file01.ts'\n",
-            },
-          ],
-        },
-      },
-      "data": {
-        "uri": url_to_uri(&temp_dir.url().join("file00.ts").unwrap()).unwrap(),
-        "fixId": "fixMissingImport"
-      }
-    })
-  );
-
   client.shutdown();
 }
 
@@ -13275,20 +13196,20 @@ fn lsp_lockfile_redirect_resolution() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 45 },
-        },
-        "targetUri": "deno:/http/localhost:4545/subdir/mod2.ts",
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 45 },
+      },
+      "targetUri": "deno:/http/localhost:4545/subdir/mod2.ts",
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+    }])),
   );
   client.shutdown();
 }
@@ -15231,23 +15152,23 @@ fn lsp_completions_private_class_fields() {
   assert_eq!(
     res,
     (json!({
-        "label": "#prop",
-        "kind": 5,
-        "detail": "(property) SomeClass.#prop: number",
-        "sortText": "14",
-        "filterText": "prop",
-        "textEdit": {
-          "newText": "this.#prop",
-          "insert": {
-            "start": { "line": 4, "character": 12 },
-            "end": { "line": 4, "character": 15 },
-          },
-          "replace": {
-            "start": { "line": 4, "character": 12 },
-            "end": { "line": 4, "character": 15 },
-          },
+      "label": "#prop",
+      "kind": 5,
+      "detail": "(property) SomeClass.#prop: number",
+      "sortText": "14",
+      "filterText": "prop",
+      "textEdit": {
+        "newText": "this.#prop",
+        "insert": {
+          "start": { "line": 4, "character": 12 },
+          "end": { "line": 4, "character": 15 },
         },
-      })),
+        "replace": {
+          "start": { "line": 4, "character": 12 },
+          "end": { "line": 4, "character": 15 },
+        },
+      },
+    })),
   );
 
   let list = client.get_completion_list(
@@ -15264,22 +15185,22 @@ fn lsp_completions_private_class_fields() {
   assert_eq!(
     res,
     (json!({
-        "label": "#prop",
-        "kind": 5,
-        "detail": "(property) SomeClass.#prop: number",
-        "sortText": "14",
-        "textEdit": {
-          "newText": "this.#prop",
-          "insert": {
-            "start": { "line": 5, "character": 12 },
-            "end": { "line": 5, "character": 16 },
-          },
-          "replace": {
-            "start": { "line": 5, "character": 12 },
-            "end": { "line": 5, "character": 16 },
-          },
+      "label": "#prop",
+      "kind": 5,
+      "detail": "(property) SomeClass.#prop: number",
+      "sortText": "14",
+      "textEdit": {
+        "newText": "this.#prop",
+        "insert": {
+          "start": { "line": 5, "character": 12 },
+          "end": { "line": 5, "character": 16 },
         },
-      })),
+        "replace": {
+          "start": { "line": 5, "character": 12 },
+          "end": { "line": 5, "character": 16 },
+        },
+      },
+    })),
   );
   client.shutdown();
 }
@@ -17518,14 +17439,14 @@ fn lsp_closed_file_find_references() {
   assert_eq!(
     res,
     (json!([
-        {
-          "uri": url_to_uri(&temp_dir.url().join("mod.test.ts").unwrap()).unwrap(),
-          "range": {
-            "start": { "line": 0, "character": 42 },
-            "end": { "line": 0, "character": 43 },
-          },
+      {
+        "uri": url_to_uri(&temp_dir.url().join("mod.test.ts").unwrap()).unwrap(),
+        "range": {
+          "start": { "line": 0, "character": 42 },
+          "end": { "line": 0, "character": 43 },
         },
-      ])),
+      },
+    ])),
   );
 
   client.shutdown();
@@ -18047,6 +17968,10 @@ fn lsp_npm_global_cache_hover() {
   assert_eq!(
     res,
     json!([{
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 24 },
+      },
       "targetUri": npm_cache_file_path.uri_file(),
       "targetRange": {
         "start": { "line": 2, "character": 0 },
@@ -18270,20 +18195,20 @@ fn lsp_deno_json_scopes_vendor_dir() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 45 },
-        },
-        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 17, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 17, "character": 0 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 45 },
+      },
+      "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 17, "character": 0 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 17, "character": 0 },
+      },
+    }])),
   );
   client.did_open(json!({
     "textDocument": {
@@ -18307,20 +18232,20 @@ fn lsp_deno_json_scopes_vendor_dir() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 45 },
-        },
-        "targetUri": url_to_uri(&temp_dir.url().join("project2/vendor/http_localhost_port_4545/subdir/mod2.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 45 },
+      },
+      "targetUri": url_to_uri(&temp_dir.url().join("project2/vendor/http_localhost_port_4545/subdir/mod2.ts").unwrap()).unwrap(),
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+    }])),
   );
   client.did_open(json!({
     "textDocument": {
@@ -18345,20 +18270,20 @@ fn lsp_deno_json_scopes_vendor_dir() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 45 },
-        },
-        "targetUri": url_to_uri(&temp_dir.url().join("project2/project3/vendor/http_localhost_port_4545/subdir/mod3.js").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 45 },
+      },
+      "targetUri": url_to_uri(&temp_dir.url().join("project2/project3/vendor/http_localhost_port_4545/subdir/mod3.js").unwrap()).unwrap(),
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+    }])),
   );
   client.shutdown();
 }
@@ -19617,20 +19542,20 @@ fn lsp_workspace_lockfile() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 45 },
-        },
-        "targetUri": "deno:/http/localhost:4545/subdir/mod2.ts",
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 45 },
+      },
+      "targetUri": "deno:/http/localhost:4545/subdir/mod2.ts",
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+    }])),
   );
   client.shutdown();
 }
@@ -19676,20 +19601,20 @@ fn lsp_deno_json_workspace_vendor_dir() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 45 },
-        },
-        "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 17, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 17, "character": 0 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 45 },
+      },
+      "targetUri": url_to_uri(&temp_dir.url().join("project1/vendor/http_localhost_port_4545/subdir/mod1.ts").unwrap()).unwrap(),
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 17, "character": 0 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 17, "character": 0 },
+      },
+    }])),
   );
   client.shutdown();
 }
@@ -19738,20 +19663,20 @@ fn lsp_deno_json_workspace_node_modules_dir() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 28 },
-        },
-        "targetUri": url_to_uri(&canon_temp_dir.join("project1/node_modules/.deno/@denotest+add@1.0.0/node_modules/@denotest/add/index.d.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 28 },
+      },
+      "targetUri": url_to_uri(&canon_temp_dir.join("project1/node_modules/.deno/@denotest+add@1.0.0/node_modules/@denotest/add/index.d.ts").unwrap()).unwrap(),
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 1, "character": 0 },
+      },
+    }])),
   );
   client.shutdown();
 }
@@ -20377,20 +20302,20 @@ fn lsp_npm_workspace() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 0, "character": 9 },
-          "end": { "line": 0, "character": 12 },
-        },
-        "targetUri": url_to_uri(&temp_dir.url().join("packages/add/index.ts").unwrap()).unwrap(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 0, "character": 67 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 16 },
-          "end": { "line": 0, "character": 19 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 9 },
+        "end": { "line": 0, "character": 12 },
+      },
+      "targetUri": url_to_uri(&temp_dir.url().join("packages/add/index.ts").unwrap()).unwrap(),
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 0, "character": 67 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 16 },
+        "end": { "line": 0, "character": 19 },
+      },
+    }])),
   );
   client.shutdown();
 }
@@ -20819,12 +20744,12 @@ fn lsp_sloppy_imports_prefers_dts() {
   assert_eq!(
     response,
     (json!([
-        {
-          "uri": file.uri(),
-          // the usage
-          "range": file.range_of_nth(1, "foo"),
-        },
-      ])),
+      {
+        "uri": file.uri(),
+        // the usage
+        "range": file.range_of_nth(1, "foo"),
+      },
+    ])),
   );
 }
 
@@ -22412,20 +22337,20 @@ fn lsp_import_raw_imports_goto_definition() {
   assert_eq!(
     res,
     (json!([{
-        "originSelectionRange": {
-          "start": { "line": 2, "character": 18 },
-          "end": { "line": 2, "character": 22 },
-        },
-        "targetUri": text_file.uri(),
-        "targetRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 0, "character": 0 },
-        },
-        "targetSelectionRange": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 0, "character": 0 },
-        },
-      }])),
+      "originSelectionRange": {
+        "start": { "line": 2, "character": 18 },
+        "end": { "line": 2, "character": 22 },
+      },
+      "targetUri": text_file.uri(),
+      "targetRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 0, "character": 0 },
+      },
+      "targetSelectionRange": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 0, "character": 0 },
+      },
+    }])),
   );
 }
 

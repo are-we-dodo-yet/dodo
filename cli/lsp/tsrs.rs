@@ -223,9 +223,7 @@ fn types_lib_text(path: &str) -> Option<String> {
           }
           return String::new();
         }
-        {
-          line.to_string()
-        }
+        { line.to_string() }
       })
       .collect::<Vec<_>>()
       .join("\n"),
@@ -262,8 +260,7 @@ impl Shared {
   fn rewrite_uris(&self, value: &mut serde_json::Value) {
     match value {
       serde_json::Value::String(text) => {
-        let mapped = if let Some(name) = text.strip_prefix(BUNDLED_LIB_PREFIX)
-        {
+        let mapped = if let Some(name) = text.strip_prefix(BUNDLED_LIB_PREFIX) {
           Url::parse(&format!("{ASSET_PREFIX}{name}"))
             .ok()
             .and_then(|url| remote_or_asset_url_to_uri(&url))
@@ -369,9 +366,9 @@ impl Shared {
       .ok()?
       .to_string_lossy()
       .replace('\\', "/");
-    for extension in
-      ["", ".ts", ".tsx", ".d.ts", ".mts", ".d.mts", ".js", ".jsx", ".mjs"]
-    {
+    for extension in [
+      "", ".ts", ".tsx", ".d.ts", ".mts", ".d.mts", ".js", ".jsx", ".mjs",
+    ] {
       if let Some(entry) =
         self.remote_specifiers.get(&format!("{path}{extension}"))
       {
@@ -489,10 +486,9 @@ impl Shared {
           "{BUNDLED_LIB_PREFIX}{name}"
         )));
       }
-      let url = url_from_file_path(Path::new(&format!(
-        "/$deno/types/deno/{name}"
-      )))
-      .ok()?;
+      let url =
+        url_from_file_path(Path::new(&format!("/$deno/types/deno/{name}")))
+          .ok()?;
       return Some(lsproto::DocumentUri(url.to_string()));
     }
     let path = self.path_for_specifier(
@@ -709,8 +705,9 @@ impl Shared {
         scope,
         key: key.clone(),
       };
-      let scoped_resolver =
-        snapshot.resolver.get_scoped_resolver(scope.scope.as_deref());
+      let scoped_resolver = snapshot
+        .resolver
+        .get_scoped_resolver(scope.scope.as_deref());
       for specifier in scoped_resolver.configured_auto_import_roots() {
         if specifier.scheme() != "jsr"
           && !specifier
@@ -792,9 +789,8 @@ impl Shared {
 
   fn add_root(&self, key: &CompilerOptionsKey, path: String) -> Option<String> {
     let mut scopes = self.scopes.write();
-    let (config_path, config) = scopes
-      .iter_mut()
-      .find(|(_, config)| config.has_key(key))?;
+    let (config_path, config) =
+      scopes.iter_mut().find(|(_, config)| config.has_key(key))?;
     config.roots.insert(path).then(|| config_path.clone())
   }
 
@@ -903,11 +899,9 @@ impl Shared {
   fn virtual_file_exists(&self, path: &str) -> bool {
     path == TYPES_FILE
       || libs_index_key(path).is_some()
-      || path
-        .strip_prefix("/$deno/types/deno/")
-        .is_some_and(|name| {
-          crate::tsc::LAZILY_LOADED_STATIC_ASSETS.contains_key(name)
-        })
+      || path.strip_prefix("/$deno/types/deno/").is_some_and(|name| {
+        crate::tsc::LAZILY_LOADED_STATIC_ASSETS.contains_key(name)
+      })
       || self.remote_specifiers.contains_key(path)
       || (!is_virtual(path) && self.scopes.read().contains_key(path))
   }
@@ -990,10 +984,16 @@ pub fn is_virtual_directory(path: &str) -> bool {
       parts.len() == 1 || (parts.len() == 2 && parts[1] == "deno")
     })
     || path.strip_prefix("/$deno/types/deno/").is_some_and(|name| {
-      !name.rsplit('/').next().is_some_and(|name| name.contains('.'))
+      !name
+        .rsplit('/')
+        .next()
+        .is_some_and(|name| name.contains('.'))
     })
     || (format!("{path}/").starts_with(REMOTE_ROOT)
-      && !path.rsplit('/').next().is_some_and(|name| name.contains('.')))
+      && !path
+        .rsplit('/')
+        .next()
+        .is_some_and(|name| name.contains('.')))
 }
 
 impl FS for DenoFs {
@@ -1144,8 +1144,10 @@ impl Resolver for DenoResolver {
     containing_directory: &str,
     resolution_mode: ResolutionMode,
   ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
-    let referrer =
-      format!("{}/$deno$resolve.ts", containing_directory.trim_end_matches('/'));
+    let referrer = format!(
+      "{}/$deno$resolve.ts",
+      containing_directory.trim_end_matches('/')
+    );
     if let Some(resolved) =
       self.resolve_from(module_name, &referrer, resolution_mode)
     {
@@ -1285,7 +1287,11 @@ fn resolve_client_capabilities(
       "local",
     ]);
   }
-  Some(to_lsproto::<lsproto::ClientCapabilities>(&value).ok()?.resolve())
+  Some(
+    to_lsproto::<lsproto::ClientCapabilities>(&value)
+      .ok()?
+      .resolve(),
+  )
 }
 
 pub fn semantic_tokens_legend(
@@ -1503,8 +1509,7 @@ fn create_session(
     session.initialize_with_user_config(preferences);
   }
 
-  let mut compiler_options =
-    crate::tsc::tsconfig_gen::base_compiler_options();
+  let mut compiler_options = crate::tsc::tsconfig_gen::base_compiler_options();
   if let Some(snapshot) = shared.snapshot.read().clone()
     && let Ok(unscoped) = Url::parse("file:///")
   {
@@ -1516,7 +1521,8 @@ fn create_session(
       &data.compiler_options.0,
     );
   }
-  compiler_options.insert("typeRoots".to_string(), serde_json::json!([TYPES_ROOT]));
+  compiler_options
+    .insert("typeRoots".to_string(), serde_json::json!([TYPES_ROOT]));
   let config_text = serde_json::json!({
     "compilerOptions": compiler_options,
     "files": [],
@@ -1632,13 +1638,12 @@ impl TsrsServer {
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
       let _ = self.shared.runtime.set(handle);
     }
-    let mut changed_configs = if configuration_changed
-      || self.shared.snapshot.read().is_none()
-    {
-      self.shared.update_scopes(&snapshot)
-    } else {
-      Vec::new()
-    };
+    let mut changed_configs =
+      if configuration_changed || self.shared.snapshot.read().is_none() {
+        self.shared.update_scopes(&snapshot)
+      } else {
+        Vec::new()
+      };
     for (document, kind) in documents {
       let path = match self.shared.cell_path(&snapshot, document) {
         Some(path) => path,
@@ -1653,9 +1658,8 @@ impl TsrsServer {
         ChangeKind::Opened => {
           let module = snapshot.document_modules.primary_module(document);
           if let Some(module) = module {
-            changed_configs.extend(
-              self.shared.add_root(&module.compiler_options_key, path),
-            );
+            changed_configs
+              .extend(self.shared.add_root(&module.compiler_options_key, path));
           }
         }
         ChangeKind::Closed => {
@@ -1882,8 +1886,7 @@ impl TsrsServer {
           all_projects,
           project_lookup_cache: Default::default(),
         };
-        let response =
-          f(&shared, &language_service, ctx, &uri, &orchestrator)?;
+        let response = f(&shared, &language_service, ctx, &uri, &orchestrator)?;
         convert(&shared, &response)
       })
       .await?
@@ -1935,14 +1938,13 @@ impl TsrsServer {
       let Some(data) = item.get_mut("data") else {
         continue;
       };
-      *data = serde_json::to_value(
-        super::completions::CompletionItemData::Tsrs(
+      *data =
+        serde_json::to_value(super::completions::CompletionItemData::Tsrs(
           super::completions::TsrsCompletionItemData {
             uri: module.uri.as_ref().clone(),
             data: data.take(),
           },
-        ),
-      )?;
+        ))?;
     }
     Ok(serde_json::from_value(response)?)
   }
@@ -2099,25 +2101,27 @@ impl TsrsServer {
         convert(&shared, &response)
       })
       .await??;
-    Ok(response.map(|response| match response {
-      lsp::WorkspaceSymbolResponse::Flat(symbols) => symbols,
-      lsp::WorkspaceSymbolResponse::Nested(symbols) => symbols
-        .into_iter()
-        .filter_map(|symbol| {
-          let lsp::OneOf::Left(location) = symbol.location else {
-            return None;
-          };
-          #[allow(deprecated, reason = "required field of SymbolInformation")]
-          Some(lsp::SymbolInformation {
-            name: symbol.name,
-            kind: symbol.kind,
-            tags: symbol.tags,
-            deprecated: None,
-            location,
-            container_name: symbol.container_name,
+    Ok(response.map(|response| {
+      match response {
+        lsp::WorkspaceSymbolResponse::Flat(symbols) => symbols,
+        lsp::WorkspaceSymbolResponse::Nested(symbols) => symbols
+          .into_iter()
+          .filter_map(|symbol| {
+            let lsp::OneOf::Left(location) = symbol.location else {
+              return None;
+            };
+            #[allow(deprecated, reason = "required field of SymbolInformation")]
+            Some(lsp::SymbolInformation {
+              name: symbol.name,
+              kind: symbol.kind,
+              tags: symbol.tags,
+              deprecated: None,
+              location,
+              container_name: symbol.container_name,
+            })
           })
-        })
-        .collect(),
+          .collect(),
+      }
     }))
   }
 

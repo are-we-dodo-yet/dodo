@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::hash::Hash;
+use std::hash::Hasher;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,8 +13,6 @@ use std::time::SystemTime;
 use deno_core::ModuleSpecifier;
 use deno_core::serde_json;
 use deno_graph::ModuleGraph;
-use std::hash::Hash;
-use std::hash::Hasher;
 use deno_path_util::url_to_file_path;
 use node_resolver::ResolutionMode;
 use tsrs_compiler::CompilerHost;
@@ -35,17 +35,17 @@ use tsrs_vfs::FileInfo;
 use tsrs_vfs::FileMode;
 
 use super::Diagnostics;
-use crate::args::TypeCheckMode;
 use super::ExecError;
 use super::Request;
 use super::RequestNpmState;
 use super::Response;
 use super::Stats;
+use crate::args::TypeCheckMode;
 use crate::lsp::tsrs::VIRTUAL_ROOT;
 use crate::lsp::tsrs::is_virtual;
 use crate::lsp::tsrs::is_virtual_directory;
-use crate::lsp::tsrs::types_root_for;
 use crate::lsp::tsrs::read_virtual_types;
+use crate::lsp::tsrs::types_root_for;
 use crate::lsp::tsrs::virtual_types_entries;
 
 const REMOTE_ROOT: &str = "/$deno/remote/";
@@ -88,7 +88,11 @@ struct State {
 }
 
 impl State {
-  fn path_for_specifier(&self, specifier: &str, extension: Option<&str>) -> String {
+  fn path_for_specifier(
+    &self,
+    specifier: &str,
+    extension: Option<&str>,
+  ) -> String {
     let mut path = match ModuleSpecifier::parse(specifier) {
       Ok(url) if url.scheme() == "file" => match url_to_file_path(&url) {
         Ok(path) => {
@@ -547,20 +551,16 @@ fn exec_inner(
 
   let emitted_files: Mutex<BTreeMap<String, String>> = Default::default();
   if request.capture_emitted_files {
-    let write_file =
-      |path: &str,
-       text: &str,
-       _: &mut tsrs_compiler::WriteFileData|
-       -> Result<(), String> {
-        let name = state
-          .specifier_for_path(path)
-          .unwrap_or_else(|| path.to_string());
-        emitted_files
-          .lock()
-          .unwrap()
-          .insert(name, text.to_string());
-        Ok(())
-      };
+    let write_file = |path: &str,
+                      text: &str,
+                      _: &mut tsrs_compiler::WriteFileData|
+     -> Result<(), String> {
+      let name = state
+        .specifier_for_path(path)
+        .unwrap_or_else(|| path.to_string());
+      emitted_files.lock().unwrap().insert(name, text.to_string());
+      Ok(())
+    };
     program.emit(
       &ctx,
       &tsrs_compiler::EmitOptions {
@@ -572,12 +572,12 @@ fn exec_inner(
 
   let remapped = state.remapped.lock().unwrap();
   let file_name_for_path = |path: &str| -> String {
-    let specifier = state
-      .specifier_for_path(path)
-      .unwrap_or_else(|| match deno_path_util::url_from_file_path(Path::new(path)) {
+    let specifier = state.specifier_for_path(path).unwrap_or_else(|| {
+      match deno_path_util::url_from_file_path(Path::new(path)) {
         Ok(url) => url.to_string(),
         Err(_) => path.to_string(),
-      });
+      }
+    });
     match remapped.0.get(&specifier) {
       Some(original) => original.to_string(),
       None => specifier,
@@ -595,9 +595,9 @@ fn exec_inner(
       let code = d.code().max(0) as u64;
       !super::IGNORED_DIAGNOSTIC_CODES.contains(&code)
         && (code != 6053
-          || d.file().is_some_and(|file| {
-            file.file_name().contains("/node_modules/")
-          }))
+          || d
+            .file()
+            .is_some_and(|file| file.file_name().contains("/node_modules/")))
     })
     .map(|d| super::native::convert_diagnostic(d, &file_name_for_path))
     .collect::<Vec<_>>();
