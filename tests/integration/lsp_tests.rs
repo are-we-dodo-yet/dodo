@@ -13645,8 +13645,8 @@ fn lsp_jupyter_import_map_and_diagnostics() {
                 "location": {
                   "uri": "deno:/asset/lib.deno.window.d.ts",
                   "range": {
-                    "start": { "line": 599, "character": 12 },
-                    "end": { "line": 599, "character": 16 },
+                    "start": { "line": 619, "character": 12 },
+                    "end": { "line": 619, "character": 16 },
                   },
                 },
                 "message": "'name' was also declared here.",
@@ -13801,6 +13801,79 @@ fn lsp_jupyter_completions() {
 }
 
 #[test(timeout = 300)]
+fn lsp_jupyter_cell_scope_isolation() {
+  let context = TestContextBuilder::new().use_temp_cwd().build();
+  let temp_dir = context.temp_dir();
+  temp_dir.write("deno.json", json!({}).to_string());
+  let mut client = context.new_lsp_command().build();
+  client.initialize_default();
+  let diagnostics = client.notebook_did_open(
+    url_to_uri(&temp_dir.url().join("a.ipynb").unwrap()).unwrap(),
+    1,
+    vec![json!({
+      "uri": url_to_notebook_cell_uri(&temp_dir.url().join("a.ipynb#a").unwrap()),
+      "languageId": "typescript",
+      "version": 1,
+      "text": "const cellOnly = 1;\nconsole.log(cellOnly);\n",
+    })],
+  );
+  assert_eq!(json!(diagnostics.all()), json!([]));
+  let diagnostics = client.notebook_did_open(
+    url_to_uri(&temp_dir.url().join("b.ipynb").unwrap()).unwrap(),
+    1,
+    vec![json!({
+      "uri": url_to_notebook_cell_uri(&temp_dir.url().join("b.ipynb#a").unwrap()),
+      "languageId": "typescript",
+      "version": 1,
+      "text": "const cellOnly = \"\";\nconsole.log(cellOnly);\n",
+    })],
+  );
+  assert_eq!(json!(diagnostics.all()), json!([]));
+  let diagnostics = client.did_open(json!({
+    "textDocument": {
+      "uri": url_to_uri(&temp_dir.url().join("main.ts").unwrap()).unwrap(),
+      "languageId": "typescript",
+      "version": 1,
+      "text": "console.log(cellOnly);\nexport {};\n",
+    },
+  }));
+  let messages = diagnostics
+    .all()
+    .iter()
+    .map(|d| d.message.clone())
+    .collect::<Vec<_>>();
+  assert_eq!(messages, vec!["Cannot find name 'cellOnly'.".to_string()]);
+  client.shutdown();
+}
+
+#[test(timeout = 300)]
+fn lsp_jupyter_untitled_notebooks_scope_isolation() {
+  use std::str::FromStr;
+  let context = TestContextBuilder::new().use_temp_cwd().build();
+  let temp_dir = context.temp_dir();
+  temp_dir.write("deno.json", json!({}).to_string());
+  let mut client = context.new_lsp_command().build();
+  client.initialize_default();
+  for (name, value) in [("Untitled-1", "1"), ("Untitled-2", "\"\"")] {
+    let diagnostics = client.notebook_did_open(
+      lsp::Uri::from_str(&format!("untitled:{name}.ipynb")).unwrap(),
+      1,
+      vec![json!({
+        "uri": lsp::Uri::from_str(&format!(
+          "vscode-notebook-cell:{name}.ipynb#W0sZmlsZQ%3D%3D"
+        ))
+        .unwrap(),
+        "languageId": "typescript",
+        "version": 1,
+        "text": format!("const cellOnly = {value};\nconsole.log(cellOnly);\n"),
+      })],
+    );
+    assert_eq!(json!(diagnostics.all()), json!([]));
+  }
+  client.shutdown();
+}
+
+#[test(timeout = 300)]
 fn lsp_jupyter_tsx() {
   let context = TestContextBuilder::new()
     .use_http_server()
@@ -13850,7 +13923,7 @@ fn lsp_jupyter_tsx() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```typescript\n(property) JSXInternal.IntrinsicElements.div: JSXInternal.HTMLAttributes<HTMLDivElement>\n```\n",
+        "value": "```typescript\n(property) JSXInternal.IntrinsicElements.div: preact.JSX.HTMLAttributes<HTMLDivElement>\n```\n",
       },
       "range": {
         "start": { "line": 0, "character": 1 },
