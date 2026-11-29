@@ -6106,70 +6106,6 @@ fn lsp_code_actions() {
     }, {
       "title": "Add all missing 'async' modifiers",
       "kind": "quickfix",
-      "diagnostics": [{
-        "range": {
-          "start": { "line": 1, "character": 2 },
-          "end": { "line": 1, "character": 7 }
-        },
-        "severity": 1,
-        "code": 1308,
-        "source": "deno-ts",
-        "message": "'await' expressions are only allowed within async functions and at the top levels of modules.",
-        "relatedInformation": []
-      }],
-      "data": {
-        "uri": "file:///a/file.ts",
-        "fixId": "fixAwaitInSyncFunction"
-      }
-    }])
-  );
-  let res = client
-    .write_request(
-      "codeAction/resolve",
-      json!({
-        "title": "Add all missing 'async' modifiers",
-        "kind": "quickfix",
-        "diagnostics": [{
-          "range": {
-            "start": { "line": 1, "character": 2 },
-            "end": { "line": 1, "character": 7 }
-          },
-          "severity": 1,
-          "code": 1308,
-          "source": "deno-ts",
-          "message": "'await' expressions are only allowed within async functions and at the top levels of modules.",
-          "relatedInformation": []
-        }],
-        "data": {
-          "uri": "file:///a/file.ts",
-          "fixId": "fixAwaitInSyncFunction"
-        }
-      }),
-    );
-  assert_eq!(
-    res,
-    json!({
-      "title": "Add all missing 'async' modifiers",
-      "kind": "quickfix",
-      "diagnostics": [
-        {
-          "range": {
-            "start": {
-              "line": 1,
-              "character": 2
-            },
-            "end": {
-              "line": 1,
-              "character": 7
-            }
-          },
-          "severity": 1,
-          "code": 1308,
-          "source": "deno-ts",
-          "message": "'await' expressions are only allowed within async functions and at the top levels of modules.",
-          "relatedInformation": []
-        }
-      ],
       "edit": {
         "changes": {
           "file:///a/file.ts": [
@@ -6204,11 +6140,7 @@ fn lsp_code_actions() {
           ],
         },
       },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "fixId": "fixAwaitInSyncFunction"
-      }
-    })
+    }])
   );
   client.shutdown();
 }
@@ -7406,10 +7338,7 @@ fn lsp_jsr_code_action_missing_declaration() {
   let temp_dir = context.temp_dir();
   let file = source_file(
     temp_dir.path().join("file.ts"),
-    r#"
-      import { someFunction } from "jsr:@denotest/types-file";
-      assertReturnType(someFunction());
-    "#,
+    "import { someFunction } from \"jsr:@denotest/types-file\";\nassertReturnType(someFunction());\n",
   );
   let mut client = context.new_lsp_command().build();
   client.initialize_default();
@@ -7423,15 +7352,15 @@ fn lsp_jsr_code_action_missing_declaration() {
         "uri": file.uri(),
       },
       "range": {
-        "start": { "line": 2, "character": 6 },
-        "end": { "line": 2, "character": 22 },
+        "start": { "line": 1, "character": 0 },
+        "end": { "line": 1, "character": 16 },
       },
       "context": {
         "diagnostics": [
           {
             "range": {
-              "start": { "line": 2, "character": 6 },
-              "end": { "line": 2, "character": 22 },
+              "start": { "line": 1, "character": 0 },
+              "end": { "line": 1, "character": 16 },
             },
             "severity": 8,
             "code": 2304,
@@ -7454,12 +7383,12 @@ fn lsp_jsr_code_action_missing_declaration() {
           {
             "range": {
               "start": {
-                "line": 2,
-                "character": 6,
+                "line": 1,
+                "character": 0,
               },
               "end": {
-                "line": 2,
-                "character": 22,
+                "line": 1,
+                "character": 16,
               },
             },
             "severity": 8,
@@ -7474,17 +7403,17 @@ fn lsp_jsr_code_action_missing_declaration() {
             file.uri().as_str(): [
               {
                 "range": {
-                  "start": { "line": 1, "character": 6 },
-                  "end": { "line": 1, "character": 6 },
+                  "start": { "line": 2, "character": 0 },
+                  "end": { "line": 2, "character": 0 },
                 },
-                "newText": "import { ReturnType } from \"jsr:@denotest/types-file/types\";\n",
+                "newText": "\nfunction assertReturnType(arg0: ReturnType) {\n  throw new Error(\"Function not implemented.\");\n}\n",
               },
               {
                 "range": {
-                  "start": { "line": 3, "character": 0 },
-                  "end": { "line": 3, "character": 0 },
+                  "start": { "line": 1, "character": 0 },
+                  "end": { "line": 1, "character": 0 },
                 },
-                "newText": "\n      function assertReturnType(arg0: ReturnType) {\n        throw new Error(\"Function not implemented.\");\n      }\n",
+                "newText": "import { ReturnType } from \"jsr:@denotest/types-file/types\";\n",
               },
             ],
           },
@@ -10442,60 +10371,27 @@ fn lsp_infer_return_type() {
       }
     }),
   );
-  assert_eq!(
-    &res,
-    &json!([
-      {
-        "title": "Infer function return type",
-        "kind": "refactor.rewrite.function.returnType",
-        "isPreferred": false,
-        "data": {
-          "uri": file.uri(),
-          "range": {
-            "start": { "line": 1, "character": 15 },
-            "end": { "line": 1, "character": 18 },
-          },
-          "refactorName": "Infer function return type",
-          "actionName": "Infer function return type",
-        },
-      }
-    ]),
-  );
-  let code_action = res.as_array().unwrap().first().unwrap();
-  let res = client.write_request("codeAction/resolve", code_action);
-  assert_eq!(
-    &res,
-    &json!({
-      "title": "Infer function return type",
-      "kind": "refactor.rewrite.function.returnType",
-      "isPreferred": false,
-      "data": {
-        "uri": file.uri(),
-        "range": {
-          "start": { "line": 1, "character": 15 },
-          "end": { "line": 1, "character": 18 },
-        },
-        "refactorName": "Infer function return type",
-        "actionName": "Infer function return type",
-      },
-      "edit": {
-        "documentChanges": [
+  let expected = json!({
+    "title": "Infer function return type",
+    "kind": "refactor.rewrite.function.returnType",
+    "edit": {
+      "changes": {
+        file.uri().as_str(): [
           {
-            "textDocument": { "uri": file.uri(), "version": null },
-            "edits": [
-              {
-                "range": {
-                  "start": { "line": 1, "character": 20 },
-                  "end": { "line": 1, "character": 20 },
-                },
-                "newText": ": import(\"./types.d.ts\").SomeInterface",
-              },
-            ],
+            "range": {
+              "start": { "line": 1, "character": 20 },
+              "end": { "line": 1, "character": 20 },
+            },
+            "newText": ": import(\"./types.d.ts\").SomeInterface",
           },
         ],
       },
-    }),
-  );
+    },
+  });
+  assert_eq!(&res, &json!([expected]));
+  let code_action = res.as_array().unwrap().first().unwrap();
+  let res = client.write_request("codeAction/resolve", code_action);
+  assert_eq!(&res, &expected);
   client.shutdown();
 }
 
