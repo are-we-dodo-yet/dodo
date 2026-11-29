@@ -417,11 +417,6 @@ impl From<Vec<Diagnostic>> for Diagnostics {
 }
 
 impl Diagnostics {
-  #[cfg(test)]
-  pub fn new(diagnostics: Vec<Diagnostic>) -> Self {
-    Diagnostics(diagnostics)
-  }
-
   pub fn emit_warnings(&mut self) {
     self.0.retain(|d| {
       if d.category == DiagnosticCategory::Warning {

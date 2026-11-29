@@ -2313,7 +2313,6 @@ dependencies = [
  "tsrs_contentmapper",
  "tsrs_core",
  "tsrs_diagnostics",
- "tsrs_execute",
  "tsrs_ls",
  "tsrs_lsproto",
  "tsrs_module",
@@ -11999,53 +11998,6 @@ name = "tsrs_diagnostics"
 version = "7.1.0-beta.tsrs5"
 dependencies = [
  "rustc-hash 2.1.3",
-]
-
-[[package]]
-name = "tsrs_execute"
-version = "7.1.0-beta.tsrs5"
-dependencies = [
- "libc",
- "rustc-hash 2.1.3",
- "tsrs_ast",
- "tsrs_compiler",
- "tsrs_contentmapper",
- "tsrs_core",
- "tsrs_diagnostics",
- "tsrs_fswatch",
- "tsrs_incremental",
- "tsrs_ipc",
- "tsrs_tsoptions",
- "tsrs_vfs",
-]
-
-[[package]]
-name = "tsrs_fswatch"
-version = "7.1.0-beta.tsrs5"
-dependencies = [
- "libc",
- "rustc-hash 2.1.3",
- "tsrs_core",
-]
-
-[[package]]
-name = "tsrs_incremental"
-version = "7.1.0-beta.tsrs5"
-dependencies = [
- "bitflags 2.13.2",
- "rayon",
- "rustc-hash 2.1.3",
- "tsrs_ast",
- "tsrs_binder",
- "tsrs_checker",
- "tsrs_compiler",
- "tsrs_contentmapper",
- "tsrs_core",
- "tsrs_diagnostics",
- "tsrs_module",
- "tsrs_tsoptions",
- "tsrs_vfs",
- "xxhash-rust",
 ]
 
 [[package]]

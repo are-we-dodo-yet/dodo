@@ -198,7 +198,6 @@ tsrs_compiler.workspace = true
 tsrs_contentmapper.workspace = true
 tsrs_core.workspace = true
 tsrs_diagnostics.workspace = true
-tsrs_execute.workspace = true
 tsrs_ls.workspace = true
 tsrs_lsproto.workspace = true
 tsrs_module.workspace = true

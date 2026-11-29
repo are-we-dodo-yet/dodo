@@ -196,25 +196,11 @@ impl TypeChecker {
 
     let compiler_options = Arc::new(CompilerOptions::new(config_value));
 
-    let hash_data = FastInsecureHasher::new_deno_versioned()
-      .write_hashable(&compiler_options)
-      .finish();
-
-    let jsx_import_source_config_resolver = Arc::new(
-      JsxImportSourceConfigResolver::from_compiler_options_resolver(
-        &self.compiler_options_resolver,
-      )?,
-    );
-
     let response = tsc::exec(
       tsc::Request {
         config: compiler_options,
-        debug: self.cli_options.log_level() == Some(log::Level::Debug),
         graph,
-        jsx_import_source_config_resolver,
-        hash_data,
         maybe_npm: Some(self.create_request_npm_state()),
-        maybe_tsbuildinfo: None,
         root_names,
         // Declaration emit requires full type-checking regardless of
         // the user's type_check_mode setting.
@@ -293,7 +279,6 @@ impl TypeChecker {
   ///
   /// It is expected that it is determined if a check and/or emit is validated
   /// before the function is called.
-
   pub fn check_diagnostics(
     &self,
     mut graph: ModuleGraph,
@@ -338,7 +323,6 @@ impl TypeChecker {
         npm_resolver: &self.npm_resolver,
         _package_json_resolver: &self.package_json_resolver,
         compiler_options_resolver: &self.compiler_options_resolver,
-        log_level: self.cli_options.log_level(),
         npm_check_state_hash: check_state_hash(&self.npm_resolver),
         type_check_cache: TypeCheckCache::new(
           self.caches.type_checking_cache_db(),
@@ -493,7 +477,6 @@ struct DiagnosticsByFolderRealIterator<'a> {
   type_check_cache: TypeCheckCache,
   groups: Vec<CheckGroup<'a>>,
   current_group_index: usize,
-  log_level: Option<log::Level>,
   npm_check_state_hash: Option<u64>,
   seen_diagnotics: FxHashSet<String>,
   options: CheckOptions,
@@ -534,10 +517,8 @@ impl Iterator for DiagnosticsByFolderRealIterator<'_> {
   }
 }
 
-/// Converts the list of ambient module names to regex string
 /// Hash of the npm resolution state, folded into the type-check cache key so
-/// the cache busts when npm deps (or nodeModulesDir) change. Shared by Deno
-/// 2.x's forked tsc and the native (external tsc) check path.
+/// the cache busts when npm deps (or nodeModulesDir) change.
 fn check_state_hash(resolver: &CliNpmResolver) -> Option<u64> {
   match resolver {
     // not feasible and probably slower to compute
@@ -654,27 +635,12 @@ impl DiagnosticsByFolderRealIterator<'_> {
 
     // the first root will always either be the specifier that the user provided
     // or the first specifier in a directory
-    let first_root = check_group
+    let _first_root = check_group
       .roots
       .first()
       .expect("must be at least one root");
 
-    // while there might be multiple roots, we can't "merge" the build info, so we
-    // try to retrieve the build info for first root, which is the most common use
-    // case.
-    let maybe_tsbuildinfo = if self.options.reload {
-      None
-    } else {
-      self.type_check_cache.get_tsbuildinfo(first_root)
-    };
-    // to make tsc build info work, we need to consistently hash modules, so that
-    // tsc can better determine if an emit is still valid or not, so we provide
-    // that data here.
     let compiler_options = check_group.compiler_options.clone();
-
-    let compiler_options_hash_data = FastInsecureHasher::new_deno_versioned()
-      .write_hashable(&compiler_options)
-      .finish();
     let code_cache = self.code_cache.as_ref().map(|c| {
       let c: Arc<dyn deno_runtime::code_cache::CodeCache> = c.clone();
       c
@@ -682,18 +648,12 @@ impl DiagnosticsByFolderRealIterator<'_> {
     let response = tsc::exec(
       tsc::Request {
         config: compiler_options,
-        debug: self.log_level == Some(log::Level::Debug),
         graph: self.graph.clone(),
-        jsx_import_source_config_resolver: self
-          .jsx_import_source_config_resolver
-          .clone(),
-        hash_data: compiler_options_hash_data,
         maybe_npm: Some(tsc::RequestNpmState {
           cjs_tracker: self.cjs_tracker.clone(),
           node_resolver: self.node_resolver.clone(),
           npm_resolver: self.npm_resolver.clone(),
         }),
-        maybe_tsbuildinfo,
         root_names,
         check_mode: self.options.type_check_mode,
         initial_cwd: self.initial_cwd.clone(),
@@ -732,12 +692,6 @@ impl DiagnosticsByFolderRealIterator<'_> {
       true
     });
     diagnostics.extend(response_diagnostics);
-
-    if let Some(tsbuildinfo) = response.maybe_tsbuildinfo {
-      self
-        .type_check_cache
-        .set_tsbuildinfo(first_root, &tsbuildinfo);
-    }
 
     if !diagnostics.has_diagnostic()
       && let Some(check_hash) = maybe_check_hash

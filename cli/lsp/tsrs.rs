@@ -256,21 +256,11 @@ fn types_lib_text(path: &str) -> Option<String> {
           }
           return String::new();
         }
-        { line.to_string() }
+        line.to_string()
       })
       .collect::<Vec<_>>()
       .join("\n"),
   )
-}
-
-pub fn lib_has_dom(compiler_options: &serde_json::Value) -> bool {
-  compiler_options
-    .get("lib")
-    .and_then(|lib| lib.as_array())
-    .into_iter()
-    .flatten()
-    .filter_map(|lib| lib.as_str())
-    .any(|lib| lib.eq_ignore_ascii_case("dom"))
 }
 
 impl Shared {
@@ -1560,9 +1550,9 @@ fn create_session(
     shared: shared.clone(),
     inner: Arc::new(tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())),
   });
-  let cwd = std::env::current_dir()
-    .map(|p| tspath::normalize_path(&p.to_string_lossy()))
-    .unwrap_or_else(|_| "/".to_string());
+  let cwd = tspath::normalize_path(
+    &crate::util::env::resolve_cwd_or_fallback(None).to_string_lossy(),
+  );
   let client_capabilities = shared
     .snapshot
     .read()
