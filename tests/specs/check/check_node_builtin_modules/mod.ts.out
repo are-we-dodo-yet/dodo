@@ -6,6 +6,11 @@ const _data = fs.readFileSync("./node_builtin.js", 123);
                                                    ~~~
     at file:///[WILDCARD]/mod.ts:2:52
 
+TS2771 [ERROR]:     The last overload is declared here.
+        export function readFileSync(
+                        ~~~~~~~~~~~~
+        at asset:///node/fs.d.cts:[WILDLINE]
+
 TS4104 [ERROR]: The type 'readonly string[]' is 'readonly' and cannot be assigned to the mutable type 'number[]'.
 const _testString: number[] = builtinModules;
       ~~~~~~~~~~~

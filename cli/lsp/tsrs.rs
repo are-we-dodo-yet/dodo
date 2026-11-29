@@ -176,6 +176,16 @@ pub fn types_root_for(compiler_options: &serde_json::Value) -> String {
   format!("{LIBS_ROOT}{}", libs.join("+"))
 }
 
+pub fn deno_lib_reference_path(lib_name: &str) -> Option<String> {
+  let lib = lib_name.to_ascii_lowercase();
+  if !lib.starts_with("deno.") {
+    return None;
+  }
+  crate::tsc::LAZILY_LOADED_STATIC_ASSETS
+    .contains_key(format!("lib.{lib}.d.ts").as_str())
+    .then(|| format!("{TYPES_LIB_PREFIX}{lib}.d.ts"))
+}
+
 fn libs_index_key(path: &str) -> Option<&str> {
   path
     .strip_prefix(LIBS_ROOT)?
@@ -1273,6 +1283,10 @@ impl Resolver for DenoResolver {
         ModuleKind::ES_NEXT
       },
     )
+  }
+
+  fn resolve_lib_reference(&self, lib_name: &str) -> Option<String> {
+    deno_lib_reference_path(lib_name)
   }
 }
 
