@@ -930,9 +930,31 @@ impl Shared {
     let scope = match scope {
       Some(scope) => scope.clone(),
       None => {
-        let referrer_module = snapshot
-          .document_modules
-          .module_for_specifier(referrer, None, None)?;
+        let scopes = self
+          .scopes
+          .read()
+          .values()
+          .map(|config| config.scope.clone())
+          .collect::<Vec<_>>();
+        let referrer_module = scopes
+          .into_iter()
+          .filter(|scope| {
+            scope.scope.as_ref().is_some_and(|scope| {
+              referrer.as_str().starts_with(scope.as_str())
+            })
+          })
+          .find_map(|scope| {
+            snapshot.document_modules.module_for_specifier(
+              referrer,
+              scope.scope.as_deref(),
+              Some(&scope.key),
+            )
+          })
+          .or_else(|| {
+            snapshot
+              .document_modules
+              .module_for_specifier(referrer, None, None)
+          })?;
         Scope {
           scope: referrer_module.scope.clone(),
           key: referrer_module.compiler_options_key.clone(),
@@ -1210,10 +1232,7 @@ impl Resolver for DenoResolver {
     self.fallback.get_resolution_data()
   }
 
-  fn get_implied_node_format(
-    &self,
-    file_name: &str,
-  ) -> Option<ResolutionMode> {
+  fn get_implied_node_format(&self, file_name: &str) -> Option<ResolutionMode> {
     let _runtime = self.shared.runtime.get().map(|handle| handle.enter());
     let specifier = self.shared.specifier_for_path(file_name)?;
     let module = self
@@ -1368,6 +1387,10 @@ fn user_preferences(
   for language in ["typescript", "javascript"] {
     items[language]["preferences"]["importModuleSpecifierEnding"] =
       serde_json::json!("index");
+    items[language]["preferences"]["autoImportPreferDeclaringModule"] =
+      serde_json::json!(true);
+    items[language]["preferences"]["autoImportCompletionDetails"] =
+      serde_json::json!(true);
     if let Some(semi_colons) = semi_colons {
       items[language]["format"]["semicolons"] =
         serde_json::json!(if semi_colons { "insert" } else { "remove" });
@@ -1552,8 +1575,10 @@ fn create_session(
     );
   }
   compiler_options.insert("module".to_string(), serde_json::json!("nodenext"));
-  compiler_options
-    .insert("moduleResolution".to_string(), serde_json::json!("nodenext"));
+  compiler_options.insert(
+    "moduleResolution".to_string(),
+    serde_json::json!("nodenext"),
+  );
   compiler_options
     .insert("typeRoots".to_string(), serde_json::json!([TYPES_ROOT]));
   let config_text = serde_json::json!({
