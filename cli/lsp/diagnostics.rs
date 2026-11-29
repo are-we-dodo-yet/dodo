@@ -1863,9 +1863,8 @@ pub async fn generate_module_diagnostics(
     }
   });
 
-  let mut diagnostics = ts_server
-    .provide_diagnostics(module, &snapshot)
-    .await?;
+  let mut diagnostics =
+    ts_server.provide_diagnostics(module, &snapshot).await?;
 
   let (deps_diagnostics, deferred_deps_diagnostics) = deps_handle
     .await

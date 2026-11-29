@@ -776,7 +776,9 @@ fn fix_import_specifiers_in_value(
                   module.resolution_mode,
                   &[],
                 ) {
-                  Some(new_specifier) => line.replace(specifier, &new_specifier),
+                  Some(new_specifier) => {
+                    line.replace(specifier, &new_specifier)
+                  }
                   None => line.to_string(),
                 }
               })

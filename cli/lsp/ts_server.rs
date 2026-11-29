@@ -93,9 +93,7 @@ impl TsServer {
       .0
       .provide_code_actions(module, range, context.clone())
       .await?;
-    if client_provides_organize_imports
-      && let Some(actions) = &mut actions
-    {
+    if client_provides_organize_imports && let Some(actions) = &mut actions {
       actions.retain(|action| match action {
         lsp::CodeActionOrCommand::CodeAction(action) => {
           action.kind != Some(lsp::CodeActionKind::SOURCE_ORGANIZE_IMPORTS)
@@ -199,7 +197,10 @@ impl TsServer {
     module: &DocumentModule,
     position: lsp::Position,
   ) -> Result<Option<Vec<lsp::CallHierarchyItem>>, AnyError> {
-    self.0.provide_prepare_call_hierarchy(module, position).await
+    self
+      .0
+      .provide_prepare_call_hierarchy(module, position)
+      .await
   }
 
   pub async fn provide_rename(
@@ -305,7 +306,10 @@ impl TsServer {
     &self,
     file_renames: &[lsp::FileRename],
   ) -> Result<Option<lsp::WorkspaceEdit>, AnyError> {
-    self.0.provide_will_rename_files(file_renames.to_vec()).await
+    self
+      .0
+      .provide_will_rename_files(file_renames.to_vec())
+      .await
   }
 
   pub async fn provide_workspace_symbol(

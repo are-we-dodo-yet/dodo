@@ -190,6 +190,9 @@ tokio.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
 tower.workspace = true
 tower-lsp-server.workspace = true
+tracing = { workspace = true, features = ["log"], optional = true }
+tracing-opentelemetry = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"], optional = true }
 tsrs_ast.workspace = true
 tsrs_compiler.workspace = true
 tsrs_contentmapper.workspace = true
@@ -203,9 +206,6 @@ tsrs_project.workspace = true
 tsrs_scanner.workspace = true
 tsrs_tsoptions.workspace = true
 tsrs_vfs.workspace = true
-tracing = { workspace = true, features = ["log"], optional = true }
-tracing-opentelemetry = { workspace = true, optional = true }
-tracing-subscriber = { workspace = true, features = ["env-filter"], optional = true }
 twox-hash.workspace = true
 typed-arena.workspace = true
 unicode-general-category.workspace = true
