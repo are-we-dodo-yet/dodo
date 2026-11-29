@@ -41,12 +41,10 @@ use super::Request;
 use super::RequestNpmState;
 use super::Response;
 use super::Stats;
-use crate::lsp::tsrs::DOM_TYPES_ROOT;
-use crate::lsp::tsrs::TYPES_ROOT;
 use crate::lsp::tsrs::VIRTUAL_ROOT;
 use crate::lsp::tsrs::is_virtual;
 use crate::lsp::tsrs::is_virtual_directory;
-use crate::lsp::tsrs::lib_has_dom;
+use crate::lsp::tsrs::types_root_for;
 use crate::lsp::tsrs::read_virtual_types;
 use crate::lsp::tsrs::virtual_types_entries;
 
@@ -450,11 +448,7 @@ fn exec_inner(
     &mut compiler_options,
     &request.config.0,
   );
-  let types_root = if lib_has_dom(&request.config.0) {
-    DOM_TYPES_ROOT
-  } else {
-    TYPES_ROOT
-  };
+  let types_root = types_root_for(&request.config.0);
   compiler_options
     .insert("typeRoots".to_string(), serde_json::json!([types_root]));
   if request.capture_emitted_files {

@@ -64,9 +64,7 @@ const TYPES_FILE: &str = "/$deno/types/deno/index.d.ts";
 const TYPES_LIB_PREFIX: &str = "/$deno/types/deno/lib.";
 const BUNDLED_LIB_PREFIX: &str = "bundled:///libs/";
 const ASSET_PREFIX: &str = "asset:///";
-pub const DOM_TYPES_ROOT: &str = "/$deno/types-dom";
-const DOM_TYPES_PACKAGE_DIR: &str = "/$deno/types-dom/deno";
-const DOM_TYPES_FILE: &str = "/$deno/types-dom/deno/index.d.ts";
+const LIBS_ROOT: &str = "/$deno/libs/";
 const CONFIG_FILE: &str = "/$deno/tsconfig.json";
 const WORKER_STACK_SIZE: usize = 512 << 20;
 const NEEDS_AUTO_IMPORTS: &str = "completion list needs auto imports";
@@ -126,41 +124,67 @@ pub fn bundled_lib_text(name: &str) -> Option<&'static str> {
   Some(Box::leak(text.into_boxed_str()))
 }
 
+pub fn types_root_for(compiler_options: &serde_json::Value) -> String {
+  let libs = match compiler_options.get("lib").and_then(|lib| lib.as_array()) {
+    Some(libs) => libs
+      .iter()
+      .filter_map(|lib| lib.as_str())
+      .map(|lib| lib.to_ascii_lowercase())
+      .filter(|lib| lib.starts_with("deno."))
+      .collect::<Vec<_>>(),
+    None => vec!["deno.window".to_string(), "deno.unstable".to_string()],
+  };
+  if libs.is_empty() {
+    return format!("{LIBS_ROOT}none");
+  }
+  format!("{LIBS_ROOT}{}", libs.join("+"))
+}
+
+fn libs_index_key(path: &str) -> Option<&str> {
+  path
+    .strip_prefix(LIBS_ROOT)?
+    .strip_suffix("/deno/index.d.ts")
+}
+
 pub fn read_virtual_types(path: &str) -> Option<String> {
   if path == TYPES_FILE {
-    return Some(types_index_text(crate::tsc::DENO_TYPES_LIBS, true));
+    return Some(types_index_text(&["deno.window", "deno.unstable"]));
   }
-  if path == DOM_TYPES_FILE {
-    return Some(types_index_text(crate::tsc::DENO_NS_TYPES_LIBS, false));
+  if let Some(key) = libs_index_key(path) {
+    let libs = key
+      .split('+')
+      .filter(|lib| *lib != "none")
+      .collect::<Vec<_>>();
+    return Some(types_index_text(&libs));
   }
   types_lib_text(path)
 }
 
 pub fn virtual_types_entries(path: &str) -> Entries {
-  match path.trim_end_matches('/') {
-    TYPES_ROOT | DOM_TYPES_ROOT => Entries {
+  let path = path.trim_end_matches('/');
+  let libs_depth = path
+    .strip_prefix(LIBS_ROOT)
+    .map(|rest| rest.split('/').count());
+  if path == TYPES_ROOT || libs_depth == Some(1) {
+    return Entries {
       directories: vec!["deno".to_string()],
       ..Default::default()
-    },
-    TYPES_PACKAGE_DIR | DOM_TYPES_PACKAGE_DIR => Entries {
+    };
+  }
+  if path == TYPES_PACKAGE_DIR
+    || (libs_depth == Some(2) && path.ends_with("/deno"))
+  {
+    return Entries {
       files: vec!["index.d.ts".to_string()],
       ..Default::default()
-    },
-    _ => Entries::default(),
+    };
   }
+  Entries::default()
 }
 
-fn types_index_text(libs: &[&str], with_node: bool) -> String {
+fn types_index_text(libs: &[&str]) -> String {
   let mut text = String::new();
-  if with_node {
-    text.push_str(&format!(
-      "/// <reference path=\"{TYPES_LIB_PREFIX}node.d.ts\" />\n"
-    ));
-  }
   for lib in libs {
-    if *lib == "esnext.temporal" {
-      continue;
-    }
     text.push_str(&format!(
       "/// <reference path=\"{TYPES_LIB_PREFIX}{lib}.d.ts\" />\n"
     ));
@@ -181,12 +205,20 @@ fn types_lib_text(path: &str) -> Option<String> {
       .split('\n')
       .map(|line| {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("/// <reference no-default-lib")
-          || trimmed.starts_with("/// <reference lib=")
+        if trimmed.starts_with("/// <reference no-default-lib") {
+          return String::new();
+        }
+        if let Some(rest) = trimmed.strip_prefix("/// <reference lib=\"") {
+          let lib = rest.split('"').next().unwrap_or_default();
+          if lib.starts_with("deno.") || lib == "node" {
+            return format!(
+              "/// <reference path=\"{TYPES_LIB_PREFIX}{lib}.d.ts\" />"
+            );
+          }
+          return String::new();
+        }
         {
-          ""
-        } else {
-          line
+          line.to_string()
         }
       })
       .collect::<Vec<_>>()
@@ -536,11 +568,7 @@ impl Shared {
         &mut compiler_options,
         &data.compiler_options.0,
       );
-      let types_root = if lib_has_dom(&data.compiler_options.0) {
-        DOM_TYPES_ROOT
-      } else {
-        TYPES_ROOT
-      };
+      let types_root = types_root_for(&data.compiler_options.0);
       compiler_options
         .insert("typeRoots".to_string(), serde_json::json!([types_root]));
       let scope = data
@@ -766,7 +794,7 @@ impl Shared {
 
   fn virtual_file_exists(&self, path: &str) -> bool {
     path == TYPES_FILE
-      || path == DOM_TYPES_FILE
+      || libs_index_key(path).is_some()
       || path
         .strip_prefix("/$deno/types/deno/")
         .is_some_and(|name| {
@@ -849,8 +877,10 @@ pub fn is_virtual_directory(path: &str) -> bool {
   path == VIRTUAL_ROOT
     || path == TYPES_ROOT
     || path == TYPES_PACKAGE_DIR
-    || path == DOM_TYPES_ROOT
-    || path == DOM_TYPES_PACKAGE_DIR
+    || path.strip_prefix(LIBS_ROOT).is_some_and(|rest| {
+      let parts = rest.split('/').collect::<Vec<_>>();
+      parts.len() == 1 || (parts.len() == 2 && parts[1] == "deno")
+    })
     || path.strip_prefix("/$deno/types/deno/").is_some_and(|name| {
       !name.rsplit('/').next().is_some_and(|name| name.contains('.'))
     })
@@ -1157,20 +1187,21 @@ fn user_preferences(
     "typescript": settings.typescript,
     "javascript": settings.javascript,
   });
-  let single_quote = snapshot.config.root_url().is_some_and(|root| {
+  let single_quote = snapshot.config.root_url().and_then(|root| {
     snapshot
       .config
       .tree
       .fmt_config_for_specifier(root)
       .options
       .single_quote
-      == Some(true)
   });
   for language in ["typescript", "javascript"] {
     items[language]["preferences"]["importModuleSpecifierEnding"] =
       serde_json::json!("index");
-    items[language]["preferences"]["quoteStyle"] =
-      serde_json::json!(if single_quote { "single" } else { "double" });
+    if let Some(single_quote) = single_quote {
+      items[language]["preferences"]["quoteStyle"] =
+        serde_json::json!(if single_quote { "single" } else { "double" });
+    }
     if let Some(language) = items[language].as_object_mut() {
       language.insert(
         "referencesCodeLens".to_string(),
