@@ -500,6 +500,17 @@ impl LspScopedResolver {
     )))
   }
 
+  pub fn deno_types_to_code_resolution(
+    &self,
+    specifier: &ModuleSpecifier,
+  ) -> Option<ModuleSpecifier> {
+    let dep_info = self.dep_info.lock();
+    dep_info
+      .deno_types_to_code_resolutions
+      .get(specifier)
+      .cloned()
+  }
+
   pub fn resource_url_to_configured_dep_key(
     &self,
     specifier: &Url,

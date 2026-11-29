@@ -1,6 +1,7 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -781,7 +782,116 @@ where
   };
   let import_mapper = language_server.get_ts_response_import_mapper(module);
   fix_import_specifiers_in_value(&mut json, module, &import_mapper);
+  rewrite_deno_types_specifiers(
+    &mut json,
+    module,
+    language_server,
+    &import_mapper,
+    &mut HashMap::new(),
+  );
   serde_json::from_value(json).unwrap_or(value)
+}
+
+fn deno_types_code_specifier(
+  module: &DocumentModule,
+  language_server: &language_server::Inner,
+  import_mapper: &TsResponseImportMapper,
+  types_specifier: &str,
+) -> Option<String> {
+  let (types_url, _) = language_server
+    .document_modules
+    .resolve(
+      &[(false, types_specifier.to_string())],
+      &module.specifier,
+      module.scope.as_deref(),
+      Some(&module.compiler_options_key),
+    )
+    .into_iter()
+    .next()??;
+  let code_url = language_server
+    .resolver
+    .get_scoped_resolver(module.scope.as_deref())
+    .deno_types_to_code_resolution(&types_url)?;
+  import_mapper
+    .check_specifier(&code_url, &module.specifier)
+    .or_else(|| {
+      let (_, package_path) = code_url.path().rsplit_once("/node_modules/")?;
+      let mut segments = package_path.split('/');
+      let name = segments.next()?;
+      if name.starts_with('@') {
+        Some(format!("{name}/{}", segments.next()?))
+      } else {
+        Some(name.to_string())
+      }
+    })
+}
+
+fn rewrite_deno_types_specifiers(
+  value: &mut serde_json::Value,
+  module: &DocumentModule,
+  language_server: &language_server::Inner,
+  import_mapper: &TsResponseImportMapper,
+  cache: &mut HashMap<String, Option<String>>,
+) {
+  match value {
+    serde_json::Value::Object(map) => {
+      for (key, item) in map.iter_mut() {
+        let serde_json::Value::String(text) = item else {
+          rewrite_deno_types_specifiers(
+            item,
+            module,
+            language_server,
+            import_mapper,
+            cache,
+          );
+          continue;
+        };
+        if !matches!(
+          key.as_str(),
+          "description" | "newText" | "detail" | "title"
+        ) {
+          continue;
+        }
+        let Some(types_specifier) = text
+          .split(['"', '\''])
+          .find(|part| part.starts_with("@types/"))
+          .map(|part| part.to_string())
+        else {
+          continue;
+        };
+        let code_specifier = cache
+          .entry(types_specifier.clone())
+          .or_insert_with(|| {
+            deno_types_code_specifier(
+              module,
+              language_server,
+              import_mapper,
+              &types_specifier,
+            )
+          })
+          .clone();
+        let Some(code_specifier) = code_specifier else {
+          continue;
+        };
+        *text = text.replacen(&types_specifier, &code_specifier, 1);
+        if key == "newText" && text.trim_start().starts_with("import ") {
+          *text = format!("// @ts-types=\"{types_specifier}\"\n{text}");
+        }
+      }
+    }
+    serde_json::Value::Array(items) => {
+      for item in items {
+        rewrite_deno_types_specifiers(
+          item,
+          module,
+          language_server,
+          import_mapper,
+          cache,
+        );
+      }
+    }
+    _ => {}
+  }
 }
 
 /// Prepend the whitespace characters found at the start of line_content to content.
