@@ -635,6 +635,7 @@ fn open_with(
 mod tests {
   use std::io::BufRead;
   use std::io::BufReader;
+  use std::os::fd::AsFd;
   use std::os::fd::AsRawFd;
   use std::os::unix::net::UnixStream;
   use std::sync::mpsc;
@@ -642,36 +643,33 @@ mod tests {
   use super::*;
 
   /// Sends `line` (plus `\n`) with `fds` attached as `SCM_RIGHTS`.
-  fn send_with_fds(sock: &UnixStream, line: &str, fds: &[i32]) {
+  fn send_with_fds(
+    sock: &UnixStream,
+    line: &str,
+    fds: &[std::os::fd::BorrowedFd<'_>],
+  ) {
+    use std::mem::MaybeUninit;
+
+    use rustix::net::SendAncillaryBuffer;
+    use rustix::net::SendAncillaryMessage;
+    use rustix::net::SendFlags;
+    use rustix::net::sendmsg;
+
     let mut data = line.as_bytes().to_vec();
     data.push(b'\n');
-    let mut iov = libc::iovec {
-      iov_base: data.as_mut_ptr() as *mut libc::c_void,
-      iov_len: data.len(),
-    };
-    let mut control = [0u64; 16];
-    // SAFETY: a msghdr over stack buffers, filled through the CMSG macros
-    let res = unsafe {
-      let mut msg: libc::msghdr = std::mem::zeroed();
-      msg.msg_iov = &mut iov;
-      msg.msg_iovlen = 1;
-      if !fds.is_empty() {
-        let size = std::mem::size_of_val(fds) as u32;
-        msg.msg_control = control.as_mut_ptr() as *mut libc::c_void;
-        msg.msg_controllen = libc::CMSG_SPACE(size) as _;
-        let cmsg = libc::CMSG_FIRSTHDR(&msg);
-        (*cmsg).cmsg_level = libc::SOL_SOCKET;
-        (*cmsg).cmsg_type = libc::SCM_RIGHTS;
-        (*cmsg).cmsg_len = libc::CMSG_LEN(size) as _;
-        std::ptr::copy_nonoverlapping(
-          fds.as_ptr(),
-          libc::CMSG_DATA(cmsg) as *mut i32,
-          fds.len(),
-        );
-      }
-      libc::sendmsg(sock.as_raw_fd(), &msg, 0)
-    };
-    assert!(res >= 0, "{}", std::io::Error::last_os_error());
+    let mut space =
+      [MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(64))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    if !fds.is_empty() {
+      assert!(control.push(SendAncillaryMessage::ScmRights(fds)));
+    }
+    sendmsg(
+      sock,
+      &[std::io::IoSlice::new(&data)],
+      &mut control,
+      SendFlags::empty(),
+    )
+    .unwrap();
   }
 
   /// A fake broker on the other end of a socket pair: `answer` gets each
@@ -694,7 +692,7 @@ mod tests {
         let _ = tx.send(line.clone());
         let request: serde_json::Value = serde_json::from_str(&line).unwrap();
         let (response, files) = answer(&request);
-        let fds: Vec<i32> = files.iter().map(|f| f.as_raw_fd()).collect();
+        let fds: Vec<_> = files.iter().map(|f| f.as_fd()).collect();
         send_with_fds(&theirs, &response, &fds);
       }
     });
@@ -1134,6 +1132,18 @@ mod tests {
       )
     });
     assert!(broker.open(&file, &read_only()).is_err());
+
+    // More descriptors than one receive makes room for (MSG_CTRUNC).
+    let file5 = file.clone();
+    let broker = v2_broker(move |req| {
+      let id = req["id"].as_u64().unwrap();
+      (
+        format!(r#"{{"id":{id},"result":"allow","fd":true}}"#),
+        (0..64).map(|_| open_nofollow(&file5)).collect(),
+      )
+    });
+    let err = broker.open(&file, &read_only()).unwrap_err();
+    assert!(err.to_string().contains("too many descriptors"), "{err}");
 
     // A descriptor without "fd":true.
     let file4 = file.clone();

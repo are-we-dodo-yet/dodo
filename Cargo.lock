@@ -3497,6 +3497,7 @@ dependencies = [
  "once_cell",
  "parking_lot",
  "proptest",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
  "sys_traits",

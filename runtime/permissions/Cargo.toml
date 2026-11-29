@@ -42,6 +42,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
 proptest = { workspace = true }
