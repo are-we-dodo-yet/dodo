@@ -1549,7 +1549,19 @@ impl DocumentModules {
         return Some(module);
       }
     }
-    self.modules_unscoped.get(document)
+    if let Some(module) = self.modules_unscoped.get(document) {
+      return Some(module);
+    }
+    if document.uri().as_str().starts_with("deno:") {
+      let specifier = self.infer_specifier(document)?;
+      let key = self
+        .compiler_options_resolver
+        .entry_for_specifier(&specifier)
+        .0
+        .clone();
+      return self.module_inner(document, Some(&specifier), None, Some(&key));
+    }
+    None
   }
 
   pub fn workspace_file_modules_by_scope(

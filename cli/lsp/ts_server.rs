@@ -87,11 +87,23 @@ impl TsServer {
     module: &DocumentModule,
     range: lsp::Range,
     context: &lsp::CodeActionContext,
+    client_provides_organize_imports: bool,
   ) -> Result<Option<lsp::CodeActionResponse>, AnyError> {
-    self
+    let mut actions = self
       .0
       .provide_code_actions(module, range, context.clone())
-      .await
+      .await?;
+    if client_provides_organize_imports
+      && let Some(actions) = &mut actions
+    {
+      actions.retain(|action| match action {
+        lsp::CodeActionOrCommand::CodeAction(action) => {
+          action.kind != Some(lsp::CodeActionKind::SOURCE_ORGANIZE_IMPORTS)
+        }
+        lsp::CodeActionOrCommand::Command(_) => true,
+      });
+    }
+    Ok(actions)
   }
 
   pub async fn provide_document_highlights(

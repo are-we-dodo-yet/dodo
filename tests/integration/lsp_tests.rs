@@ -2030,7 +2030,7 @@ fn lsp_hover_asset() {
       "textDocument": {
         "uri": "deno:/asset/lib.es2015.symbol.wellknown.d.ts"
       },
-      "position": { "line": 111, "character": 13 }
+      "position": { "line": 109, "character": 13 }
     }),
   );
   assert_eq!(
@@ -2038,15 +2038,12 @@ fn lsp_hover_asset() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\ninterface Date\n```\nEnables basic storage and retrieval of dates and times.",
+        "value": "```typescript\ninterface Date\n```\nEnables basic storage and retrieval of dates and times.",
       },
-      // TODO(nayeemrmn): The position returned by tsgo is wrong. Seems to be
-      // reading `declare var Date` instead of `interface Date` in a different
-      // lib asset.
-      "range": (json!({
-          "start": { "line": 111, "character": 12, },
-          "end": { "line": 111, "character": 16, }
-        })),
+      "range": {
+        "start": { "line": 109, "character": 10, },
+        "end": { "line": 109, "character": 14, }
+      },
     }),
   );
   client.shutdown();
@@ -4808,7 +4805,8 @@ fn lsp_code_lens_references() {
       },
       "data": {
         "uri": "file:///a/file.ts",
-        "source": "references"
+        "kind": "references",
+        "position": 6
       }
     }),
   );
@@ -4847,7 +4845,8 @@ fn lsp_code_lens_references() {
       },
       "data": {
         "uri": "file:///a/file.ts",
-        "source": "references"
+        "kind": "references",
+        "position": 126
       }
     }),
   );
@@ -4875,7 +4874,8 @@ fn lsp_code_lens_references() {
       },
       "data": {
         "uri": "file:///a/file.ts",
-        "source": "references"
+        "kind": "references",
+        "position": 139
       }
     }),
   );
@@ -5095,7 +5095,8 @@ fn lsp_code_lens_implementations() {
       },
       "data": {
         "uri": "file:///a/file.ts",
-        "source": "implementations"
+        "kind": "implementations",
+        "position": 10
       }
     }),
   );
@@ -5132,7 +5133,8 @@ fn lsp_code_lens_implementations() {
       },
       "data": {
         "uri": "file:///a/file.ts",
-        "source": "implementations"
+        "kind": "implementations",
+        "position": 100
       }
     }),
   );
@@ -5500,16 +5502,7 @@ fn lsp_code_lens_non_doc_nav_tree() {
   assert!(res.len() > 50);
   client.write_request_with_res_as::<lsp::CodeLens>(
     "codeLens/resolve",
-    json!({
-      "range": {
-        "start": { "line": 416, "character": 12 },
-        "end": { "line": 416, "character": 19 }
-      },
-      "data": {
-        "uri": "deno:/asset/lib.deno.shared_globals.d.ts",
-        "source": "references"
-      }
-    }),
+    json!(res[0]),
   );
   client.shutdown();
 }
@@ -8377,7 +8370,7 @@ fn lsp_code_actions_imports_dts() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"./decl\"",
+      "title": "Add import from \"./decl.d.ts\"",
       "kind": "quickfix",
       "diagnostics": [{
         "range": {
@@ -9198,7 +9191,7 @@ console.log(a, b, c);
       json!([
         {
           "title": "Organize Imports",
-          "kind": "source.organizeImports.ts",
+          "kind": "source.organizeImports",
           "edit": {
             "changes": {
               file.uri().as_str(): [
@@ -14147,7 +14140,7 @@ fn lsp_non_normalized_uri_diagnostics_and_completions() {
       // Spec-compliant language clients must deal with that. See:
       // https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#uri
       "data": (json!({
-          "tsGo": {
+          "tsrs": {
             "uri": "file:///foo:bar/file.ts",
             "data": {
               "fileName": "/foo:bar/file.ts",
@@ -18420,6 +18413,10 @@ fn lsp_deno_json_scopes_node_modules_dir() {
   assert_eq!(
     res,
     json!([{
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 28 },
+      },
       "targetUri": url_to_uri(&canon_temp_dir.join("project1/node_modules/.deno/@denotest+add@1.0.0/node_modules/@denotest/add/index.d.ts").unwrap()).unwrap(),
       "targetRange": {
         "start": { "line": 0, "character": 0 },
@@ -18453,6 +18450,10 @@ fn lsp_deno_json_scopes_node_modules_dir() {
   assert_eq!(
     res,
     json!([{
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 28 },
+      },
       "targetUri": url_to_uri(&canon_temp_dir.join("project2/node_modules/.deno/%40denotest%2Badd%401.0.0/node_modules/%40denotest/add/index.d.ts").unwrap()).unwrap(),
       "targetRange": {
         "start": { "line": 0, "character": 0 },
@@ -18487,6 +18488,10 @@ fn lsp_deno_json_scopes_node_modules_dir() {
   assert_eq!(
     res,
     json!([{
+      "originSelectionRange": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 28 },
+      },
       "targetUri": url_to_uri(&canon_temp_dir.join("project2/project3/node_modules/.deno/%40denotest%2Badd%401.0.0/node_modules/%40denotest/add/index.d.ts").unwrap()).unwrap(),
       "targetRange": {
         "start": { "line": 0, "character": 0 },
