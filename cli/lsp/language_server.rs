@@ -83,6 +83,7 @@ use super::lsp_custom::TaskDefinition;
 use super::npm::CliNpmSearchApi;
 use super::parent_process_checker;
 use super::performance::Performance;
+use super::refactor;
 use super::registries::ModuleRegistry;
 use super::resolver::ImportMapHover;
 use super::resolver::LspResolver;
@@ -2430,6 +2431,23 @@ impl Inner {
         _ => super::analysis::fix_import_specifiers(action, &module, self),
       })
       .collect::<Vec<_>>();
+    let ts_actions = {
+      let is_disabled = |action: &CodeActionOrCommand| matches!(action, CodeActionOrCommand::CodeAction(action) if action.disabled.is_some());
+      let is_common = |action: &CodeActionOrCommand| {
+        let CodeActionOrCommand::CodeAction(action) = action else {
+          return false;
+        };
+        let kind = action.kind.as_ref().map(|k| k.as_str()).unwrap_or_default();
+        kind.starts_with(refactor::EXTRACT_CONSTANT.kind.as_str())
+          || kind.starts_with(refactor::EXTRACT_FUNCTION.kind.as_str())
+      };
+      let (disabled, mut available): (Vec<_>, Vec<_>) =
+        ts_actions.into_iter().partition(is_disabled);
+      let (common, uncommon): (Vec<_>, Vec<_>) =
+        disabled.into_iter().partition(is_common);
+      available.extend(common.into_iter().chain(uncommon).take(5));
+      available
+    };
 
     let code_action_disabled_capable =
       self.config.code_action_disabled_capable();
