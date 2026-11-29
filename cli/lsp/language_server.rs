@@ -2415,8 +2415,18 @@ impl Inner {
         }
       })?
       .unwrap_or_default();
-    let ts_actions =
-      super::analysis::fix_import_specifiers(ts_actions, &module, self);
+    let ts_actions = ts_actions
+      .into_iter()
+      .map(|action| match &action {
+        CodeActionOrCommand::CodeAction(code_action)
+          if code_action.kind
+            == Some(CodeActionKind::SOURCE_ORGANIZE_IMPORTS) =>
+        {
+          action
+        }
+        _ => super::analysis::fix_import_specifiers(action, &module, self),
+      })
+      .collect::<Vec<_>>();
 
     let code_action_disabled_capable =
       self.config.code_action_disabled_capable();
