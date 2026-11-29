@@ -534,6 +534,21 @@ pub static TEXT_IMPORT_SOURCE: &str =
 pub static CSS_IMPORT_SOURCE: &str =
   "const sheet: CSSStyleSheet;\nexport default sheet;\n";
 
+pub fn append_raw_import_fragment(
+  specifier: &str,
+  type_attribute: &str,
+) -> Option<String> {
+  if !matches!(type_attribute, "bytes" | "text" | "css") {
+    return None;
+  }
+  let key = format!("denoRawImport={type_attribute}.ts");
+  Some(match specifier.split_once('#') {
+    None => format!("{specifier}#{key}"),
+    Some((_, fragment)) if fragment.contains(&key) => specifier.to_string(),
+    Some(_) => format!("{specifier}&{key}"),
+  })
+}
+
 pub fn load_raw_import_source(specifier: &Url) -> Option<&'static str> {
   let raw_import = get_specifier_raw_import(specifier)?;
   let source = match raw_import {

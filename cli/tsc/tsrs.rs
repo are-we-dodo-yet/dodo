@@ -113,6 +113,9 @@ impl State {
           query.hash(&mut hasher);
           path.push_str(&format!("_{:x}", hasher.finish()));
         }
+        if let Some(fragment) = url.fragment() {
+          path.push_str(&format!("${fragment}"));
+        }
         path
       }
       Err(_) => format!("{REMOTE_ROOT}other/{specifier}"),
@@ -174,6 +177,7 @@ impl State {
     module_name: &str,
     containing_file: &str,
     is_cjs: bool,
+    type_attribute: Option<&str>,
   ) -> Option<P<ResolvedModule>> {
     let referrer_specifier = self.specifier_for_path(containing_file)?;
     let mut remapped = self.remapped.lock().unwrap();
@@ -198,10 +202,17 @@ impl State {
     )
     .ok()?;
     drop(remapped);
-    let extension = extension?;
     if specifier == super::MISSING_DEPENDENCY_SPECIFIER {
       return None;
     }
+    let (specifier, extension) =
+      match type_attribute.and_then(|type_attribute| {
+        super::append_raw_import_fragment(&specifier, type_attribute)
+      }) {
+        Some(specifier) => (specifier, Some(".ts")),
+        None => (specifier, extension),
+      };
+    let extension = extension?;
     let path = self.path_for_specifier(&specifier, Some(extension));
     let path = if path.contains("/node_modules/") {
       sibling_declaration_path(&path).unwrap_or(path)
@@ -368,10 +379,28 @@ impl Resolver for GraphResolver {
     resolution_mode: tsrs_core::ResolutionMode,
     redirected_reference: Option<&dyn ResolvedProjectReference>,
   ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
+    self.resolve_module_name_with_type_attribute(
+      module_name,
+      None,
+      containing_file,
+      resolution_mode,
+      redirected_reference,
+    )
+  }
+
+  fn resolve_module_name_with_type_attribute(
+    &self,
+    module_name: &str,
+    type_attribute: Option<&str>,
+    containing_file: &str,
+    resolution_mode: tsrs_core::ResolutionMode,
+    redirected_reference: Option<&dyn ResolvedProjectReference>,
+  ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
     if let Some(resolved) = self.state.resolve(
       module_name,
       containing_file,
       resolution_mode == ModuleKind::COMMON_JS,
+      type_attribute,
     ) {
       return Ok((resolved, Vec::new()));
     }
