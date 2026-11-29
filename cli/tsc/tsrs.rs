@@ -420,6 +420,10 @@ impl Resolver for GraphResolver {
     self.fallback.get_resolution_data()
   }
 
+  fn resolve_lib_reference(&self, lib_name: &str) -> Option<String> {
+    crate::lsp::tsrs::deno_lib_reference_path(lib_name)
+  }
+
   fn get_implied_node_format(
     &self,
     file_name: &str,
@@ -563,7 +567,12 @@ fn exec_inner(
       fallback: Box::new(tsrs_module::new_resolver(options)),
     })
   }));
+  let parse_start = std::time::Instant::now();
   let program = tsrs_compiler::new_program(options);
+  let parse_time = parse_start.elapsed();
+  let bind_start = std::time::Instant::now();
+  program.bind_source_files();
+  let bind_time = bind_start.elapsed();
   let ctx = Context::background();
 
   let local_only = request.check_mode == TypeCheckMode::Local;
@@ -576,6 +585,7 @@ fn exec_inner(
       .collect::<Vec<_>>()
   });
 
+  let check_start = std::time::Instant::now();
   let mut diagnostics = config_diagnostics;
   match &check_files {
     Some(files) => {
@@ -599,16 +609,21 @@ fn exec_inner(
   if isolated_declarations {
     diagnostics.extend(program.get_declaration_diagnostics(&ctx, None));
   }
+  let check_time = check_start.elapsed();
 
+  let emit_start = std::time::Instant::now();
   let emitted_files: Mutex<BTreeMap<String, String>> = Default::default();
   if request.capture_emitted_files {
     let write_file = |path: &str,
                       text: &str,
                       _: &mut tsrs_compiler::WriteFileData|
      -> Result<(), String> {
-      let name = state
-        .specifier_for_path(path)
-        .unwrap_or_else(|| path.to_string());
+      let name = state.specifier_for_path(path).unwrap_or_else(|| {
+        match deno_path_util::url_from_file_path(Path::new(path)) {
+          Ok(url) => url.to_string(),
+          Err(_) => path.to_string(),
+        }
+      });
       emitted_files.lock().unwrap().insert(name, text.to_string());
       Ok(())
     };
@@ -620,6 +635,7 @@ fn exec_inner(
       },
     );
   }
+  let emit_time = emit_start.elapsed();
 
   let remapped = state.remapped.lock().unwrap();
   let file_name_for_path = |path: &str| -> String {
@@ -665,10 +681,25 @@ fn exec_inner(
   Response {
     diagnostics: Diagnostics::from(diagnostics),
     ambient_modules,
-    stats: Stats(vec![(
-      "Files".to_string(),
-      program.source_files().len() as u32,
-    )]),
+    stats: Stats(vec![
+      ("Files".to_string(), program.source_files().len() as u32),
+      ("Lines".to_string(), program.line_count() as u32),
+      ("Identifiers".to_string(), program.identifier_count() as u32),
+      ("Symbols".to_string(), program.symbol_count() as u32),
+      ("Types".to_string(), program.type_count() as u32),
+      (
+        "Instantiations".to_string(),
+        program.instantiation_count() as u32,
+      ),
+      ("Parse time".to_string(), parse_time.as_millis() as u32),
+      ("Bind time".to_string(), bind_time.as_millis() as u32),
+      ("Check time".to_string(), check_time.as_millis() as u32),
+      ("Emit time".to_string(), emit_time.as_millis() as u32),
+      (
+        "Total TS time".to_string(),
+        (parse_time + bind_time + check_time + emit_time).as_millis() as u32,
+      ),
+    ]),
     emitted_files: emitted_files.into_inner().unwrap(),
   }
 }
