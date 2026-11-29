@@ -7065,7 +7065,7 @@ fn lsp_jsr_auto_import_completion() {
         "description": "jsr:@denotest/add@1"
       },
       "kind": 3,
-      "detail": "Add import from \"jsr:@denotest/add@1\"",
+      "detail": "Add import from \"jsr:@denotest/add@1\"\n\nfunction add(a: number, b: number): number",
       "sortText": "16",
       "additionalTextEdits": [
         {
@@ -7136,7 +7136,7 @@ fn lsp_jsr_auto_import_completion_import_map() {
       "labelDetails": { "description": "add" },
       "kind": 3,
       "detail": "Add import from \"add\"\n\nfunction add(a: number, b: number): number",
-      "sortText": "\u{ffff}16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -7204,7 +7204,11 @@ fn lsp_jsr_auto_import_completion_import_map_sub_path() {
         "description": "@std/path/posix/normalize"
       },
       "kind": 3,
-      "detail": "Add import from \"@std/path/posix/normalize\"",
+      "detail": "Add import from \"@std/path/posix/normalize\"\n\nfunction normalize(path: string): string",
+      "documentation": {
+        "kind": "markdown",
+        "value": "Normalize the `path`, resolving `'..'` and `'.'` segments.\nNote that resolving these segments does not necessarily mean that all will be eliminated.\nA `'..'` at the top-level will be preserved, and an empty path is canonically `'.'`.\n\n*@param* `path` — to be normalized",
+      },
       "sortText": "16",
       "additionalTextEdits": [
         {
@@ -7273,7 +7277,7 @@ fn lsp_jsr_auto_import_completion_workspace_member() {
         "labelDetails": { "description": "@org/package" },
         "kind": 6,
         "detail": "Add import from \"@org/package\"\n\nconst someValue: 1",
-        "sortText": "\u{ffff}16_0",
+        "sortText": "16",
         "additionalTextEdits": [
           {
             "range": {
@@ -7339,7 +7343,7 @@ fn lsp_jsr_auto_import_completion_patch() {
         "labelDetails": { "description": "@org/package" },
         "kind": 6,
         "detail": "Add import from \"@org/package\"\n\nconst someValue: 1",
-        "sortText": "\u{ffff}16_0",
+        "sortText": "16",
         "additionalTextEdits": [
           {
             "range": {
@@ -9665,9 +9669,9 @@ fn lsp_completions_auto_import() {
       "detail": "Add import from \"./🦕.ts\"\n\nfunction add(a: number, b: number): number",
       "documentation": {
         "kind": "markdown",
-        "value": "\n\n*@example*\n```ts\nconst result = add(1, 2);\nconsole.log(result); // 3\n```\n\n\n*@param* `a` - The first number\n\n\n*@param* `b` - The second number\n"
+        "value": "\n\n*@example*\n```ts\nconst result = add(1, 2);\nconsole.log(result); // 3\n```\n\n\n*@param* `a` - The first number\n\n*@param* `b` - The second number"
       },
-      "sortText": "￿16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -9787,7 +9791,7 @@ fn lsp_npm_completions_auto_import_and_quick_fix_no_import_map() {
       },
       "kind": 3,
       "detail": "Add import from \"npm:@denotest/types-exports-subpaths@1/client\"\n\nfunction getClient(): 5",
-      "sortText": "￿16_1",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -9895,7 +9899,7 @@ fn lsp_npm_completions_auto_import_and_quick_fix_no_import_map() {
         "description": "npm:chalk@5.0",
       },
       "kind": 6,
-      "sortText": "￿16_1",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -10030,9 +10034,9 @@ fn lsp_npm_auto_import_and_quick_fix_byonm() {
       "detail": "Add import from \"cowsay\"\n\nfunction think(options: IOptions): string",
       "documentation": {
         "kind": "markdown",
-        "value": "\n\n*@param* `options` — ## Face :\nEither choose a mode (set the value as true) **_or_**\nset your own defined eyes and tongue to `e` and `T`.\n- ### `e` : eyes\n- ### `T` : tongue\n\n## Cow :\nEither specify a cow name (e.g. \"fox\") **_or_**\nset the value of `r` to true which selects a random cow.\n- ### `r` : random selection\n- ### `f` : cow name - from `cows` folder\n\n## Modes :\nModes are just ready-to-use faces, here's their list:\n- #### `b` : borg\n- #### `d` : dead      \n- #### `g` : greedy\n- #### `p` : paranoia\n- #### `s` : stoned\n- #### `t` : tired\n- #### `w` : youthful\n- #### `y` : wired\n\n\n*@example*\n```\n// custom cow and face\ncowsay.think({\n    text: 'Hello world!',\n    e: '^^', // eyes\n    T: 'U ', // tongue\n    f: 'USA' // name of the cow from `cows` folder\n})\n\n// using a random cow\ncowsay.think({\n    text: 'Hello world!',\n    e: 'xx', // eyes\n    r: true, // random mode - use a random cow.\n})\n\n// using a mode\ncowsay.think({\n    text: 'Hello world!',\n    y: true, // using y mode - youthful mode\n})\n```\n",
+        "value": "\n\n*@param* `options` — ## Face :\nEither choose a mode (set the value as true) **_or_**\nset your own defined eyes and tongue to `e` and `T`.\n- ### `e` : eyes\n- ### `T` : tongue\n\n## Cow :\nEither specify a cow name (e.g. \"fox\") **_or_**\nset the value of `r` to true which selects a random cow.\n- ### `r` : random selection\n- ### `f` : cow name - from `cows` folder\n\n## Modes :\nModes are just ready-to-use faces, here's their list:\n- #### `b` : borg\n- #### `d` : dead      \n- #### `g` : greedy\n- #### `p` : paranoia\n- #### `s` : stoned\n- #### `t` : tired\n- #### `w` : youthful\n- #### `y` : wired\n\n*@example*\n```\n// custom cow and face\ncowsay.think({\n    text: 'Hello world!',\n    e: '^^', // eyes\n    T: 'U ', // tongue\n    f: 'USA' // name of the cow from `cows` folder\n})\n\n// using a random cow\ncowsay.think({\n    text: 'Hello world!',\n    e: 'xx', // eyes\n    r: true, // random mode - use a random cow.\n})\n\n// using a mode\ncowsay.think({\n    text: 'Hello world!',\n    y: true, // using y mode - youthful mode\n})\n```\n",
       },
-      "sortText": "￿16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -10142,7 +10146,7 @@ fn lsp_npm_auto_import_and_quick_fix_byonm() {
       },
       "kind": 3,
       "detail": "Update import from \"cowsay\"\n\nfunction think(options: IOptions): string",
-      "sortText": "￿16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -10235,7 +10239,7 @@ fn lsp_npm_auto_import_with_deno_types() {
         "kind": "markdown",
         "value": "Compresses input string producing an instance of a ASCII UTF-16 string,\nwhich represents the original string encoded in Base64.\nThe result can be safely transported outside the browser with a\nguarantee that none of the characters produced need to be URL-encoded.\n\n*@param* `uncompressed` — A string which should be compressed.\n",
       },
-      "sortText": "￿16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -10269,7 +10273,7 @@ fn lsp_npm_auto_import_with_deno_types() {
       },
       "kind": 3,
       "detail": "Add import from \"react\"\n\nfunction React.createRef<T>(): React.RefObject<T>",
-      "sortText": "￿16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -10707,8 +10711,8 @@ fn lsp_npm_managed_import_map_no_duplicate_completions() {
         "label": "ColorInfo",
         "labelDetails": { "description": "chalk" },
         "kind": 7,
-        "detail": "Update import from \"chalk\"\n\n(alias) type ColorInfo = false | ColorSupport\nexport ColorInfo",
-        "sortText": "\u{ffff}16_0",
+        "detail": "Update import from \"chalk\"",
+        "sortText": "16",
         "additionalTextEdits": [
           {
             "range": {
@@ -10959,7 +10963,7 @@ fn lsp_completions_auto_import_and_quick_fix_with_import_map() {
       },
       "kind": 3,
       "detail": "Add import from \"types-exports-subpaths/client\"\n\nfunction getClient(): 5",
-      "sortText": "￿16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -11074,7 +11078,7 @@ fn lsp_completions_auto_import_and_quick_fix_with_import_map() {
         "description": "chalk",
       },
       "kind": 6,
-      "sortText": "￿16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -11189,7 +11193,7 @@ fn lsp_completions_auto_import_and_quick_fix_with_import_map() {
         "description": "print_hello",
       },
       "kind": 3,
-      "sortText": "￿16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -11238,7 +11242,7 @@ fn lsp_completions_auto_import_and_quick_fix_with_import_map() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"print_hello\"",
+      "title": "Add import from \"../../$deno/remote/http/localhost_4545/subdir/print_hello.ts\"",
       "kind": "quickfix",
       "diagnostics": [
         {
@@ -11301,7 +11305,7 @@ fn lsp_completions_auto_import_and_quick_fix_with_import_map() {
       },
       "kind": 3,
       "detail": "Add import from \"nested/entry-b\"\n\nfunction entryB(): \"b\"",
-      "sortText": "￿16_0",
+      "sortText": "16",
       "additionalTextEdits": [
         {
           "range": {
@@ -11372,20 +11376,16 @@ foo();
       },
       "kind": 3,
       "detail": "function getFoo(): string",
-      "sortText": "￿11_0",
+      "sortText": "11",
       "filterText": "import { getFoo$1 } from \"$globals\";",
       "insertText": "import { getFoo$1 } from \"$globals\";",
       "insertTextFormat": 2,
       "textEdit": {
+        "range": {
+          "start": { "line": 1, "character": 0 },
+          "end": { "line": 1, "character": 10 },
+        },
         "newText": "import { getFoo$1 } from \"$globals\";",
-        "insert": {
-          "start": { "line": 1, "character": 0 },
-          "end": { "line": 1, "character": 10 },
-        },
-        "replace": {
-          "start": { "line": 1, "character": 0 },
-          "end": { "line": 1, "character": 10 },
-        },
       }
     })
   );
@@ -11438,7 +11438,7 @@ fn lsp_auto_import_local_dir_import_map_alias() {
         "description": "@app/islands/components/Button.tsx"
       },
       "kind": 3,
-      "detail": "Add import from \"@app/islands/components/Button.tsx\"",
+      "detail": "Add import from \"@app/islands/components/Button.tsx\"\n\nfunction Button(): string",
       "sortText": "16",
       "additionalTextEdits": [
         {
@@ -11496,7 +11496,7 @@ fn lsp_auto_import_import_map_prefer_relative() {
         "labelDetails": { "description": "./other.ts" },
         "kind": 6,
         "detail": "Add import from \"./other.ts\"\n\nconst someValue: 1",
-        "sortText": "\u{ffff}16_0",
+        "sortText": "16",
         "additionalTextEdits": [
           {
             "range": {
@@ -11549,7 +11549,7 @@ fn lsp_auto_import_same_dir_import_map_alias() {
         "labelDetails": { "description": "$src/b.ts" },
         "kind": 6,
         "detail": "Add import from \"$src/b.ts\"\n\nconst b: 1",
-        "sortText": "\u{ffff}16_0",
+        "sortText": "16",
         "additionalTextEdits": [
           {
             "range": {
@@ -12479,7 +12479,7 @@ fn lsp_auto_imports_remote_dts() {
         "description": "http://localhost:4545/subdir/imports_declaration/interface.d.ts"
       },
       "kind": 8,
-      "detail": "Add import from \"http://localhost:4545/subdir/imports_declaration/interface.d.ts\"",
+      "detail": "Add import from \"http://localhost:4545/subdir/imports_declaration/interface.d.ts\"\n\ninterface SomeInterface",
       "sortText": "16",
       "additionalTextEdits": [
         {
@@ -21942,7 +21942,7 @@ fn do_not_auto_import_from_definitely_typed() {
           },
           "kind": 3,
           "detail": "Update import from \"@denotest/index-export-no-types\"\n\nfunction foo(a: number, b: number): number",
-          "sortText": "\u{ffff}16_0",
+          "sortText": "16",
           "additionalTextEdits": [
             {
               "range": {

@@ -483,8 +483,10 @@ fn exec_inner(
     &request.config.0,
   );
   compiler_options.insert("module".to_string(), serde_json::json!("nodenext"));
-  compiler_options
-    .insert("moduleResolution".to_string(), serde_json::json!("nodenext"));
+  compiler_options.insert(
+    "moduleResolution".to_string(),
+    serde_json::json!("nodenext"),
+  );
   let types_root = types_root_for(&request.config.0);
   compiler_options
     .insert("typeRoots".to_string(), serde_json::json!([types_root]));
