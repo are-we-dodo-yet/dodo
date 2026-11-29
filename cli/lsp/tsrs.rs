@@ -121,8 +121,38 @@ pub enum ChangeKind {
   Closed,
 }
 
+pub const STOCK_LIBS_ROOT: &str = "/$deno/stdlib";
+const STOCK_LIBS_DIR: &str = "/$deno/stdlib/";
+
+fn is_deno_stock_lib(name: &str) -> bool {
+  (name.starts_with("lib.dom.") || name.starts_with("lib.webworker."))
+    && crate::tsc::LAZILY_LOADED_STATIC_ASSETS.contains_key(name)
+}
+
+pub fn stock_lib_exists(path: &str) -> bool {
+  let Some(name) = path.strip_prefix(STOCK_LIBS_DIR) else {
+    return false;
+  };
+  is_deno_stock_lib(name)
+    || tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())
+      .file_exists(&format!("{BUNDLED_LIB_PREFIX}{name}"))
+}
+
+pub fn stock_lib_text(path: &str) -> Option<String> {
+  let name = path.strip_prefix(STOCK_LIBS_DIR)?;
+  if is_deno_stock_lib(name) {
+    let asset = crate::tsc::LAZILY_LOADED_STATIC_ASSETS.get(name)?;
+    return Some(asset.source.as_str().to_string());
+  }
+  tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())
+    .read_file(&format!("{BUNDLED_LIB_PREFIX}{name}"))
+}
+
 pub fn bundled_lib_text(name: &str) -> Option<&'static str> {
-  if name.starts_with("lib.deno.") {
+  if name.starts_with("lib.deno.")
+    || name.starts_with("lib.dom.")
+    || name.starts_with("lib.webworker.")
+  {
     return None;
   }
   let text = tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())
@@ -162,6 +192,9 @@ pub fn read_virtual_types(path: &str) -> Option<String> {
       .filter(|lib| *lib != "none")
       .collect::<Vec<_>>();
     return Some(types_index_text(&libs));
+  }
+  if let Some(text) = stock_lib_text(path) {
+    return Some(text);
   }
   types_lib_text(path)
 }
@@ -242,7 +275,9 @@ pub fn lib_has_dom(compiler_options: &serde_json::Value) -> bool {
 
 impl Shared {
   fn deno_uri_for_path(&self, path: &str) -> Option<String> {
-    let url = if let Some(name) = path.strip_prefix("/$deno/types/deno/") {
+    let url = if let Some(name) = path.strip_prefix(STOCK_LIBS_DIR) {
+      Url::parse(&format!("{ASSET_PREFIX}{name}")).ok()?
+    } else if let Some(name) = path.strip_prefix("/$deno/types/deno/") {
       if name == "index.d.ts" {
         return None;
       }
@@ -313,7 +348,7 @@ impl Shared {
     };
     let path = match url.as_str().strip_prefix(ASSET_PREFIX) {
       Some(name) if !name.starts_with("lib.deno.") => {
-        return Some(format!("{BUNDLED_LIB_PREFIX}{name}"));
+        format!("{STOCK_LIBS_DIR}{name}")
       }
       Some(name) => format!("/$deno/types/deno/{name}"),
       None => self.remote_paths.get(&url)?.clone(),
@@ -488,9 +523,10 @@ impl Shared {
     }
     if let Some(name) = specifier.as_str().strip_prefix(ASSET_PREFIX) {
       if !name.starts_with("lib.deno.") {
-        return Some(lsproto::DocumentUri(format!(
-          "{BUNDLED_LIB_PREFIX}{name}"
-        )));
+        let url =
+          url_from_file_path(Path::new(&format!("{STOCK_LIBS_DIR}{name}")))
+            .ok()?;
+        return Some(lsproto::DocumentUri(url.to_string()));
       }
       let url =
         url_from_file_path(Path::new(&format!("/$deno/types/deno/{name}")))
@@ -910,6 +946,7 @@ impl Shared {
 
   fn virtual_file_exists(&self, path: &str) -> bool {
     path == TYPES_FILE
+      || stock_lib_exists(path)
       || libs_index_key(path).is_some()
       || path.strip_prefix("/$deno/types/deno/").is_some_and(|name| {
         crate::tsc::LAZILY_LOADED_STATIC_ASSETS.contains_key(name)
@@ -1011,6 +1048,7 @@ pub fn is_virtual(path: &str) -> bool {
 pub fn is_virtual_directory(path: &str) -> bool {
   let path = path.trim_end_matches('/');
   path == VIRTUAL_ROOT
+    || path == STOCK_LIBS_ROOT
     || path == TYPES_ROOT
     || path == TYPES_PACKAGE_DIR
     || path.strip_prefix(LIBS_ROOT).is_some_and(|rest| {
@@ -1541,7 +1579,7 @@ fn create_session(
     background_ctx: ctx.clone(),
     options: Arc::new(SessionOptions {
       current_directory: cwd.clone(),
-      default_library_path: tsrs_vfs::bundled::lib_path(),
+      default_library_path: STOCK_LIBS_ROOT.to_string(),
       position_encoding: lsproto::PositionEncodingKind::UTF16,
       ..Default::default()
     }),
