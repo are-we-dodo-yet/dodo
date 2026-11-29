@@ -477,8 +477,8 @@ impl Shared {
       || self.remote_specifiers.contains_key(path)
   }
 
-  fn load_scope_projects(&self, session: &Session, ctx: &Context) {
-    let uris = self
+  fn scope_root_uris(&self) -> Vec<lsproto::DocumentUri> {
+    self
       .scopes
       .read()
       .values()
@@ -487,7 +487,11 @@ impl Shared {
       })
       .filter_map(|path| url_from_file_path(Path::new(path)).ok())
       .map(|url| lsproto::DocumentUri(url.to_string()))
-      .collect::<Vec<_>>();
+      .collect::<Vec<_>>()
+  }
+
+  fn load_scope_projects(&self, session: &Session, ctx: &Context) {
+    let uris = self.scope_root_uris();
     if !uris.is_empty() {
       session
         .get_language_services_for_documents_loading_project_tree(ctx, &uris);
@@ -732,6 +736,7 @@ impl Shared {
       let path = url_to_file_path(specifier).ok()?;
       let mut path = path.to_string_lossy().replace('\\', "/");
       if specifier.fragment().is_none()
+        && media_type != MediaType::Wasm
         && MediaType::from_path(Path::new(&path)) == media_type
       {
         return Some(path);
@@ -739,7 +744,9 @@ impl Shared {
       if let Some(fragment) = specifier.fragment() {
         path.push_str(&format!("${fragment}"));
       }
-      if MediaType::from_path(Path::new(&path)) != media_type {
+      if media_type == MediaType::Wasm
+        || MediaType::from_path(Path::new(&path)) != media_type
+      {
         path.push_str(media_type.as_ts_extension());
       }
       self
@@ -761,7 +768,9 @@ impl Shared {
       query.hash(&mut hasher);
       path.push_str(&format!("_{:x}", hasher.finish()));
     }
-    if MediaType::from_path(Path::new(&path)) != media_type {
+    if media_type == MediaType::Wasm
+      || MediaType::from_path(Path::new(&path)) != media_type
+    {
       path.push_str(media_type.as_ts_extension());
     }
     self
@@ -1205,16 +1214,27 @@ fn user_preferences(
     "javascript": settings.javascript,
   });
   let single_quote = snapshot.config.root_url().and_then(|root| {
+    let data = snapshot.config.tree.data_for_specifier(root)?;
+    match data.fmt_config.options.single_quote {
+      Some(single_quote) => Some(single_quote),
+      None => data.maybe_deno_json().map(|_| false),
+    }
+  });
+  let semi_colons = snapshot.config.root_url().and_then(|root| {
     snapshot
       .config
       .tree
       .fmt_config_for_specifier(root)
       .options
-      .single_quote
+      .semi_colons
   });
   for language in ["typescript", "javascript"] {
     items[language]["preferences"]["importModuleSpecifierEnding"] =
       serde_json::json!("index");
+    if let Some(semi_colons) = semi_colons {
+      items[language]["format"]["semicolons"] =
+        serde_json::json!(if semi_colons { "insert" } else { "remove" });
+    }
     if let Some(single_quote) = single_quote {
       items[language]["preferences"]["quoteStyle"] =
         serde_json::json!(if single_quote { "single" } else { "double" });
@@ -1525,6 +1545,18 @@ impl TsrsServer {
           changed_configs.extend(self.shared.remove_root(&path));
         }
         ChangeKind::Modified => {
+          if let Some(alias) =
+            self.shared.remote_paths.get(&uri_to_url(document.uri()))
+          {
+            changed_configs.push(alias.clone());
+          }
+          if let Some(module) =
+            snapshot.document_modules.primary_module(document)
+            && let Some(alias) =
+              self.shared.remote_paths.get(&*module.specifier)
+          {
+            changed_configs.push(alias.clone());
+          }
           if document.open().is_none() {
             changed_configs.push(path);
           }
@@ -1976,10 +2008,11 @@ impl TsrsServer {
             )
           })
           .collect::<Vec<_>>();
-        let uris = renames
+        let mut uris = renames
           .iter()
           .map(|(old_uri, _)| old_uri.clone())
           .collect::<Vec<_>>();
+        uris.extend(shared.scope_root_uris());
         let services = session
           .get_language_services_for_documents_loading_project_tree(ctx, &uris);
         let mut seen = std::collections::HashSet::new();
