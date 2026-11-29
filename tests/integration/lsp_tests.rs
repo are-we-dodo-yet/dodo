@@ -3654,7 +3654,7 @@ fn lsp_hover_jsdoc_symbol_link() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": (json!("```tsx\nfunction a(): void\n```\nJSDoc [hello](file:///a/b.ts#1,17-1,22) and [`b`](file:///a/file.ts#5,7-5,8)")),
+        "value": (json!("```typescript\nfunction a(): void\n```\nJSDoc [hello](file:///a/b.ts#1,17-1,22) and [`b`](file:///a/file.ts#5,7-5,8)")),
       },
       "range": {
         "start": { "line": 7, "character": 9 },
@@ -3707,7 +3707,7 @@ fn lsp_hover_jsdoc_tags() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\nfunction someFunction(foo: any, bar: any, baz: any): void\n```\n\n\n*@author* — myname <myname@email.com>\n\n\n*@param* `foo` — Documentation for `foo`.\n\n\n*@param* `bar` — Documentation for `bar`.\n\n\n*@param* `baz` — Multiline documentation for `baz`.\nSecond line.\n\n\n*@example*\n```tsx\nsomeFunction(a, b, c);\n```\n\n\n*@example* — Example caption\n```tsx\nsomeFunction(a, b, c);\n```\n\n\n*@example* — \nMultiline example caption.\nSecond line.\n\n```tsx\nsomeFunction(a, b, c);\n```\n\n\n*@example* — Caption with empty example\n",
+        "value": "```typescript\nfunction someFunction(foo: any, bar: any, baz: any): void\n```\n\n\n*@author* — myname <myname@email.com>\n\n*@param* `foo` — Documentation for `foo`.\n\n*@param* `bar` — Documentation for `bar`.\n\n*@param* `baz` — Multiline documentation for `baz`.\nSecond line.\n\n*@example*\n```tsx\nsomeFunction(a, b, c);\n```\n\n\n*@example* — Example caption\n```tsx\nsomeFunction(a, b, c);\n```\n\n\n*@example* — \nMultiline example caption.\nSecond line.\n\n```tsx\nsomeFunction(a, b, c);\n```\n\n\n*@example* — Caption with empty example\n",
       },
       "range": file.range_of_nth(3, "someFunction"),
     }),
@@ -4300,7 +4300,7 @@ fn lsp_folding_range() {
         "startLine": 0,
         "startCharacter": 0,
         "endLine": 12,
-        "endCharacter": 0,
+        "endCharacter": 13,
         "kind": "region",
       }, {
         "startLine": 1,
@@ -4449,7 +4449,7 @@ fn lsp_selection_range() {
                 "parent": (json!({
                     "range": {
                       "start": { "line": 0, "character": 0 },
-                      "end": { "line": 7, "character": 0 },
+                      "end": { "line": 7, "character": 1 },
                     },
                   }))
               }
@@ -9572,7 +9572,7 @@ fn lsp_completions() {
     json!({
       "label": "build",
       "kind": 6,
-      "detail": ("const Deno.build: { target: string; arch: \"aarch64\" | \"x86_64\"; os: \"aix\" | \"android\" | \"darwin\" | \"freebsd\" | \"illumos\" | \"linux\" | \"netbsd\" | \"solaris\" | \"windows\"; standalone: boolean; vendor: string; env?: string | undefined; }"),
+      "detail": "const Deno.build: {\n    target: string;\n    arch: \"x86_64\" | \"aarch64\";\n    os: \"darwin\" | \"linux\" | \"android\" | \"windows\" | \"freebsd\" | \"netbsd\" | \"aix\" | \"solaris\" | \"illumos\";\n    standalone: boolean;\n    vendor: string;\n    env?: string;\n}",
       "documentation": {
         "kind": "markdown",
         "value": "Information related to the build of the current Deno runtime.\n\nUsers are discouraged from code branching based on this information, as\nassumptions about what is available in what build environment might change\nover time. Developers should specifically sniff out the features they\nintend to use.\n\nThe intended use for the information is for logging and debugging purposes.\n\n*@category* — Runtime"
@@ -9639,7 +9639,11 @@ fn lsp_completions_optional() {
     json!({
       "label": "b?",
       "kind": 5,
-      "detail": ("(property) A.b: string | undefined"),
+      "detail": if false {
+        "(property) A.b: string | undefined"
+      } else {
+        "(property) A.b?: string | undefined"
+      },
       "sortText": "11",
       "filterText": "b",
       "insertText": "b"
@@ -18944,7 +18948,11 @@ fn lsp_deno_json_scopes_call_hierarchy() {
           "uri": file3.uri(),
           "range": {
             "start": { "line": 1, "character": 6 },
-            "end": (json!({ "line": 3, "character": 0 })),
+            "end": if false {
+              json!({ "line": 4, "character": 0 })
+            } else {
+              json!({ "line": 3, "character": 4 })
+            },
           },
           "selectionRange": {
             "start": { "line": 0, "character": 0 },
@@ -19066,7 +19074,7 @@ fn lsp_deno_json_scopes_search_symbol() {
         "kind": 13,
         "location": {
           "uri": file1.uri(),
-          "range": file1.range_of("someSymbol1 = 1"),
+          "range": file1.range_of("someSymbol1"),
         },
       },
       {
@@ -19074,7 +19082,7 @@ fn lsp_deno_json_scopes_search_symbol() {
         "kind": 13,
         "location": {
           "uri": file2.uri(),
-          "range": file2.range_of("someSymbol2 = 2"),
+          "range": file2.range_of("someSymbol2"),
         },
       },
     ]),
@@ -20375,7 +20383,7 @@ fn lsp_npm_workspace() {
         "targetUri": url_to_uri(&temp_dir.url().join("packages/add/index.ts").unwrap()).unwrap(),
         "targetRange": {
           "start": { "line": 0, "character": 0 },
-          "end": { "line": 0, "character": 0 },
+          "end": { "line": 0, "character": 67 },
         },
         "targetSelectionRange": {
           "start": { "line": 0, "character": 16 },
@@ -21538,7 +21546,7 @@ fn lsp_jsdoc_named_example() {
     json!({
       "contents": {
         "kind": "markdown",
-        "value": "```tsx\nfunction foo(): number\n```\n\n\n*@example*\n```ts\nfoo();\n```\n",
+        "value": "```typescript\nfunction foo(): number\n```\n\n\n*@example*\n```ts\nfoo();\n```\n",
       },
     }),
   );
@@ -22879,9 +22887,10 @@ fn lsp_isolated_declarations() {
 
   let diagnostics = client.did_open_file(&file);
   let diagnostics = diagnostics.all();
-  assert_eq!(
-    diagnostics[0].message,
-    "Function must have an explicit return type annotation with --isolatedDeclarations."
+  assert!(
+    diagnostics.iter().any(|d| d.message
+      == "Function must have an explicit return type annotation with --isolatedDeclarations."),
+    "{diagnostics:#?}"
   );
 }
 

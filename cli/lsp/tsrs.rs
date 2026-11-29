@@ -576,6 +576,15 @@ impl Shared {
         &mut compiler_options,
         &data.compiler_options.0,
       );
+      if compiler_options
+        .get("isolatedDeclarations")
+        .and_then(|v| v.as_bool())
+        == Some(true)
+      {
+        compiler_options
+          .insert("declaration".to_string(), serde_json::json!(true));
+        compiler_options.remove("allowJs");
+      }
       let types_root = types_root_for(&data.compiler_options.0);
       compiler_options
         .insert("typeRoots".to_string(), serde_json::json!([types_root]));
