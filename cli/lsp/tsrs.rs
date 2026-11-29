@@ -1688,6 +1688,24 @@ fn user_preferences(
       .options
       .semi_colons
   });
+  let fmt_options = snapshot.config.root_url().map(|root| {
+    snapshot
+      .config
+      .tree
+      .fmt_config_for_specifier(root)
+      .options
+      .clone()
+  });
+  items["editor"] = serde_json::json!({
+    "tabSize": fmt_options
+      .as_ref()
+      .and_then(|options| options.indent_width)
+      .unwrap_or(2),
+    "insertSpaces": !fmt_options
+      .as_ref()
+      .and_then(|options| options.use_tabs)
+      .unwrap_or(false),
+  });
   for language in ["typescript", "javascript"] {
     items[language]["preferences"]["importModuleSpecifierEnding"] =
       serde_json::json!("index");
