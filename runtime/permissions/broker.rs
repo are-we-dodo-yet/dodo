@@ -404,15 +404,69 @@ impl PermissionBroker {
 /// decision, so a directory link that pointed into `/dev` or `/proc` when it
 /// was checked could point anywhere by the time of the open. Such a path goes
 /// to the broker, whose descriptor is checked by [`validate_fd`].
+///
+/// The same holds for procfs's magic links, which lead back out of procfs
+/// into the ordinary file system: `/proc/<pid>/cwd/...` and `root/...`,
+/// `/proc/<pid>/fd/N/...` (also as `/dev/fd/N/...`), the same under
+/// `task/<tid>/`, and `map_files/*`. A path that goes *through* one of them
+/// reaches whatever directory lies behind it at the time of the open, where a
+/// link below can be swapped, so it goes to the broker too. The link itself
+/// (`/proc/self/cwd`, `/proc/self/fd/3`, `/dev/fd/3`) stays local: it is this
+/// process's own directory or descriptor, which nobody else can repoint, and
+/// a broker would open its own instead (v1 code such as `Deno.open
+/// ("/dev/fd/0")` relies on it). Plain procfs files (`status`, `maps`,
+/// `cmdline`, `/proc/meminfo`, ...) stay local for the same reason. The
+/// path here is already normalized (no `.` or `..`, as is the path Deno opens
+/// itself), so its components are what the kernel walks.
 #[cfg(unix)]
 fn opens_locally(path: &Path) -> bool {
-  path == Path::new("/dev/tty")
+  if path == Path::new("/dev/tty")
     || path == Path::new("/dev/stdin")
     || path == Path::new("/dev/stdout")
     || path == Path::new("/dev/stderr")
-    || path.starts_with("/dev/fd")
-    || cfg!(any(target_os = "linux", target_os = "android"))
-      && path.starts_with("/proc")
+  {
+    return true;
+  }
+  if let Ok(rest) = path.strip_prefix("/dev/fd") {
+    // `/dev/fd` and `/dev/fd/N`, not a path through the descriptor.
+    return rest.components().count() <= 1;
+  }
+  if cfg!(any(target_os = "linux", target_os = "android"))
+    && let Ok(rest) = path.strip_prefix("/proc")
+  {
+    let parts: Vec<&std::ffi::OsStr> =
+      rest.iter().filter(|p| *p != "/").collect();
+    return proc_opens_locally(&parts);
+  }
+  false
+}
+
+/// For a path under `/proc` (its components after `/proc`): false when it
+/// goes through a magic link out of procfs (see [`opens_locally`]).
+#[cfg(unix)]
+fn proc_opens_locally(parts: &[&std::ffi::OsStr]) -> bool {
+  fn is_id(part: &std::ffi::OsStr) -> bool {
+    !part.is_empty() && part.as_encoded_bytes().iter().all(u8::is_ascii_digit)
+  }
+  /// The entries of one process or thread directory.
+  fn task_dir(parts: &[&std::ffi::OsStr]) -> bool {
+    match parts {
+      [task, tid, rest @ ..] if *task == "task" && is_id(tid) => task_dir(rest),
+      [link, _, ..] if *link == "cwd" || *link == "root" => false,
+      [fd, _, _, ..] if *fd == "fd" => false,
+      [map_files, _, ..] if *map_files == "map_files" => false,
+      _ => true,
+    }
+  }
+  match parts {
+    [process, rest @ ..]
+      if *process == "self" || *process == "thread-self" || is_id(process) =>
+    {
+      task_dir(rest)
+    }
+    // `/proc` itself and system-wide entries (`meminfo`, `sys/...`, ...).
+    _ => true,
+  }
 }
 
 fn trim_ascii_end(bytes: &[u8]) -> &[u8] {
@@ -900,6 +954,13 @@ mod tests {
         PathBuf::from("/proc/thread-self/stat"),
         PathBuf::from("/proc/self/fd/1"),
         PathBuf::from(format!("/proc/{}/cmdline", std::process::id())),
+        // The magic links themselves are this process's own objects.
+        PathBuf::from("/proc/self/cwd"),
+        PathBuf::from("/proc/self/root"),
+        PathBuf::from("/proc/self/task/1/fd/1"),
+        PathBuf::from("/proc/self/fd"),
+        PathBuf::from("/proc/meminfo"),
+        PathBuf::from("/proc"),
       ]);
     }
     for path in &local {
@@ -958,7 +1019,24 @@ mod tests {
         vec![],
       )
     });
-    let paths = [link.join("id_rsa"), link.join("tty"), link.join("fd/0")];
+    let mut paths =
+      vec![link.join("id_rsa"), link.join("tty"), link.join("fd/0")];
+    // Through procfs's magic links, which lead back out of procfs (or, off
+    // Linux, plain paths): never local either.
+    paths.extend(
+      [
+        "/proc/self/cwd/x",
+        "/proc/self/root/etc/passwd",
+        "/proc/self/fd/3/x",
+        "/proc/thread-self/cwd/x",
+        "/proc/1/root/etc/passwd",
+        "/proc/self/task/1/fd/3/x",
+        "/proc/self/task/1/root/etc/passwd",
+        "/proc/self/map_files/x",
+        "/dev/fd/3/x",
+      ]
+      .map(PathBuf::from),
+    );
     let opened = |path: &Path| {
       let outcome = broker.open(path, &read_only()).unwrap();
       assert!(
