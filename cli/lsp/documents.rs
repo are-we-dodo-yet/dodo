@@ -956,6 +956,7 @@ pub struct DocumentModule {
   pub resolution_mode: ResolutionMode,
   pub dependencies: Arc<IndexMap<String, deno_graph::Dependency>>,
   pub types_dependency: Option<Arc<TypesDependency>>,
+  pub semantic_tokens_full: once_cell::sync::OnceCell<lsp::SemanticTokens>,
   /// Cached lint diagnostics. These only depend on this module's own contents
   /// (not on other files), so they can be computed once per module instance
   /// and reused until the document changes. A new `DocumentModule` is created
@@ -1036,6 +1037,7 @@ impl DocumentModule {
       resolution_mode,
       dependencies,
       types_dependency,
+      semantic_tokens_full: Default::default(),
       lint_diagnostics: Default::default(),
       doc_diagnostics: Default::default(),
       text_info_cell: Default::default(),

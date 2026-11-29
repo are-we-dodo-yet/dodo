@@ -160,6 +160,52 @@ pub fn bundled_lib_text(name: &str) -> Option<&'static str> {
   Some(Box::leak(text.into_boxed_str()))
 }
 
+pub fn tokens_within_range(
+  tokens: &lsp::SemanticTokens,
+  range: lsp::Range,
+) -> lsp::SemanticTokens {
+  let mut line = 0;
+  let mut character = 0;
+
+  let mut first_token_line = 0;
+  let mut first_token_char = 0;
+  let mut keep_start_idx = tokens.data.len();
+  let mut keep_end_idx = keep_start_idx;
+  for (i, token) in tokens.data.iter().enumerate() {
+    if token.delta_line != 0 {
+      character = 0;
+    }
+    line += token.delta_line;
+    character += token.delta_start;
+    let token_start = lsp::Position::new(line, character);
+    if i < keep_start_idx && token_start >= range.start {
+      keep_start_idx = i;
+      first_token_line = line;
+      first_token_char = character;
+    }
+    if token_start > range.end {
+      keep_end_idx = i;
+      break;
+    }
+  }
+  if keep_end_idx == keep_start_idx {
+    return lsp::SemanticTokens {
+      result_id: None,
+      data: Vec::new(),
+    };
+  }
+
+  let mut data = tokens.data[keep_start_idx..keep_end_idx].to_vec();
+  let first_token = &mut data[0];
+  first_token.delta_line = first_token_line;
+  first_token.delta_start = first_token_char;
+
+  lsp::SemanticTokens {
+    result_id: None,
+    data,
+  }
+}
+
 pub fn types_root_for(compiler_options: &serde_json::Value) -> String {
   let libs = match compiler_options.get("lib").and_then(|lib| lib.as_array()) {
     Some(libs) => libs
