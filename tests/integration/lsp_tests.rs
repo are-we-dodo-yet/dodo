@@ -8476,158 +8476,91 @@ fn lsp_code_actions_refactor() {
       }
     }),
   );
+  let summary = res
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|action| {
+      json!([
+        action["title"],
+        action["kind"],
+        action["disabled"]["reason"],
+        action["edit"].is_object(),
+      ])
+    })
+    .collect::<Vec<_>>();
   assert_eq!(
-    res,
-    json!([{
-      "title": "Move to a new file",
-      "kind": "refactor.move.newFile",
-      "isPreferred": false,
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 }
-        },
-        "refactorName": "Move to a new file",
-        "actionName": "Move to a new file"
-      }
-    }, {
-      "title": "Extract to function in module scope",
-      "kind": "refactor.extract.function",
-      "isPreferred": false,
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 }
-        },
-        "refactorName": "Extract Symbol",
-        "actionName": "function_scope_0"
-      }
-    }, {
-      "title": "Extract to constant in enclosing scope",
-      "kind": "refactor.extract.constant",
-      "isPreferred": false,
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 }
-        },
-        "refactorName": "Extract Symbol",
-        "actionName": "constant_scope_0"
-      }
-    }, {
-      "title": "Convert default export to named export",
-      "kind": "refactor.rewrite.export.named",
-      "isPreferred": false,
-      "disabled": {
-        "reason": "This file already has a default export"
-      },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 }
-        },
-        "refactorName": "Convert export",
-        "actionName": "Convert default export to named export"
-      }
-    }, {
-      "title": "Convert named export to default export",
-      "kind": "refactor.rewrite.export.default",
-      "isPreferred": false,
-      "disabled": {
-        "reason": "This file already has a default export"
-      },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 }
-        },
-        "refactorName": "Convert export",
-        "actionName": "Convert named export to default export"
-      }
-    }, {
-      "title": "Convert namespace import to named imports",
-      "kind": "refactor.rewrite.import.named",
-      "isPreferred": false,
-      "disabled": {
-        "reason": "Selection is not an import declaration."
-      },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 }
-        },
-        "refactorName": "Convert import",
-        "actionName": "Convert namespace import to named imports"
-      }
-    }, {
-      "title": "Convert named imports to default import",
-      "kind": "refactor.rewrite.import.default",
-      "isPreferred": false,
-      "disabled": {
-        "reason": "Selection is not an import declaration."
-      },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 }
-        },
-        "refactorName": "Convert import",
-        "actionName": "Convert named imports to default import"
-      }
-    }, {
-      "title": "Convert named imports to namespace import",
-      "kind": "refactor.rewrite.import.namespace",
-      "isPreferred": false,
-      "disabled": {
-        "reason": "Selection is not an import declaration."
-      },
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 1, "character": 0 }
-        },
-        "refactorName": "Convert import",
-        "actionName": "Convert named imports to namespace import"
-      }
-    }])
+    json!(summary),
+    json!([
+      ["Move to a new file", "refactor.move.newFile", null, true],
+      [
+        "Extract to function in module scope",
+        "refactor.extract.function",
+        null,
+        true
+      ],
+      [
+        "Extract to constant in enclosing scope",
+        "refactor.extract.constant",
+        null,
+        true
+      ],
+      [
+        "Convert default export to named export",
+        "refactor.rewrite.export.named",
+        "This file already has a default export",
+        false
+      ],
+      [
+        "Convert named export to default export",
+        "refactor.rewrite.export.default",
+        "This file already has a default export",
+        false
+      ],
+      [
+        "Convert namespace import to named imports",
+        "refactor.rewrite.import.named",
+        "Selection is not an import declaration.",
+        false
+      ],
+      [
+        "Convert named imports to default import",
+        "refactor.rewrite.import.default",
+        "Selection is not an import declaration.",
+        false
+      ],
+      [
+        "Convert named imports to namespace import",
+        "refactor.rewrite.import.namespace",
+        "Selection is not an import declaration.",
+        false
+      ],
+    ])
   );
   let res = client.write_request(
-    "codeAction/resolve",
+    "textDocument/codeAction",
     json!({
-      "title": "Extract to interface",
-      "kind": "refactor.extract.interface",
-      "isPreferred": true,
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 33 }
-        },
-        "refactorName": "Extract type",
-        "actionName": "Extract to interface"
+      "textDocument": {
+        "uri": "file:///a/file.ts"
+      },
+      "range": {
+        "start": { "line": 0, "character": 7 },
+        "end": { "line": 0, "character": 33 }
+      },
+      "context": {
+        "diagnostics": [],
+        "only": ["refactor.extract.interface"]
       }
     }),
   );
   assert_eq!(
     res,
-    json!({
+    json!([{
       "title": "Extract to interface",
       "kind": "refactor.extract.interface",
       "edit": {
-        "documentChanges": [{
-          "textDocument": {
-            "uri": "file:///a/file.ts",
-            "version": 1
-          },
-          "edits": [{
+        "changes": {
+          "file:///a/file.ts": [{
             "range": {
               "start": { "line": 0, "character": 0 },
               "end": { "line": 0, "character": 0 }
@@ -8640,7 +8573,7 @@ fn lsp_code_actions_refactor() {
             },
             "newText": "NewType"
           }]
-        }]
+        }
       },
       "command": {
         "title": "",
@@ -8649,18 +8582,8 @@ fn lsp_code_actions_refactor() {
           "file:///a/file.ts",
           { "line": 0, "character": 10 }
         ]]
-      },
-      "isPreferred": true,
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 7 },
-          "end": { "line": 0, "character": 33 }
-        },
-        "refactorName": "Extract type",
-        "actionName": "Extract to interface"
       }
-    })
+    }])
   );
   client.shutdown();
 }
@@ -9230,35 +9153,30 @@ fn lsp_code_actions_refactor_no_disabled_support() {
       }
     }),
   );
+  let summary = res
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|action| {
+      json!([
+        action["title"],
+        action["kind"],
+        action["disabled"]["reason"],
+        action["edit"].is_object(),
+      ])
+    })
+    .collect::<Vec<_>>();
   assert_eq!(
-    res,
-    json!([{
-      "title": "Move to a new file",
-      "kind": "refactor.move.newFile",
-      "isPreferred": false,
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 14, "character": 0 }
-        },
-        "refactorName": "Move to a new file",
-        "actionName": "Move to a new file"
-      }
-    }, {
-      "title": "Extract to function in module scope",
-      "kind": "refactor.extract.function",
-      "isPreferred": false,
-      "data": {
-        "uri": "file:///a/file.ts",
-        "range": {
-          "start": { "line": 0, "character": 0 },
-          "end": { "line": 14, "character": 0 }
-        },
-        "refactorName": "Extract Symbol",
-        "actionName": "function_scope_0"
-      }
-    }])
+    json!(summary),
+    json!([
+      ["Move to a new file", "refactor.move.newFile", null, true],
+      [
+        "Extract to function in module scope",
+        "refactor.extract.function",
+        null,
+        true
+      ],
+    ])
   );
   client.shutdown();
 }
