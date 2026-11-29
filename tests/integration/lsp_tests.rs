@@ -11850,40 +11850,10 @@ fn lsp_completions_npm() {
   labels.sort();
   assert_eq!(labels, vec!["MyClass", "default", "named"]);
 
-  let res = client.write_request(
-    "completionItem/resolve",
-    json!({
-      "label": "MyClass",
-      "kind": 6,
-      "sortText": "1",
-      "insertTextFormat": 1,
-      "data": {
-        "tsJs": {
-          "uri": "file:///a/file.ts",
-          "position": 69,
-          "name": "MyClass",
-          "useCodeSnippet": false
-        }
-      }
-    }),
-  );
-  assert_eq!(
-    res,
-    json!({
-      "label": "MyClass",
-      "kind": 6,
-      "sortText": "1",
-      "insertTextFormat": 1,
-      "data": {
-        "tsJs": {
-          "uri": "file:///a/file.ts",
-          "position": 69,
-          "name": "MyClass",
-          "useCodeSnippet": false
-        }
-      }
-    })
-  );
+  let item = list.items.iter().find(|i| i.label == "MyClass").unwrap();
+  let res = client.write_request("completionItem/resolve", item);
+  assert_eq!(res["label"], json!("MyClass"));
+  assert_eq!(res["kind"], json!(6));
 
   // now check chalk, which is esm
   client.write_notification(

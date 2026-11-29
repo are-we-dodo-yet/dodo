@@ -366,13 +366,19 @@ impl Shared {
       .ok()?
       .to_string_lossy()
       .replace('\\', "/");
-    for extension in [
-      "", ".ts", ".tsx", ".d.ts", ".mts", ".d.mts", ".js", ".jsx", ".mjs",
-    ] {
-      if let Some(entry) =
-        self.remote_specifiers.get(&format!("{path}{extension}"))
-      {
-        return Some(entry.0.to_string());
+    let stem = [".js", ".jsx", ".mjs", ".cjs"]
+      .iter()
+      .find_map(|extension| path.strip_suffix(extension));
+    for path in std::iter::once(path.as_str()).chain(stem) {
+      for extension in [
+        "", ".ts", ".tsx", ".d.ts", ".mts", ".d.mts", ".cts", ".d.cts", ".js",
+        ".jsx", ".mjs",
+      ] {
+        if let Some(entry) =
+          self.remote_specifiers.get(&format!("{path}{extension}"))
+        {
+          return Some(entry.0.to_string());
+        }
       }
     }
     None
@@ -611,6 +617,12 @@ impl Shared {
       crate::tsc::tsconfig_gen::merge_deno_options(
         &mut compiler_options,
         &data.compiler_options.0,
+      );
+      compiler_options
+        .insert("module".to_string(), serde_json::json!("nodenext"));
+      compiler_options.insert(
+        "moduleResolution".to_string(),
+        serde_json::json!("nodenext"),
       );
       if compiler_options
         .get("isolatedDeclarations")
@@ -1197,6 +1209,24 @@ impl Resolver for DenoResolver {
   fn get_resolution_data(&self) -> P<ResolutionData> {
     self.fallback.get_resolution_data()
   }
+
+  fn get_implied_node_format(
+    &self,
+    file_name: &str,
+  ) -> Option<ResolutionMode> {
+    let _runtime = self.shared.runtime.get().map(|handle| handle.enter());
+    let specifier = self.shared.specifier_for_path(file_name)?;
+    let module = self
+      .shared
+      .module_for_specifier(&specifier, self.scope.as_ref())?;
+    Some(
+      if module.resolution_mode == node_resolver::ResolutionMode::Require {
+        ModuleKind::COMMON_JS
+      } else {
+        ModuleKind::ES_NEXT
+      },
+    )
+  }
 }
 
 struct DenoResolverFactory {
@@ -1521,6 +1551,9 @@ fn create_session(
       &data.compiler_options.0,
     );
   }
+  compiler_options.insert("module".to_string(), serde_json::json!("nodenext"));
+  compiler_options
+    .insert("moduleResolution".to_string(), serde_json::json!("nodenext"));
   compiler_options
     .insert("typeRoots".to_string(), serde_json::json!([TYPES_ROOT]));
   let config_text = serde_json::json!({
