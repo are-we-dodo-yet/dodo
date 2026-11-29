@@ -442,6 +442,26 @@ impl Shared {
     )
   }
 
+  fn cell_path(
+    &self,
+    snapshot: &StateSnapshot,
+    document: &Document,
+  ) -> Option<String> {
+    let url = uri_to_url(document.uri());
+    if url.scheme() != "file" || url.fragment().is_none() {
+      return None;
+    }
+    if let Some(path) = self.remote_paths.get(&url) {
+      return Some(path.clone());
+    }
+    let module = snapshot.document_modules.primary_module(document)?;
+    let scope = Scope {
+      scope: module.scope.clone(),
+      key: module.compiler_options_key.clone(),
+    };
+    self.path_for_specifier(&module.specifier, module.media_type, Some(&scope))
+  }
+
   fn document_uri(
     &self,
     module: &DocumentModule,
@@ -449,6 +469,16 @@ impl Shared {
     let specifier = &module.specifier;
     if specifier.scheme() == "untitled" {
       return Some(lsproto::DocumentUri(module.uri.as_str().to_string()));
+    }
+    if specifier.scheme() == "file" && specifier.fragment().is_some() {
+      let scope = Scope {
+        scope: module.scope.clone(),
+        key: module.compiler_options_key.clone(),
+      };
+      let path =
+        self.path_for_specifier(specifier, module.media_type, Some(&scope))?;
+      let url = url_from_file_path(Path::new(&path)).ok()?;
+      return Some(lsproto::DocumentUri(url.to_string()));
     }
     if specifier.scheme() == "file" {
       return Some(lsproto::DocumentUri(specifier.to_string()));
@@ -679,6 +709,38 @@ impl Shared {
         scope,
         key: key.clone(),
       };
+      let scoped_resolver =
+        snapshot.resolver.get_scoped_resolver(scope.scope.as_deref());
+      for specifier in scoped_resolver.configured_auto_import_roots() {
+        if specifier.scheme() != "jsr"
+          && !specifier
+            .as_str()
+            .starts_with(crate::args::jsr_url().as_str())
+        {
+          continue;
+        }
+        let referrer = data
+          .workspace_dir_or_source_url
+          .as_deref()
+          .or(scope.scope.as_deref())
+          .unwrap_or(&specifier);
+        let Some((specifier, media_type, _)) =
+          snapshot.document_modules.resolve_dependency(
+            &specifier,
+            referrer,
+            node_resolver::ResolutionMode::Import,
+            scope.scope.as_deref(),
+            Some(key),
+          )
+        else {
+          continue;
+        };
+        if let Some(path) =
+          self.path_for_specifier(&specifier, media_type, Some(&scope))
+        {
+          roots_by_key.entry(key.clone()).or_default().insert(path);
+        }
+      }
       for (referrer, types) in data.compiler_options_types.iter() {
         for specifier in types {
           let Some(module) = snapshot
@@ -1578,10 +1640,15 @@ impl TsrsServer {
       Vec::new()
     };
     for (document, kind) in documents {
-      let Ok(path) = url_to_file_path(&uri_to_url(document.uri())) else {
-        continue;
+      let path = match self.shared.cell_path(&snapshot, document) {
+        Some(path) => path,
+        None => {
+          let Ok(path) = url_to_file_path(&uri_to_url(document.uri())) else {
+            continue;
+          };
+          path.to_string_lossy().replace('\\', "/")
+        }
       };
-      let path = path.to_string_lossy().replace('\\', "/");
       match kind {
         ChangeKind::Opened => {
           let module = snapshot.document_modules.primary_module(document);
@@ -1616,13 +1683,19 @@ impl TsrsServer {
     changed_configs.extend(self.shared.update_workspace_roots(&snapshot));
     changed_configs.sort();
     changed_configs.dedup();
-    *self.shared.snapshot.write() = Some(snapshot);
+    *self.shared.snapshot.write() = Some(snapshot.clone());
     if !changed_configs.is_empty() {
       let _ = self.jobs.send(Message::ConfigsChanged(changed_configs));
     }
     for (document, kind) in documents {
       let uri = document.uri().as_str();
-      let uri = if uri.starts_with("file:") {
+      let uri = if let Some(url) = self
+        .shared
+        .cell_path(&snapshot, document)
+        .and_then(|path| url_from_file_path(Path::new(&path)).ok())
+      {
+        url.to_string()
+      } else if uri.starts_with("file:") {
         uri_to_url(document.uri()).to_string()
       } else if uri.starts_with("untitled:") {
         uri.to_string()
@@ -1670,13 +1743,19 @@ impl TsrsServer {
     &self,
     module: &DocumentModule,
   ) -> Result<Vec<lsp::Diagnostic>, AnyError> {
-    let uri = module.uri.as_str().to_string();
-    if !(uri.starts_with("file:") || uri.starts_with("untitled:"))
-      || module.open_data.is_none()
-    {
+    if module.open_data.is_none() {
       return Ok(Vec::new());
     }
-    let uri = lsproto::DocumentUri(uri);
+    let uri = module.uri.as_str().to_string();
+    let uri = if uri.starts_with("file:") || uri.starts_with("untitled:") {
+      lsproto::DocumentUri(uri)
+    } else if module.specifier.fragment().is_some()
+      && let Some(uri) = self.shared.document_uri(module)
+    {
+      uri
+    } else {
+      return Ok(Vec::new());
+    };
     let shared = self.shared.clone();
     self
       .run(move |session, ctx| {
