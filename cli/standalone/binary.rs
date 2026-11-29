@@ -699,6 +699,7 @@ impl<'a> DenoCompileBinaryWriter<'a> {
             // so non-statically-analyzable dynamic imports keep working.
             let snapshot = if compile_flags.exclude_unused_npm
               || self.cli_options.unstable_npm_lazy_caching()
+              || self.cli_options.strict_npm().prune_unused
             {
               let reqs = graph
                 .specifiers()
@@ -726,7 +727,11 @@ impl<'a> DenoCompileBinaryWriter<'a> {
           }
         }
         CliNpmResolver::Byonm(_) => {
-          self.fill_npm_vfs(&mut vfs, None, &progress_bar)?;
+          if self.cli_options.strict_npm().prune_unused {
+            self.fill_byonm_reachable_vfs(&mut vfs, graph, &progress_bar)?;
+          } else {
+            self.fill_npm_vfs(&mut vfs, None, &progress_bar)?;
+          }
           None
         }
       }
@@ -1285,6 +1290,7 @@ impl<'a> DenoCompileBinaryWriter<'a> {
         .snapshot
         .then(|| snapshot_vfs_root(display_output_filename)),
       strip_sources: compile_flags.strip_sources,
+      strict_npm: self.cli_options.strict_npm().packages,
     };
 
     let (data_section_bytes, section_sizes) = serialize_binary_data_section(
@@ -1490,6 +1496,201 @@ impl<'a> DenoCompileBinaryWriter<'a> {
         Ok(None)
       }
     }
+  }
+
+  fn fill_byonm_reachable_vfs(
+    &self,
+    builder: &mut VfsBuilder,
+    graph: &ModuleGraph,
+    progress_bar: &ProgressBar,
+  ) -> Result<(), AnyError> {
+    let _progress =
+      progress_bar.update_with_prompt(ProgressMessagePrompt::Compile, "");
+    let workspace_root_url = self.cli_options.workspace().root_dir_url();
+    let referrer = workspace_root_url.join("package.json")?;
+    let canonicalize = |path: &Path| crate::util::fs::canonicalize_path(path);
+    let workspace_root_dir = workspace_root_url
+      .to_file_path()
+      .ok()
+      .and_then(|dir| canonicalize(&dir).ok());
+
+    let mut pending = VecDeque::new();
+    let mut local_module_paths = Vec::new();
+    let mut graph_files = HashMap::<PathBuf, Vec<PathBuf>>::new();
+    for module in graph.modules() {
+      if let deno_graph::Module::Npm(module) = module {
+        if let Ok(folder) =
+          self.npm_resolver.resolve_pkg_folder_from_deno_module_req(
+            module.pkg_req_ref.req(),
+            &referrer,
+          )
+        {
+          pending.push_back((folder, true));
+        }
+        continue;
+      }
+      if module.specifier().scheme() != "file" {
+        continue;
+      }
+      let Ok(path) = deno_path_util::url_to_file_path(module.specifier())
+      else {
+        continue;
+      };
+      if let deno_graph::Module::Js(module) = module
+        && matches!(
+          module.media_type,
+          MediaType::Dts | MediaType::Dmts | MediaType::Dcts
+        )
+      {
+        continue;
+      }
+      let needs_dependencies = match module {
+        deno_graph::Module::Js(module) => self
+          .cjs_tracker
+          .is_maybe_cjs(&module.specifier, module.media_type)
+          .unwrap_or(true),
+        deno_graph::Module::Json(_) | deno_graph::Module::Wasm(_) => false,
+        _ => true,
+      };
+      match npm_package_dir_from_path(&path) {
+        Some(dir) => {
+          if let (Ok(dir), Ok(file)) = (canonicalize(&dir), canonicalize(&path))
+          {
+            graph_files.entry(dir.clone()).or_default().push(file);
+            pending.push_back((dir, needs_dependencies));
+          }
+        }
+        None => {
+          if let Ok(path) = canonicalize(&path) {
+            if let Some(dir) = path
+              .ancestors()
+              .skip(1)
+              .find(|dir| dir.join("package.json").is_file())
+              && !workspace_root_dir
+                .as_ref()
+                .is_some_and(|root| dir.starts_with(root))
+            {
+              pending.push_back((dir.to_path_buf(), needs_dependencies));
+            }
+            local_module_paths.push((path, needs_dependencies));
+          }
+        }
+      }
+    }
+
+    let mut workspace_entries = Vec::new();
+    let mut pending_dirs = VecDeque::new();
+    pending_dirs.push_back(workspace_root_url.to_file_path().unwrap());
+    while let Some(pending_dir) = pending_dirs.pop_front() {
+      let Ok(entries) = fs::read_dir(&pending_dir) else {
+        continue;
+      };
+      let mut entries = entries.filter_map(|e| e.ok()).collect::<Vec<_>>();
+      entries.sort_by_cached_key(|entry| entry.file_name());
+      for entry in entries {
+        let path = entry.path();
+        if !path.is_dir() {
+          continue;
+        }
+        if path.ends_with("node_modules") {
+          workspace_entries.extend(node_modules_package_entries(&path));
+        } else {
+          pending_dirs.push_back(path);
+        }
+      }
+    }
+    for entry in &workspace_entries {
+      if let Ok(target) = canonicalize(entry)
+        && npm_package_dir_from_path(&target).is_none()
+      {
+        let mut referenced = false;
+        let mut needs_dependencies = false;
+        for (path, module_needs_dependencies) in &local_module_paths {
+          if path.starts_with(&target) {
+            referenced = true;
+            needs_dependencies |= *module_needs_dependencies;
+          }
+        }
+        if referenced {
+          pending.push_back((target, needs_dependencies));
+        }
+      }
+    }
+
+    let mut reachable = std::collections::BTreeMap::<PathBuf, bool>::new();
+    while let Some((dir, full)) = pending.pop_front() {
+      let Ok(dir) = canonicalize(&dir) else {
+        continue;
+      };
+      let embedded_in_full = reachable.entry(dir.clone()).or_insert(false);
+      if !full || *embedded_in_full {
+        continue;
+      }
+      *embedded_in_full = true;
+      for dependency in package_json_dependency_names(&dir) {
+        if let Some(dependency_dir) =
+          find_node_modules_package(&dir, &dependency)
+        {
+          pending.push_back((dependency_dir, true));
+        }
+      }
+    }
+
+    let is_reachable = |path: &Path| {
+      canonicalize(path).is_ok_and(|p| reachable.contains_key(&p))
+    };
+    let add_package = |builder: &mut VfsBuilder,
+                       dir: &Path,
+                       canonical: &Path|
+     -> Result<(), AnyError> {
+      if reachable.get(canonical).copied().unwrap_or(false) {
+        return builder.add_dir_recursive(dir);
+      }
+      let package_json = dir.join("package.json");
+      if package_json.exists() {
+        builder.add_path(&package_json)?;
+      }
+      for file in graph_files.get(canonical).into_iter().flatten() {
+        builder.add_path(&dir.join(file.strip_prefix(canonical)?))?;
+      }
+      Ok(())
+    };
+    let add_entry = |builder: &mut VfsBuilder, entry: &Path| {
+      if entry.is_symlink() {
+        return builder.add_symlink(entry).map(|_| ());
+      }
+      match canonicalize(entry) {
+        Ok(canonical) if canonical != entry => {
+          add_package(builder, entry, &canonical)
+        }
+        _ => Ok(()),
+      }
+    };
+    for dir in reachable.keys() {
+      let node_modules_dir = if npm_package_dir_from_path(dir).is_some() {
+        add_package(builder, dir, dir)?;
+        npm_package_node_modules_dir(dir).map(|d| d.to_path_buf())
+      } else {
+        let package_json = dir.join("package.json");
+        if package_json.exists() {
+          builder.add_path(&package_json)?;
+        }
+        Some(dir.join("node_modules"))
+      };
+      if let Some(node_modules_dir) = node_modules_dir {
+        for entry in node_modules_package_entries(&node_modules_dir) {
+          if entry != *dir && is_reachable(&entry) {
+            add_entry(builder, &entry)?;
+          }
+        }
+      }
+    }
+    for entry in &workspace_entries {
+      if is_reachable(entry) {
+        add_entry(builder, entry)?;
+      }
+    }
+    Ok(())
   }
 
   fn fill_npm_vfs(
@@ -1751,6 +1952,79 @@ pub struct WrittenBinary {
 pub struct StartupSnapshotSegment<'a> {
   pub snapshot: &'a [u8],
   pub stripped_sources: Option<&'a StrippedSourcesTable>,
+}
+
+fn npm_package_dir_from_path(path: &Path) -> Option<PathBuf> {
+  let components = path.components().collect::<Vec<_>>();
+  let index = components
+    .iter()
+    .rposition(|c| c.as_os_str() == "node_modules")?;
+  let name = components.get(index + 1)?;
+  let len = if name.as_os_str().to_string_lossy().starts_with('@') {
+    index + 3
+  } else {
+    index + 2
+  };
+  if components.len() < len {
+    return None;
+  }
+  Some(components[..len].iter().collect())
+}
+
+fn npm_package_node_modules_dir(package_dir: &Path) -> Option<&Path> {
+  let mut parent = package_dir.parent()?;
+  if parent.file_name()?.to_string_lossy().starts_with('@') {
+    parent = parent.parent()?;
+  }
+  (parent.file_name()? == "node_modules").then_some(parent)
+}
+
+fn node_modules_package_entries(node_modules_dir: &Path) -> Vec<PathBuf> {
+  let Ok(entries) = fs::read_dir(node_modules_dir) else {
+    return Vec::new();
+  };
+  let mut packages = Vec::new();
+  for entry in entries.filter_map(|e| e.ok()) {
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    if name.starts_with('.') {
+      continue;
+    }
+    let path = entry.path();
+    if name.starts_with('@') {
+      if let Ok(scoped) = fs::read_dir(&path) {
+        packages.extend(scoped.filter_map(|e| e.ok()).map(|e| e.path()));
+      }
+    } else {
+      packages.push(path);
+    }
+  }
+  packages.sort();
+  packages
+}
+
+fn package_json_dependency_names(package_dir: &Path) -> Vec<String> {
+  let Ok(text) = fs::read_to_string(package_dir.join("package.json")) else {
+    return Vec::new();
+  };
+  let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+    return Vec::new();
+  };
+  let mut names = Vec::new();
+  for field in ["dependencies", "optionalDependencies", "peerDependencies"] {
+    if let Some(deps) = json.get(field).and_then(|d| d.as_object()) {
+      names.extend(deps.keys().cloned());
+    }
+  }
+  names
+}
+
+fn find_node_modules_package(from_dir: &Path, name: &str) -> Option<PathBuf> {
+  from_dir
+    .ancestors()
+    .filter(|dir| dir.file_name().is_none_or(|n| n != "node_modules"))
+    .map(|dir| dir.join("node_modules").join(name))
+    .find(|candidate| candidate.exists())
 }
 
 pub struct StrippedModuleArtifact {

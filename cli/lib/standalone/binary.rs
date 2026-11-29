@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use deno_media_type::MediaType;
+use deno_resolver::file_fetcher::NpmSources;
 use deno_resolver::workspace::PackageJsonDepResolution;
 use deno_runtime::deno_permissions::PermissionsOptions;
 use deno_runtime::deno_telemetry::OtelConfig;
@@ -138,6 +139,8 @@ pub struct Metadata {
   pub vfs_root: Option<String>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub strip_sources: bool,
+  #[serde(default, skip_serializing_if = "NpmSources::is_none")]
+  pub strict_npm: NpmSources,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
