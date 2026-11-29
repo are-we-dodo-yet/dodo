@@ -299,7 +299,15 @@ impl Shared {
   }
 
   fn tsrs_uri(&self, uri: &str) -> Option<String> {
-    let url = uri_to_url(&uri.parse().ok()?);
+    let url = match uri.strip_prefix("deno:/").and_then(|s| s.split_once('/')) {
+      Some(("asset", rest)) => {
+        Url::parse(&format!("{ASSET_PREFIX}{rest}")).ok()?
+      }
+      Some((scheme @ ("http" | "https"), rest)) => {
+        Url::parse(&format!("{scheme}://{rest}")).ok()?
+      }
+      _ => uri_to_url(&uri.parse().ok()?),
+    };
     let path = match url.as_str().strip_prefix(ASSET_PREFIX) {
       Some(name) if !name.starts_with("lib.deno.") => {
         return Some(format!("{BUNDLED_LIB_PREFIX}{name}"));
@@ -1612,6 +1620,11 @@ impl TsrsServer {
           .map(|item| {
             let mut diagnostic: lsp::Diagnostic = convert(&shared, item)?;
             diagnostic.source = Some("deno-ts".to_string());
+            if diagnostic.message == "Cannot find name 'Deno'." {
+              diagnostic.message.push_str(
+                " Do you need to change your target library? Try changing the 'lib' compiler option to include 'deno.ns' or add a triple-slash directive to the top of your entrypoint (main file): /// <reference lib=\"deno.ns\" />",
+              );
+            }
             Ok(diagnostic)
           })
           .collect()
@@ -1846,9 +1859,10 @@ impl TsrsServer {
           .get_language_service(ctx, &uri)
           .map_err(|e| anyhow!("{}", e.message))?;
         let command = "deno.client.showReferences".to_string();
-        let resolved = language_service
+        let mut resolved = language_service
           .resolve_code_lens(ctx, code_lens, Some(&command), None)
           .map_err(ls_error)?;
+        resolved.data = None;
         convert(&shared, &resolved)
       })
       .await?
@@ -2016,6 +2030,11 @@ impl TsrsServer {
       self.shared.rewrite_virtual_specifiers(&mut response, &path);
     }
     for action in response.as_array_mut().into_iter().flatten() {
+      if action.get("kind").and_then(|kind| kind.as_str())
+        == Some("source.organizeImports.ts")
+      {
+        action["kind"] = serde_json::json!("source.organizeImports");
+      }
       let diagnostics = action
         .get_mut("diagnostics")
         .and_then(|diagnostics| diagnostics.as_array_mut());

@@ -756,7 +756,10 @@ fn fix_import_specifiers_in_value(
     serde_json::Value::Object(map) => {
       for (key, item) in map.iter_mut() {
         match (key.as_str(), &mut *item) {
-          ("newText", serde_json::Value::String(text)) => {
+          (
+            "newText" | "insertText" | "filterText",
+            serde_json::Value::String(text),
+          ) => {
             let fixed = text
               .split('\n')
               .map(|line| {
@@ -781,10 +784,12 @@ fn fix_import_specifiers_in_value(
               .join("\n");
             *text = fixed;
           }
-          ("detail", serde_json::Value::String(text))
-            if text.starts_with("Add import from \"") =>
+          ("detail" | "title", serde_json::Value::String(text))
+            if text.starts_with("Add import from \"")
+              || text.starts_with("Update import from \"") =>
           {
-            let specifier = text["Add import from \"".len()..]
+            let prefix_len = text.find('"').map(|i| i + 1).unwrap_or(0);
+            let specifier = text[prefix_len..]
               .split('"')
               .next()
               .unwrap_or_default()
