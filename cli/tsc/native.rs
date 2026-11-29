@@ -57,6 +57,11 @@ pub fn convert_diagnostic(
       character: end_char as u64,
     });
   }
+  let related_information = d
+    .related_information()
+    .iter()
+    .map(|related| convert_diagnostic(related, file_name_for_path))
+    .collect::<Vec<_>>();
   Diagnostic {
     category: match d.category() {
       tsrs_diagnostics::Category::Warning => DiagnosticCategory::Warning,
@@ -73,7 +78,8 @@ pub fn convert_diagnostic(
     source: None,
     source_line,
     file_name,
-    related_information: None,
+    related_information: (!related_information.is_empty())
+      .then_some(related_information),
     reports_deprecated: None,
     reports_unnecessary: None,
     other: Default::default(),

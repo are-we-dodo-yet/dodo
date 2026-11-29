@@ -1,7 +1,7 @@
 [WILDCARD]
 DEBUG RS - [WILDCARD] - Compilation statistics:
   Files: [WILDCARD]
-  Nodes: [WILDCARD]
+  Lines: [WILDCARD]
   Identifiers: [WILDCARD]
   Symbols: [WILDCARD]
   Types: [WILDCARD]
@@ -11,6 +11,5 @@ DEBUG RS - [WILDCARD] - Compilation statistics:
   Check time: [WILDCARD]
   Emit time: [WILDCARD]
   Total TS time: [WILDCARD]
-  Compile time: [WILDCARD]
 
 [WILDCARD]

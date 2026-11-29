@@ -1,5 +1,4 @@
-[WILDCARD]
-export interface User {
+[WILDCARD]export interface User {
     name: string;
     age: number;
 }

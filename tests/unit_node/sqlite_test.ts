@@ -1186,9 +1186,10 @@ Deno.test("[node/sqlite] DatabaseSync.aggregate start: can hold any js value", (
   using db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE data (value INTEGER)");
   db.exec("INSERT INTO data VALUES (1), (2), (3)");
-  // @ts-expect-error outdated type definition
   db.aggregate("sum_int", {
+    // @ts-expect-error outdated type definition
     start: () => [],
+    // @ts-expect-error outdated type definition
     step: (acc, value) => {
       // @ts-expect-error we know acc is an array
       return [...acc, value];
