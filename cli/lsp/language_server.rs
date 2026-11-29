@@ -3380,6 +3380,11 @@ impl Inner {
     let Some(module) = self.get_primary_module(&document)? else {
       return Ok(None);
     };
+    if let Some(tokens) = module.semantic_tokens_full.get() {
+      self.performance.measure(mark);
+      return Ok(Some(SemanticTokensResult::Tokens(tokens.clone())));
+    }
+    let request_mark = self.performance.mark("tsrs.request.semanticTokens");
     let result = self
       .ts_server
       .provide_semantic_tokens_full(&module)
@@ -3392,6 +3397,10 @@ impl Inner {
           LspError::invalid_request()
         }
       })?;
+    self.performance.measure(request_mark);
+    if let Some(SemanticTokensResult::Tokens(tokens)) = &result {
+      let _ = module.semantic_tokens_full.set(tokens.clone());
+    }
     self.performance.measure(mark);
     Ok(result)
   }
@@ -3417,6 +3426,12 @@ impl Inner {
     let Some(module) = self.get_primary_module(&document)? else {
       return Ok(None);
     };
+    if let Some(tokens) = module.semantic_tokens_full.get() {
+      let tokens = super::tsrs::tokens_within_range(tokens, params.range);
+      self.performance.measure(mark);
+      return Ok(Some(SemanticTokensRangeResult::Tokens(tokens)));
+    }
+    let request_mark = self.performance.mark("tsrs.request.semanticTokens");
     let result = self
       .ts_server
       .provide_semantic_tokens_range(&module, params.range)
@@ -3432,6 +3447,7 @@ impl Inner {
           LspError::invalid_request()
         }
       })?;
+    self.performance.measure(request_mark);
     self.performance.measure(mark);
     Ok(result)
   }
