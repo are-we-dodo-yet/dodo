@@ -1,25 +1,18 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
-use std::str::FromStr;
 use std::sync::Arc;
 
 use deno_ast::SourceRange;
 use deno_ast::SourceTextInfo;
 use deno_core::ModuleSpecifier;
-use deno_core::anyhow::anyhow;
 use deno_core::error::AnyError;
-use deno_core::resolve_url;
 use deno_core::serde::Deserialize;
 use deno_core::serde::Serialize;
 use deno_core::serde_json;
-use deno_core::serde_json::json;
 use deno_core::url::Url;
-use deno_error::JsErrorBox;
 use deno_lint::diagnostic::LintDiagnosticRange;
 use deno_npm::NpmPackageId;
 use deno_path_util::url_to_file_path;
@@ -45,7 +38,6 @@ use tokio_util::sync::CancellationToken;
 use tower_lsp_server::ls_types as lsp;
 use tower_lsp_server::ls_types::Position;
 use tower_lsp_server::ls_types::Range;
-use tower_lsp_server::ls_types::Uri;
 
 use super::diagnostics::DiagnosticSource;
 use super::documents::DocumentModule;
@@ -53,36 +45,8 @@ use super::documents::DocumentModules;
 use super::language_server;
 use super::resolver::LspResolver;
 use crate::args::jsr_url;
-use crate::lsp::urls::uri_to_url;
 use crate::tools::lint::CliLinter;
 use crate::util::path::relative_specifier;
-
-/// Diagnostic error codes which actually are the same, and so when grouping
-/// fixes we treat them the same.
-static FIX_ALL_ERROR_CODES: Lazy<HashMap<&'static str, &'static str>> =
-  Lazy::new(|| ([("2339", "2339"), ("2345", "2339")]).into_iter().collect());
-
-/// Fixes which help determine if there is a preferred fix when there are
-/// multiple fixes available.
-static PREFERRED_FIXES: Lazy<HashMap<&'static str, (u32, bool)>> =
-  Lazy::new(|| {
-    ([
-      ("annotateWithTypeFromJSDoc", (1, false)),
-      ("constructorForDerivedNeedSuperCall", (1, false)),
-      ("extendsInterfaceBecomesImplements", (1, false)),
-      ("awaitInSyncFunction", (1, false)),
-      ("classIncorrectlyImplementsInterface", (3, false)),
-      ("classDoesntImplementInheritedAbstractMember", (3, false)),
-      ("unreachableCode", (1, false)),
-      ("unusedIdentifier", (1, false)),
-      ("forgottenThisPropertyAccess", (1, false)),
-      ("spelling", (2, false)),
-      ("addMissingAwait", (1, false)),
-      ("fixImport", (0, true)),
-    ])
-    .into_iter()
-    .collect()
-  });
 
 static IMPORT_SPECIFIER_RE: Lazy<Regex> = lazy_regex::lazy_regex!(
   r#"\sfrom\s+["']([^"']*)["']|import\s*\(\s*["']([^"']*)["']\s*\)"#
@@ -223,14 +187,6 @@ pub fn get_lint_references(
       })
       .collect(),
   )
-}
-
-fn code_as_string(code: &Option<lsp::NumberOrString>) -> String {
-  match code {
-    Some(lsp::NumberOrString::String(str)) => str.clone(),
-    Some(lsp::NumberOrString::Number(num)) => num.to_string(),
-    _ => "".to_string(),
-  }
 }
 
 /// Given a specifier and a referring specifier, determine if a value in the
@@ -656,28 +612,6 @@ impl<'a> TsResponseImportMapper<'a> {
     }
     None
   }
-
-  pub fn is_valid_import(
-    &self,
-    specifier_text: &str,
-    referrer: &ModuleSpecifier,
-    resolution_mode: ResolutionMode,
-  ) -> bool {
-    self
-      .resolver
-      .get_scoped_resolver(self.scope.as_deref())
-      .as_cli_resolver()
-      .resolve(
-        specifier_text,
-        referrer,
-        deno_graph::Position::zeroed(),
-        resolution_mode,
-        NodeResolutionKind::Types,
-      )
-      .ok()
-      .filter(|s| !s.as_str().contains("/node_modules/"))
-      .is_some()
-  }
 }
 
 fn maybe_reverse_definitely_typed(
@@ -887,6 +821,8 @@ pub fn source_range_to_lsp_range(
 
 #[cfg(test)]
 mod tests {
+  use deno_core::serde_json::json;
+
   use super::*;
 
   #[test]

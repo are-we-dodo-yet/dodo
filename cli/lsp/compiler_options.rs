@@ -15,7 +15,6 @@ use deno_resolver::deno_json::CompilerOptionsKey;
 use deno_resolver::deno_json::CompilerOptionsResolver;
 use deno_resolver::deno_json::CompilerOptionsType;
 use deno_resolver::deno_json::JsxImportSourceConfig;
-use deno_resolver::deno_json::TsConfigFile;
 use deno_resolver::deno_json::get_base_compiler_options_for_emit;
 
 use crate::lsp::config::Config;
@@ -33,7 +32,6 @@ pub struct LspCompilerOptionsData {
   pub compiler_options_types: Arc<Vec<(Url, Vec<String>)>>,
   pub skip_lib_check: bool,
   pub jsx_import_source_config: Option<Arc<JsxImportSourceConfig>>,
-  pub ts_config_files: Option<(Arc<Url>, Vec<TsConfigFile>)>,
   pub ts_config_roots: Arc<Vec<Url>>,
   watched_files: HashSet<Arc<Url>>,
 }
@@ -115,7 +113,7 @@ impl LspCompilerOptionsResolver {
       .collect::<BTreeMap<_, _>>();
     let data = inner
       .entries()
-      .map(|(k, d, f)| {
+      .map(|(k, d, _)| {
         let ts_config_roots =
           ts_config_roots.get(&k).cloned().unwrap_or_default();
         (
@@ -149,7 +147,6 @@ impl LspCompilerOptionsResolver {
               .ok()
               .flatten()
               .cloned(),
-            ts_config_files: f.map(|(r, f)| (r.clone(), f.clone())),
             ts_config_roots,
             watched_files: d
               .sources

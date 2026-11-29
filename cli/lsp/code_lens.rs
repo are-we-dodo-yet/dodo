@@ -1,8 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
-use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use deno_ast::ParsedSource;
 use deno_ast::SourceRange;
@@ -12,43 +10,12 @@ use deno_ast::swc::ecma_visit::Visit;
 use deno_ast::swc::ecma_visit::VisitWith;
 use deno_core::ModuleSpecifier;
 use deno_core::error::AnyError;
-use deno_core::serde::Deserialize;
-use deno_core::serde::Serialize;
-use deno_core::serde_json;
 use deno_core::serde_json::json;
-use lazy_regex::lazy_regex;
-use once_cell::sync::Lazy;
-use regex::Regex;
 use tokio_util::sync::CancellationToken;
-use tower_lsp_server::jsonrpc::Error as LspError;
-use tower_lsp_server::jsonrpc::Result as LspResult;
 use tower_lsp_server::ls_types as lsp;
-use tower_lsp_server::ls_types::Uri;
 
 use super::analysis::source_range_to_lsp_range;
-use super::config::CodeLensSettings;
-use super::language_server;
 use super::testing::collectors::parse_test_context_param;
-use super::text::LineIndex;
-
-static ABSTRACT_MODIFIER: Lazy<Regex> = lazy_regex!(r"\babstract\b");
-
-static EXPORT_MODIFIER: Lazy<Regex> = lazy_regex!(r"\bexport\b");
-
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Deserialize, Serialize)]
-pub enum CodeLensSource {
-  #[serde(rename = "implementations")]
-  Implementations,
-  #[serde(rename = "references")]
-  References,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CodeLensData {
-  pub source: CodeLensSource,
-  pub uri: Uri,
-}
 
 /// The body of a test or test step registration call, i.e. the function passed
 /// to `Deno.test(...)`, `t.step(...)`, `describe(...)`, `it(...)`, etc.
