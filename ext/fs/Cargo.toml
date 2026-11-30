@@ -13,9 +13,6 @@ description = "Ops for interacting with the file system"
 [lib]
 path = "lib.rs"
 
-[features]
-sync_fs = ["deno_maybe_sync/sync"]
-
 [dependencies]
 async-trait.workspace = true
 boxed_error.workspace = true

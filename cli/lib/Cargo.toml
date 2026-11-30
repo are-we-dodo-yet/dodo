@@ -21,13 +21,13 @@ boxed_error.workspace = true
 capacity_builder.workspace = true
 deno_bundle_runtime.workspace = true
 deno_error.workspace = true
-deno_fs = { workspace = true, features = ["sync_fs"] }
+deno_fs.workspace = true
 deno_media_type.workspace = true
-deno_node = { workspace = true, features = ["sync_fs"] }
+deno_node.workspace = true
 deno_npm.workspace = true
 deno_npm_installer.workspace = true
 deno_path_util.workspace = true
-deno_resolver = { workspace = true, features = ["sync"] }
+deno_resolver.workspace = true
 deno_runtime.workspace = true
 deno_semver.workspace = true
 deno_terminal.workspace = true
@@ -36,7 +36,7 @@ faster-hex.workspace = true
 indexmap.workspace = true
 libsui.workspace = true
 log = { workspace = true, features = ["serde"] }
-node_resolver = { workspace = true, features = ["sync"] }
+node_resolver.workspace = true
 parking_lot.workspace = true
 rustls-native-certs.workspace = true
 serde = { workspace = true, features = ["derive"] }
