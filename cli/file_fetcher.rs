@@ -108,7 +108,7 @@ pub fn create_cli_file_fetcher(
 #[derive(Debug)]
 pub struct BlobStoreAdapter(Arc<dyn BlobStoreTrait>);
 
-#[async_trait::async_trait(?Send)]
+#[async_trait::async_trait]
 impl deno_cache_dir::file_fetcher::BlobStore for BlobStoreAdapter {
   async fn get(&self, specifier: &Url) -> std::io::Result<Option<BlobData>> {
     let Some(blob) = self.0.get_object_url(specifier.clone()) else {
@@ -128,7 +128,7 @@ pub struct HttpClientAdapter {
   progress_bar: Option<ProgressBar>,
 }
 
-#[async_trait::async_trait(?Send)]
+#[async_trait::async_trait]
 impl deno_cache_dir::file_fetcher::HttpClient for HttpClientAdapter {
   async fn send_no_follow(
     &self,

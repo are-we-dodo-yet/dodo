@@ -360,8 +360,9 @@ pub struct Lockfile5NpmInfo {
   pub bin: bool,
 }
 
-#[async_trait::async_trait(?Send)]
-pub trait NpmPackageInfoProvider {
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+pub trait NpmPackageInfoProvider: Send + Sync {
   async fn get_npm_package_info(
     &self,
     values: &[PackageNv],
@@ -553,7 +554,7 @@ mod test {
     packages: HashMap<PackageNv, Lockfile5NpmInfo>,
   }
 
-  #[async_trait::async_trait(?Send)]
+  #[async_trait::async_trait]
   impl NpmPackageInfoProvider for TestNpmPackageInfoProvider {
     async fn get_npm_package_info(
       &self,

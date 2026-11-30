@@ -1,13 +1,12 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ops::Index;
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::OnceLock;
 
 use async_trait::async_trait;
@@ -1286,7 +1285,8 @@ pub enum NpmRegistryPackageInfoLoadError {
 ///
 /// An implementer may want to override the default implementation of
 /// [`mark_force_reload`] method if it has a cache mechanism.
-#[async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait NpmRegistryApi {
   /// Gets the package information from the npm registry.
   ///
@@ -1317,10 +1317,11 @@ pub trait NpmRegistryApi {
 /// purposes. Construct everything on the same thread.
 #[derive(Clone, Default, Debug)]
 pub struct TestNpmRegistryApi {
-  package_infos: Rc<RefCell<HashMap<String, Arc<NpmPackageInfo>>>>,
+  package_infos: Arc<Mutex<HashMap<String, Arc<NpmPackageInfo>>>>,
 }
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl deno_lockfile::NpmPackageInfoProvider for TestNpmRegistryApi {
   async fn get_npm_package_info(
     &self,
@@ -1377,13 +1378,14 @@ impl TestNpmRegistryApi {
   pub fn add_package_info(&self, name: &str, info: NpmPackageInfo) {
     let previous = self
       .package_infos
-      .borrow_mut()
+      .lock()
+      .unwrap()
       .insert(name.to_string(), Arc::new(info));
     assert!(previous.is_none());
   }
 
   pub fn ensure_package(&self, name: &str) {
-    if !self.package_infos.borrow().contains_key(name) {
+    if !self.package_infos.lock().unwrap().contains_key(name) {
       self.add_package_info(
         name,
         NpmPackageInfo {
@@ -1396,7 +1398,7 @@ impl TestNpmRegistryApi {
 
   pub fn with_package(&self, name: &str, f: impl FnOnce(&mut NpmPackageInfo)) {
     self.ensure_package(name);
-    let mut infos = self.package_infos.borrow_mut();
+    let mut infos = self.package_infos.lock().unwrap();
     let mut info = infos.get_mut(name).unwrap().as_ref().clone();
     f(&mut info);
     infos.insert(name.to_string(), Arc::new(info));
@@ -1519,13 +1521,14 @@ impl TestNpmRegistryApi {
   }
 }
 
-#[async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl NpmRegistryApi for TestNpmRegistryApi {
   async fn package_info(
     &self,
     name: &str,
   ) -> Result<Arc<NpmPackageInfo>, NpmRegistryPackageInfoLoadError> {
-    let infos = self.package_infos.borrow();
+    let infos = self.package_infos.lock().unwrap();
     Ok(infos.get(name).cloned().ok_or_else(|| {
       NpmRegistryPackageInfoLoadError::PackageNotExists {
         package_name: name.into(),
