@@ -4321,7 +4321,6 @@ impl PermissionsContainer {
   /// permission, the write permission or both, as they are now. For an
   /// operation held to a directory it opened itself (`Deno.openRoot`), whose
   /// only allow is that directory.
-  #[cfg(unix)]
   pub fn open_denies(&self, access_kind: OpenAccessKind) -> Vec<PathBuf> {
     let inner = self.inner.lock();
     let mut denies = Vec::new();
