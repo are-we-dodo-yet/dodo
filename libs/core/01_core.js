@@ -1056,6 +1056,63 @@
 
   const snapshotPrepareHooks = [];
   const snapshotRestoreHooks = [];
+  let snapshotBuilding = false;
+  const snapshotSerializeCallbacks = [];
+  const snapshotDeserializeCallbacks = [];
+
+  function pushSnapshotCallback(callbacks, method, callback) {
+    if (!snapshotBuilding) {
+      throw new TypeError(
+        `import.meta.snapshot.${method}() can only be called while building a startup snapshot`,
+      );
+    }
+    if (typeof callback !== "function") {
+      throw new TypeError(
+        `import.meta.snapshot.${method}() expects a function`,
+      );
+    }
+    ArrayPrototypePush(callbacks, callback);
+  }
+
+  const snapshotMeta = ObjectFreeze({
+    get snapshotting() {
+      return snapshotBuilding;
+    },
+    onSerialize(callback) {
+      pushSnapshotCallback(snapshotSerializeCallbacks, "onSerialize", callback);
+    },
+    onDeserialize(callback) {
+      pushSnapshotCallback(
+        snapshotDeserializeCallbacks,
+        "onDeserialize",
+        callback,
+      );
+    },
+  });
+
+  function startSnapshotBuild() {
+    snapshotBuilding = true;
+  }
+
+  function runSnapshotCallbacks(callbacks) {
+    if (callbacks.length === 0) {
+      return undefined;
+    }
+    const pending = ArrayPrototypeSplice(callbacks, 0);
+    return (async () => {
+      for (let i = 0; i < pending.length; i++) {
+        await pending[i]();
+      }
+    })();
+  }
+
+  function runSnapshotSerializeCallbacks() {
+    return runSnapshotCallbacks(snapshotSerializeCallbacks);
+  }
+
+  function runSnapshotDeserializeCallbacks() {
+    return runSnapshotCallbacks(snapshotDeserializeCallbacks);
+  }
 
   function addSnapshotHooks(prepare, restore) {
     if (prepare) {
@@ -1073,6 +1130,7 @@
   }
 
   function runSnapshotRestoreHooks(args) {
+    snapshotBuilding = false;
     for (let i = 0; i < snapshotRestoreHooks.length; i++) {
       snapshotRestoreHooks[i](args);
     }
@@ -1083,6 +1141,10 @@
     addSnapshotHooks,
     runSnapshotPrepareHooks,
     runSnapshotRestoreHooks,
+    snapshotMeta,
+    startSnapshotBuild,
+    runSnapshotSerializeCallbacks,
+    runSnapshotDeserializeCallbacks,
     internalRidSymbol: Symbol("Deno.internal.rid"),
     internalFdSymbol: Symbol("Deno.internal.fd"),
     resources,

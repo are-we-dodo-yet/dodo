@@ -98,6 +98,7 @@ pub struct ContextState {
   // exposed to JS. Stands in for the [[Instance]] slot of the Wasm module
   // record from the ESM integration proposal (same trick as Node.js).
   pub(crate) wasm_instances_map: RefCell<Option<v8::Global<v8::Object>>>,
+  pub(crate) snapshot_meta: RefCell<Option<v8::Global<v8::Object>>>,
   pub(crate) unrefed_ops: UnrefedOps,
   pub(crate) activity_traces: RuntimeActivityTraces,
   pub(crate) pending_ops: Rc<OpDriverImpl>,
@@ -217,6 +218,7 @@ impl ContextState {
       deno_core_obj: Default::default(),
       wasm_instance_fn: Default::default(),
       wasm_instances_map: Default::default(),
+      snapshot_meta: Default::default(),
       activity_traces: Default::default(),
       op_ctxs,
       op_method_decls,

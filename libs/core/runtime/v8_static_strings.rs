@@ -43,6 +43,8 @@ v8_static_strings!(
   OPS = "ops",
   RESOLVE = "resolve",
   SET_UP_ASYNC_STUB = "setUpAsyncStub",
+  SNAPSHOT = "snapshot",
+  SNAPSHOT_META = "snapshotMeta",
   STACK = "stack",
   TYPE = "type",
   URL = "url",

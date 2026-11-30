@@ -590,6 +590,10 @@ function startupSnapshotSetDeserializeMainFunction(
     );
   }
   deserializeMainCalled = true;
+  if (core.snapshotMeta.snapshotting) {
+    core.snapshotMeta.onDeserialize(() => fn(data));
+    return;
+  }
   fn(data);
 }
 
@@ -598,6 +602,10 @@ function startupSnapshotAddSerializeCallback(
   data?: unknown,
 ) {
   validateFunction(fn, "callback");
+  if (core.snapshotMeta.snapshotting) {
+    core.snapshotMeta.onSerialize(() => fn(data));
+    return;
+  }
   ArrayPrototypePush(serializeCallbacks, { fn, data });
 }
 
@@ -606,11 +614,15 @@ function startupSnapshotAddDeserializeCallback(
   data?: unknown,
 ) {
   validateFunction(fn, "callback");
+  if (core.snapshotMeta.snapshotting) {
+    core.snapshotMeta.onDeserialize(() => fn(data));
+    return;
+  }
   ArrayPrototypePush(deserializeCallbacks, { fn, data });
 }
 
 function startupSnapshotIsBuildingSnapshot() {
-  return false;
+  return core.snapshotMeta.snapshotting;
 }
 
 const startupSnapshot = ObjectFreeze({

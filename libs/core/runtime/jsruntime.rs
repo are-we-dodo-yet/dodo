@@ -2161,6 +2161,19 @@ impl JsRuntime {
         .borrow_mut()
         .replace(wasm_instances_map);
     }
+    if will_snapshot {
+      scope!(scope, self);
+      let context_local = v8::Local::new(scope, realm.context());
+      let core_obj = match realm.0.context_state.deno_core_obj.borrow().clone()
+      {
+        Some(obj) => v8::Local::new(scope, obj),
+        None => bindings::deno_core_obj_from_global(scope, context_local),
+      };
+      let snapshot_meta: v8::Local<v8::Object> =
+        bindings::get(scope, core_obj, SNAPSHOT_META, "Deno.core.snapshotMeta");
+      let snapshot_meta = v8::Global::new(scope, snapshot_meta);
+      state_rc.snapshot_meta.borrow_mut().replace(snapshot_meta);
+    }
   }
 
   /// Returns the runtime's op state, which can be used to maintain ops

@@ -1457,6 +1457,12 @@ pub extern "C" fn host_initialize_import_meta_object_callback(
   let main_val = v8::Boolean::new(scope, main);
   meta.create_data_property(scope, main_key.into(), main_val.into());
 
+  if let Some(snapshot_meta) = state.snapshot_meta.borrow().as_ref() {
+    let snapshot_key = SNAPSHOT.v8_string(scope).unwrap();
+    let snapshot_val = v8::Local::new(scope, snapshot_meta.clone());
+    meta.create_data_property(scope, snapshot_key.into(), snapshot_val.into());
+  }
+
   // Add special method that allows Wasm module to instantiate themselves.
   if module_type == ModuleType::Wasm {
     let wasm_instance_key = WASM_INSTANCE.v8_string(scope).unwrap();

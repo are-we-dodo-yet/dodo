@@ -1032,6 +1032,7 @@ impl LibMainWorker {
   /// without hand-copying the rest of `run`.
   pub async fn execute_load_phase(&mut self) -> Result<(), CoreError> {
     if self.worker.has_snapshotted_main_module() {
+      self.worker.run_snapshot_deserialize_callbacks().await?;
       self.worker.call_snapshotted_main_module()?;
     } else {
       // Run preload modules first if they were defined
@@ -1084,6 +1085,7 @@ impl LibMainWorker {
     let id = self.worker.preload_side_module(&self.main_module).await?;
     self.worker.evaluate_module(id).await?;
     self.worker.check_snapshot_evaluation()?;
+    self.worker.run_snapshot_serialize_callbacks().await?;
     self
       .worker
       .prepare_snapshot(Some(id))
