@@ -26,7 +26,7 @@ use crate::util::progress_bar::ProgressBarStyle;
 
 /// Version of the `laufey` capi crate pinned in the workspace Cargo.lock.
 /// Populated by `cli/build.rs` and used to resolve matching prebuilt backend
-/// binaries from `github.com/littledivy/laufey/releases/tag/v{LAUFEY_VERSION}`.
+/// binaries from `github.com/are-we-dodo-yet/laufey/releases/tag/v{LAUFEY_VERSION}`.
 const LAUFEY_VERSION: &str = env!("LAUFEY_VERSION");
 
 /// Rustc target triple the deno binary was built for. Used as the default
@@ -1659,12 +1659,6 @@ async fn package_windows_app_dir(
   }
 
   // Copy the compiled dylib (denort.dll) alongside the backend binary.
-  //
-  // No `linux_colocated_runtime_name` equivalent is needed here: the Windows
-  // launcher is `<app>.exe`, so the same chop-at-the-last-dot lookup removes a
-  // real `.exe` extension and lands on `<app>.dll` for any app name, dotted or
-  // not. Linux launchers have no extension for the chop to consume, which is
-  // why only that side has to pre-truncate.
   let AppDirTargets {
     dest_dylib,
     launcher_path,
@@ -1742,9 +1736,7 @@ async fn package_windows_app_dir(
 /// ```
 ///
 /// The backend binary is renamed to `AppName` so it auto-loads the co-located
-/// runtime — no launcher shell script is needed. The runtime file name is the
-/// one the launcher resolves (see [`linux_colocated_runtime_name`]), which is
-/// `AppName.so` unless the app name itself contains a dot.
+/// runtime — no launcher shell script is needed.
 async fn package_linux_app_dir(
   dylib_path: &Path,
   desktop_flags: &DesktopFlags,
@@ -1796,7 +1788,10 @@ async fn package_linux_app_dir(
   // next to the binary. It reads the real path via `/proc/self/exe`, which
   // follows the `/usr/bin/<pkg>` -> `/usr/lib/<pkg>/<app>` symlink that
   // `.deb`/`.rpm` install (issue #35623), so no wrapper script is needed.
-  let runtime_name = linux_colocated_runtime_name(&app_name);
+  let runtime_name = laufey_bundle::colocated_runtime_file_name(
+    &app_name,
+    laufey_bundle::Os::Linux,
+  );
   let AppDirTargets {
     dest_dylib,
     launcher_path,
@@ -2198,7 +2193,7 @@ fn laufey_archive_name(backend: &str, target: &str) -> String {
 
 fn laufey_release_url(file: &str) -> String {
   format!(
-    "https://github.com/littledivy/laufey/releases/download/v{LAUFEY_VERSION}/{file}"
+    "https://github.com/are-we-dodo-yet/laufey/releases/download/v{LAUFEY_VERSION}/{file}"
   )
 }
 
@@ -3062,41 +3057,6 @@ fn dylib_parts(dylib_path: &Path) -> Result<DylibParts<'_>, AnyError> {
   })
 }
 
-/// The runtime library filename the Linux launcher resolves for an app named
-/// `app_name`.
-///
-/// laufey's `LaufeyFindColocatedRuntime` chops everything after the last dot of
-/// the executable's file name — an extension a Linux launcher doesn't have —
-/// and appends `.so`. So a launcher named `MyApp-2.9.2` opens `MyApp-2.9.so`,
-/// not `MyApp-2.9.2.so` (issue #35971). Mirror that here so the library we ship
-/// is the one the launcher actually opens.
-///
-/// # This is coupled to laufey's behaviour, across a repo boundary
-///
-/// Mirrored against **laufey 0.7.0** (see `cli/rt_desktop/Cargo.toml`), whose
-/// lookup this reproduces; it is verified only by apps starting, since the
-/// chop lives in laufey's C++ backend and nothing here can assert on it.
-///
-/// The coupling is two-way and silent. If laufey changes
-/// `LaufeyFindColocatedRuntime` to strip only a known extension, every app
-/// built by this version of Deno stops starting: the launcher would begin
-/// looking for `MyApp-2.9.2.so`, which we deliberately do not ship. **Re-check
-/// this function when bumping laufey**, and if the lookup has changed, ship
-/// the library under the name the new lookup resolves.
-fn linux_colocated_runtime_name(app_name: &str) -> String {
-  // A dot at index 0 is treated as part of the name (`.hidden`) rather than an
-  // extension. Unlike the truncation itself, this carve-out has NOT been
-  // verified against the backend — a plain `strrchr(name, '.')` there would
-  // find the dot at index 0 and look for `.so` instead. Reaching it requires
-  // `--output .hidden`, so it is theoretical, but if a dotfile-named app ever
-  // fails to start this is the first thing to check.
-  let base = match app_name.rfind('.') {
-    Some(dot) if dot > 0 => &app_name[..dot],
-    _ => app_name,
-  };
-  format!("{base}.so")
-}
-
 /// The three app-dir paths a packager writes, resolved and checked together.
 #[derive(Debug)]
 struct AppDirTargets {
@@ -3182,9 +3142,15 @@ fn reject_backend_file_collision(
 ///   (laufey `webview/src/main_mac.mm`).
 /// - `cef` derives `<backend-executable-basename>.dylib` next to the binary
 ///   (laufey `LaufeyFindColocatedRuntime`, `cef/src/runtime_loader.cc`).
-fn macos_runtime_dylib_name(backend: &str, laufey_exe_stem: &str) -> String {
+fn macos_runtime_dylib_name(
+  backend: &str,
+  laufey_executable_name: &str,
+) -> String {
   if backend == "cef" {
-    format!("{laufey_exe_stem}.dylib")
+    laufey_bundle::colocated_runtime_file_name(
+      laufey_executable_name,
+      laufey_bundle::Os::MacOs,
+    )
   } else {
     "libruntime.dylib".to_string()
   }
@@ -3281,7 +3247,7 @@ async fn package_macos_app_bundle(
   // the bundle's CFBundleExecutable directly (see Info.plist below), so the
   // process LaunchServices launches IS the GUI process. See denoland/deno#35619.
   let dest_dylib =
-    macos_dir.join(macos_runtime_dylib_name(backend, &laufey_exe_stem));
+    macos_dir.join(macos_runtime_dylib_name(backend, &laufey_executable_name));
   std::fs::copy(dylib_path, &dest_dylib)?;
 
   // Resolve the bundle identifier. The user-configured `identifier` is
@@ -5955,11 +5921,9 @@ mod tests {
   #[test]
   fn release_url_uses_v_prefix() {
     let url = laufey_release_url("laufey-cef-aarch64-apple-darwin.tar.gz");
-    assert!(
-      url.starts_with(
-        "https://github.com/littledivy/laufey/releases/download/v"
-      )
-    );
+    assert!(url.starts_with(
+      "https://github.com/are-we-dodo-yet/laufey/releases/download/v"
+    ));
     assert!(url.ends_with("/laufey-cef-aarch64-apple-darwin.tar.gz"));
     // No spaces, no shell metachars — this string is fed to `curl` and to
     // log messages.
@@ -6211,36 +6175,6 @@ def456  other.zip
     let _ = dylib_parts(empty); // not panicking is the regression test
   }
 
-  // --- linux_colocated_runtime_name ---
-
-  #[test]
-  fn linux_colocated_runtime_name_plain() {
-    assert_eq!(linux_colocated_runtime_name("MyApp"), "MyApp.so");
-  }
-
-  #[test]
-  fn linux_colocated_runtime_name_matches_launcher_lookup() {
-    // The launcher strips everything after the last dot of its own file name
-    // and appends `.so`, so a dotted app name must ship the library under the
-    // truncated name — otherwise it starts up with "No runtime library found"
-    // (issue #35971).
-    assert_eq!(
-      linux_colocated_runtime_name("template-deno2.9.2-desktop-vue3-vite8"),
-      "template-deno2.9.so"
-    );
-    assert_eq!(
-      linux_colocated_runtime_name("myapp.v1.2.3"),
-      "myapp.v1.2.so"
-    );
-  }
-
-  #[test]
-  fn linux_colocated_runtime_name_leading_dot_is_not_an_extension() {
-    // The launcher only treats a dot past position 0 as an extension, so a
-    // dotfile name keeps its whole name.
-    assert_eq!(linux_colocated_runtime_name(".hidden"), ".hidden.so");
-  }
-
   // --- resolve_app_dir_targets ---
 
   /// An app dir as the packagers find it: a copy of the backend directory,
@@ -6264,31 +6198,25 @@ def456  other.zip
     let targets = resolve_app_dir_targets(
       &app_dir,
       "MyApp-2.9.2",
-      &linux_colocated_runtime_name("MyApp-2.9.2"),
+      &laufey_bundle::colocated_runtime_file_name(
+        "MyApp-2.9.2",
+        laufey_bundle::Os::Linux,
+      ),
       "MyApp-2.9.2",
       "laufey",
     )
     .unwrap();
-    // The dotted name keeps every dot in the launcher, while the library is
-    // pre-truncated to what the launcher's own chop will look for (#35971).
     assert_eq!(targets.launcher_path, app_dir.join("MyApp-2.9.2"));
-    assert_eq!(targets.dest_dylib, app_dir.join("MyApp-2.9.so"));
+    assert_eq!(targets.dest_dylib, app_dir.join("MyApp-2.9.2.so"));
     assert_eq!(targets.staged_backend, app_dir.join("laufey"));
   }
 
   #[test]
   fn resolve_app_dir_targets_rejects_library_landing_on_the_launcher() {
-    // `--output myapp.so`: the library truncates back to `myapp.so`, which is
-    // the launcher path. Covers the `dest_dylib == launcher_path` bail that
-    // `package_linux_app_dir` reaches.
     let tmp = tempfile::tempdir().unwrap();
     let app_dir = fake_backend_app_dir(tmp.path(), &["libcef.so", "laufey"]);
     let err = resolve_app_dir_targets(
-      &app_dir,
-      "myapp.so",
-      &linux_colocated_runtime_name("myapp.so"),
-      "myapp.so",
-      "laufey",
+      &app_dir, "myapp.so", "myapp.so", "myapp.so", "laufey",
     )
     .unwrap_err()
     .to_string();
@@ -6305,7 +6233,10 @@ def456  other.zip
     let err = resolve_app_dir_targets(
       &linux_dir,
       "libcef",
-      &linux_colocated_runtime_name("libcef"),
+      &laufey_bundle::colocated_runtime_file_name(
+        "libcef",
+        laufey_bundle::Os::Linux,
+      ),
       "libcef",
       "laufey",
     )
@@ -6379,7 +6310,10 @@ def456  other.zip
       resolve_app_dir_targets(
         &app_dir,
         "libcef",
-        &linux_colocated_runtime_name("libcef"),
+        &laufey_bundle::colocated_runtime_file_name(
+          "libcef",
+          laufey_bundle::Os::Linux
+        ),
         "libcef",
         "laufey",
       )

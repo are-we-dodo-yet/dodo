@@ -2249,6 +2249,7 @@ dependencies = [
  "indexmap",
  "jsonc-parser",
  "keyring",
+ "laufey-bundle",
  "lax-css",
  "lax-markup",
  "lax-sql",
@@ -6578,13 +6579,17 @@ dependencies = [
 
 [[package]]
 name = "laufey"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a2a04490eb866f17dcbbb44c8277b45964eeb0f68bb17c444e69c2feff0db94"
+version = "0.8.2"
+source = "git+https://github.com/are-we-dodo-yet/laufey?rev=3b286491a2caa81a5ae369840663990729a052f1#3b286491a2caa81a5ae369840663990729a052f1"
 dependencies = [
  "bindgen 0.72.1",
  "tokio",
 ]
+
+[[package]]
+name = "laufey-bundle"
+version = "0.8.1"
+source = "git+https://github.com/are-we-dodo-yet/laufey?rev=3b286491a2caa81a5ae369840663990729a052f1#3b286491a2caa81a5ae369840663990729a052f1"
 
 [[package]]
 name = "lax-core"

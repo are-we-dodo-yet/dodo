@@ -44,7 +44,7 @@ use denort::run::RunOptions;
 /// makes the failure mode obvious instead of "the desktop app silently won't
 /// launch".
 const _: () = assert!(
-  laufey::LAUFEY_API_VERSION == 34,
+  laufey::LAUFEY_API_VERSION == 35,
   "LAUFEY_API_VERSION mismatch: update this assert and the prebuilt backend release pin in cli/tools/desktop.rs when laufey bumps its API version",
 );
 
@@ -638,12 +638,26 @@ impl denort::desktop::DesktopApi for WefDesktopApi {
     laufey::prompt(title, message, default_value)
   }
 
-  fn read_clipboard_text(&self) -> Option<String> {
-    laufey::read_clipboard_text()
+  fn read_clipboard_text(
+    &self,
+  ) -> deno_core::futures::future::BoxFuture<'static, Option<String>> {
+    Box::pin(laufey::read_clipboard_text())
   }
 
-  fn write_clipboard_text(&self, text: &str) {
-    laufey::write_clipboard_text(text);
+  fn write_clipboard_text(
+    &self,
+    text: String,
+  ) -> deno_core::futures::future::BoxFuture<
+    'static,
+    Result<(), deno_error::JsErrorBox>,
+  > {
+    Box::pin(async move {
+      laufey::write_clipboard_text(&text).await.map_err(|_| {
+        deno_error::JsErrorBox::type_error(
+          "clipboard text must not contain a NUL character",
+        )
+      })
+    })
   }
 
   fn set_dock_badge(&self, text: &str) {

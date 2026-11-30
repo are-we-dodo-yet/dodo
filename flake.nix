@@ -13,6 +13,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     crane.url = "github:ipetkov/crane";
+    laufey = {
+      url = "github:are-we-dodo-yet/laufey/3b286491a2caa81a5ae369840663990729a052f1";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.rust-overlay.follows = "rust-overlay";
+    };
   };
 
   outputs =
@@ -37,6 +42,7 @@
       perSystem =
         {
           system,
+          inputs',
           pkgs,
           lib,
           config,
@@ -89,12 +95,15 @@
                 )
               )
           );
+          laufeyCef = inputs'.laufey.packages.cef;
           laufeyBackends = lib.filterAttrs (_: archive: laufeySums ? ${archive}) (
-            lib.mapAttrs (_: name: "laufey-${name}-${rustyV8Target}.tar.gz") {
-              cef = "cef";
-              webview = "webview";
-              raw = "winit";
-            }
+            lib.mapAttrs (_: name: "laufey-${name}-${rustyV8Target}.tar.gz") (
+              {
+                webview = "webview";
+                raw = "winit";
+              }
+              // lib.optionalAttrs (!isLinux) { cef = "cef"; }
+            )
           );
           laufey =
             pkgs.runCommand "laufey-${laufeyVersion}"
@@ -107,7 +116,7 @@
                     backend: archive:
                     let
                       src = pkgs.fetchurl {
-                        url = "https://github.com/littledivy/laufey/releases/download/v${laufeyVersion}/${archive}";
+                        url = "https://github.com/are-we-dodo-yet/laufey/releases/download/v${laufeyVersion}/${archive}";
                         sha256 = laufeySums.${archive};
                       };
                     in
@@ -117,6 +126,10 @@
                     ''
                   ) laufeyBackends
                 )
+                + lib.optionalString isLinux ''
+                  mkdir -p $out/cef
+                  ln -s ${laufeyCef} $out/cef/${rustyV8Target}
+                ''
               );
 
           commonArgs = {
@@ -140,6 +153,8 @@
             RUSTY_V8_ARCHIVE = rustyV8;
 
             outputHashes = {
+              "git+https://github.com/are-we-dodo-yet/laufey?rev=3b286491a2caa81a5ae369840663990729a052f1#3b286491a2caa81a5ae369840663990729a052f1" =
+                "sha256-+Q6WXo9Zs7hayC8aio4GfFvTyQcJ6phf1o8s9DCagcg=";
               "git+https://github.com/are-we-dodo-yet/denokv#2da66c0ee618d9558a23da86348db12dd5da273d" =
                 "sha256-Y+eehqBLA9PGscAg47gm1RAZniciWSElZteZiJrCO/M=";
               "git+https://github.com/are-we-dodo-yet/dprint-plugin-json?rev=68efb846b4951e47aa8ba3324a260cffaa830313#68efb846b4951e47aa8ba3324a260cffaa830313" =
@@ -267,7 +282,8 @@
                 '';
 
             default = config.packages.deno;
-          };
+          }
+          // lib.optionalAttrs isLinux { inherit laufeyCef; };
 
           apps.nix-update-rusty-v8 = {
             type = "app";
