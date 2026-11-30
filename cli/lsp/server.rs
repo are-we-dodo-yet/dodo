@@ -10,16 +10,11 @@ use bytes::Bytes;
 use dashmap::DashMap;
 use deno_core::error::AnyError;
 use deno_core::futures::FutureExt;
-use deno_core::futures::StreamExt;
 use deno_core::futures::future::BoxFuture;
-use deno_core::futures::future::LocalBoxFuture;
 use deno_core::futures::stream;
-use deno_core::futures::stream::FuturesUnordered;
 use deno_core::serde_json;
-use deno_core::serde_json::Value;
 use serde::Deserialize;
 use tokio::sync::mpsc;
-use tokio::sync::oneshot;
 use tokio_util::io::StreamReader;
 use tokio_util::sync::CancellationToken;
 use tower::Service;
@@ -29,56 +24,47 @@ use tower_lsp_server::jsonrpc::Error as LspError;
 use tower_lsp_server::jsonrpc::Id;
 use tower_lsp_server::jsonrpc::Request;
 use tower_lsp_server::jsonrpc::Response;
-use tower_lsp_server::jsonrpc::Result as LspResult;
-use tower_lsp_server::ls_types::request::GotoImplementationParams;
-use tower_lsp_server::ls_types::request::GotoImplementationResponse;
-use tower_lsp_server::ls_types::request::GotoTypeDefinitionParams;
-use tower_lsp_server::ls_types::request::GotoTypeDefinitionResponse;
-use tower_lsp_server::ls_types::*;
 
 use super::client::Client;
 use super::language_server::LanguageServer;
 use super::lsp_custom;
-use super::lsp_custom::TaskDefinition;
 use super::testing;
 
 tokio::task_local! {
   static REQUEST_TOKEN: CancellationToken;
 }
 
+pub fn request_token() -> CancellationToken {
+  REQUEST_TOKEN
+    .try_with(CancellationToken::clone)
+    .unwrap_or_default()
+}
+
 pub async fn serve() -> Result<(), AnyError> {
-  let (jobs_tx, jobs_rx) = mpsc::unbounded_channel();
-  let mut server = None;
-  let (service, socket) = LspService::build(|client| {
-    server = Some(LanguageServer::new(Client::from_tower(client)));
-    LanguageServerProxy { jobs: jobs_tx }
-  })
-  .custom_method(
-    lsp_custom::PERFORMANCE_REQUEST,
-    LanguageServerProxy::performance_request,
-  )
-  .custom_method(
-    lsp_custom::INFERRED_TYPE_REQUEST,
-    LanguageServerProxy::inferred_type,
-  )
-  .custom_method(
-    lsp_custom::TASK_REQUEST,
-    LanguageServerProxy::task_definitions,
-  )
-  .custom_method(
-    testing::TEST_RUN_REQUEST,
-    LanguageServerProxy::test_run_request,
-  )
-  .custom_method(
-    testing::TEST_RUN_CANCEL_REQUEST,
-    LanguageServerProxy::test_run_cancel_request,
-  )
-  .custom_method(
-    lsp_custom::VIRTUAL_TEXT_DOCUMENT,
-    LanguageServerProxy::virtual_text_document,
-  )
-  .finish();
-  let server = server.expect("LspService::build calls init");
+  let (service, socket) =
+    LspService::build(|client| LanguageServer::new(Client::from_tower(client)))
+      .custom_method(
+        lsp_custom::PERFORMANCE_REQUEST,
+        LanguageServer::performance_request,
+      )
+      .custom_method(
+        lsp_custom::INFERRED_TYPE_REQUEST,
+        LanguageServer::inferred_type,
+      )
+      .custom_method(lsp_custom::TASK_REQUEST, LanguageServer::task_definitions)
+      .custom_method(
+        testing::TEST_RUN_REQUEST,
+        LanguageServer::test_run_request,
+      )
+      .custom_method(
+        testing::TEST_RUN_CANCEL_REQUEST,
+        LanguageServer::test_run_cancel_request,
+      )
+      .custom_method(
+        lsp_custom::VIRTUAL_TEXT_DOCUMENT,
+        LanguageServer::virtual_text_document,
+      )
+      .finish();
 
   let pending = Arc::new(PendingRequests::default());
   let stdin = spawn_stdin_reader(pending.clone())?;
@@ -86,259 +72,11 @@ pub async fn serve() -> Result<(), AnyError> {
     inner: service,
     pending,
   };
-  let serve = Server::new(stdin, tokio::io::stdout(), socket)
+  Server::new(stdin, tokio::io::stdout(), socket)
     .concurrency_level(32)
-    .serve(service);
-
-  tokio::select! {
-    () = serve => {}
-    () = run_jobs(&server, jobs_rx) => {}
-  }
+    .serve(service)
+    .await;
   Ok(())
-}
-
-type Job =
-  Box<dyn for<'a> FnOnce(&'a LanguageServer) -> LocalBoxFuture<'a, ()> + Send>;
-
-fn job<F>(f: F) -> Job
-where
-  F: for<'a> FnOnce(&'a LanguageServer) -> LocalBoxFuture<'a, ()>
-    + Send
-    + 'static,
-{
-  Box::new(f)
-}
-
-async fn run_jobs(
-  server: &LanguageServer,
-  mut jobs: mpsc::UnboundedReceiver<Job>,
-) {
-  let mut running = FuturesUnordered::new();
-  loop {
-    tokio::select! {
-      job = jobs.recv() => match job {
-        Some(job) => running.push(job(server)),
-        None => break,
-      },
-      Some(()) = running.next() => {}
-    }
-  }
-  while running.next().await.is_some() {}
-}
-
-trait CancelledResponse {
-  fn cancelled() -> Self;
-}
-
-impl CancelledResponse for () {
-  fn cancelled() {}
-}
-
-impl<T> CancelledResponse for LspResult<T> {
-  fn cancelled() -> Self {
-    Err(LspError::request_cancelled())
-  }
-}
-
-struct LanguageServerProxy {
-  jobs: mpsc::UnboundedSender<Job>,
-}
-
-impl LanguageServerProxy {
-  async fn call<R, F>(&self, f: F) -> R
-  where
-    R: CancelledResponse + Send + 'static,
-    F: for<'a> FnOnce(
-        &'a LanguageServer,
-        CancellationToken,
-      ) -> LocalBoxFuture<'a, R>
-      + Send
-      + 'static,
-  {
-    let token = REQUEST_TOKEN
-      .try_with(CancellationToken::clone)
-      .unwrap_or_default();
-    let guard = token.clone().drop_guard();
-    let (tx, rx) = oneshot::channel();
-    let job = job(move |server| {
-      async move {
-        tokio::select! {
-          biased;
-          () = token.cancelled() => {}
-          response = f(server, token.clone()) => {
-            let _ = tx.send(response);
-          }
-        }
-      }
-      .boxed_local()
-    });
-    let response = if self.jobs.send(job).is_ok() {
-      rx.await.unwrap_or_else(|_| R::cancelled())
-    } else {
-      R::cancelled()
-    };
-    guard.disarm();
-    response
-  }
-
-  async fn performance_request(&self) -> LspResult<Option<Value>> {
-    self
-      .call(|server, token| server.performance_request(token).boxed_local())
-      .await
-  }
-
-  async fn inferred_type(
-    &self,
-    params: Option<Value>,
-  ) -> LspResult<Option<Value>> {
-    self
-      .call(move |server, token| {
-        server.inferred_type(params, token).boxed_local()
-      })
-      .await
-  }
-
-  async fn task_definitions(&self) -> LspResult<Vec<TaskDefinition>> {
-    self
-      .call(|server, token| server.task_definitions(token).boxed_local())
-      .await
-  }
-
-  async fn test_run_request(
-    &self,
-    params: Option<Value>,
-  ) -> LspResult<Option<Value>> {
-    self
-      .call(move |server, token| {
-        server.test_run_request(params, token).boxed_local()
-      })
-      .await
-  }
-
-  async fn test_run_cancel_request(
-    &self,
-    params: Option<Value>,
-  ) -> LspResult<Option<Value>> {
-    self
-      .call(move |server, token| {
-        server.test_run_cancel_request(params, token).boxed_local()
-      })
-      .await
-  }
-
-  async fn virtual_text_document(
-    &self,
-    params: Option<Value>,
-  ) -> LspResult<Option<Value>> {
-    self
-      .call(move |server, token| {
-        server.virtual_text_document(params, token).boxed_local()
-      })
-      .await
-  }
-}
-
-macro_rules! forward_requests {
-  ($($name:ident($params:ty) -> $result:ty;)*) => {$(
-    async fn $name(&self, params: $params) -> LspResult<$result> {
-      self
-        .call(move |server, token| server.$name(params, token).boxed_local())
-        .await
-    }
-  )*};
-}
-
-macro_rules! forward_notifications {
-  ($($name:ident($params:ty);)*) => {$(
-    async fn $name(&self, params: $params) {
-      self
-        .call(move |server, _| server.$name(params).boxed_local())
-        .await
-    }
-  )*};
-}
-
-impl tower_lsp_server::LanguageServer for LanguageServerProxy {
-  async fn initialize(
-    &self,
-    params: InitializeParams,
-  ) -> LspResult<InitializeResult> {
-    self
-      .call(move |server, _| server.initialize(params).boxed_local())
-      .await
-  }
-
-  async fn shutdown(&self) -> LspResult<()> {
-    self
-      .call(|server, _| async move { server.shutdown() }.boxed_local())
-      .await
-  }
-
-  async fn symbol(
-    &self,
-    params: WorkspaceSymbolParams,
-  ) -> LspResult<Option<WorkspaceSymbolResponse>> {
-    self
-      .call(move |server, token| {
-        async move {
-          let symbols = server.symbol(params, token).await?;
-          Ok(symbols.map(WorkspaceSymbolResponse::Flat))
-        }
-        .boxed_local()
-      })
-      .await
-  }
-
-  forward_notifications! {
-    initialized(InitializedParams);
-    did_open(DidOpenTextDocumentParams);
-    did_change(DidChangeTextDocumentParams);
-    did_save(DidSaveTextDocumentParams);
-    did_close(DidCloseTextDocumentParams);
-    notebook_did_open(DidOpenNotebookDocumentParams);
-    notebook_did_change(DidChangeNotebookDocumentParams);
-    notebook_did_save(DidSaveNotebookDocumentParams);
-    notebook_did_close(DidCloseNotebookDocumentParams);
-    did_change_configuration(DidChangeConfigurationParams);
-    did_change_watched_files(DidChangeWatchedFilesParams);
-    did_change_workspace_folders(DidChangeWorkspaceFoldersParams);
-  }
-
-  forward_requests! {
-    execute_command(ExecuteCommandParams) -> Option<Value>;
-    document_symbol(DocumentSymbolParams) -> Option<DocumentSymbolResponse>;
-    formatting(DocumentFormattingParams) -> Option<Vec<TextEdit>>;
-    hover(HoverParams) -> Option<Hover>;
-    inlay_hint(InlayHintParams) -> Option<Vec<InlayHint>>;
-    code_action(CodeActionParams) -> Option<CodeActionResponse>;
-    code_lens(CodeLensParams) -> Option<Vec<CodeLens>>;
-    code_lens_resolve(CodeLens) -> CodeLens;
-    document_highlight(DocumentHighlightParams)
-      -> Option<Vec<DocumentHighlight>>;
-    references(ReferenceParams) -> Option<Vec<Location>>;
-    goto_definition(GotoDefinitionParams) -> Option<GotoDefinitionResponse>;
-    goto_type_definition(GotoTypeDefinitionParams)
-      -> Option<GotoTypeDefinitionResponse>;
-    completion(CompletionParams) -> Option<CompletionResponse>;
-    completion_resolve(CompletionItem) -> CompletionItem;
-    diagnostic(DocumentDiagnosticParams) -> DocumentDiagnosticReportResult;
-    goto_implementation(GotoImplementationParams)
-      -> Option<GotoImplementationResponse>;
-    folding_range(FoldingRangeParams) -> Option<Vec<FoldingRange>>;
-    incoming_calls(CallHierarchyIncomingCallsParams)
-      -> Option<Vec<CallHierarchyIncomingCall>>;
-    outgoing_calls(CallHierarchyOutgoingCallsParams)
-      -> Option<Vec<CallHierarchyOutgoingCall>>;
-    prepare_call_hierarchy(CallHierarchyPrepareParams)
-      -> Option<Vec<CallHierarchyItem>>;
-    rename(RenameParams) -> Option<WorkspaceEdit>;
-    selection_range(SelectionRangeParams) -> Option<Vec<SelectionRange>>;
-    semantic_tokens_full(SemanticTokensParams) -> Option<SemanticTokensResult>;
-    semantic_tokens_range(SemanticTokensRangeParams)
-      -> Option<SemanticTokensRangeResult>;
-    signature_help(SignatureHelpParams) -> Option<SignatureHelp>;
-    will_rename_files(RenameFilesParams) -> Option<WorkspaceEdit>;
-  }
 }
 
 #[derive(Default)]
@@ -421,14 +159,20 @@ where
     let token = self.pending.token(&id);
     let guard = PendingGuard {
       pending: self.pending.clone(),
-      id,
+      id: id.clone(),
     };
     let future =
       REQUEST_TOKEN.sync_scope(token.clone(), || self.inner.call(request));
     REQUEST_TOKEN
-      .scope(token, async move {
+      .scope(token.clone(), async move {
         let _guard = guard;
-        future.await
+        tokio::select! {
+          biased;
+          () = token.cancelled() => {
+            Ok(Some(Response::from_error(id, LspError::request_cancelled())))
+          }
+          response = future => response,
+        }
       })
       .boxed()
   }

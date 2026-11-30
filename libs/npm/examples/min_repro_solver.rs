@@ -3,11 +3,11 @@
 #![allow(clippy::print_stderr, reason = "example binary")]
 #![allow(clippy::disallowed_methods, reason = "example binary")]
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
 
 use deno_npm::registry::NpmPackageInfo;
 use deno_npm::registry::NpmPackageVersionInfo;
@@ -315,9 +315,16 @@ async fn run_resolver_and_get_snapshot(
   result.dep_graph_result.unwrap()
 }
 
-#[derive(Clone)]
 struct SubsetRegistryApi {
-  data: RefCell<HashMap<String, Arc<NpmPackageInfo>>>,
+  data: Mutex<HashMap<String, Arc<NpmPackageInfo>>>,
+}
+
+impl Clone for SubsetRegistryApi {
+  fn clone(&self) -> Self {
+    Self {
+      data: Mutex::new(self.data.lock().unwrap().clone()),
+    }
+  }
 }
 
 impl Default for SubsetRegistryApi {
@@ -333,7 +340,8 @@ impl SubsetRegistryApi {
   pub fn get_all_package_infos(&self) -> Vec<NpmPackageInfo> {
     self
       .data
-      .borrow()
+      .lock()
+      .unwrap()
       .values()
       .map(|i| i.as_ref().clone())
       .collect()
@@ -342,7 +350,8 @@ impl SubsetRegistryApi {
   pub fn get_version_info(&self, nv: &PackageNv) -> NpmPackageVersionInfo {
     self
       .data
-      .borrow()
+      .lock()
+      .unwrap()
       .get(nv.name.as_str())
       .unwrap()
       .versions
@@ -356,7 +365,7 @@ impl SubsetRegistryApi {
     nv: &PackageNv,
     version_info: NpmPackageVersionInfo,
   ) {
-    let mut data = self.data.borrow_mut();
+    let mut data = self.data.lock().unwrap();
     let mut package_info = data.get(nv.name.as_str()).unwrap().as_ref().clone();
     package_info
       .versions
@@ -365,13 +374,13 @@ impl SubsetRegistryApi {
   }
 }
 
-#[async_trait::async_trait(?Send)]
+#[async_trait::async_trait]
 impl NpmRegistryApi for SubsetRegistryApi {
   async fn package_info(
     &self,
     name: &str,
   ) -> Result<Arc<NpmPackageInfo>, NpmRegistryPackageInfoLoadError> {
-    if let Some(data) = self.data.borrow_mut().get(name).cloned() {
+    if let Some(data) = self.data.lock().unwrap().get(name).cloned() {
       return Ok(data);
     }
     let file_path = PathBuf::from(packument_cache_filepath(name));
@@ -380,7 +389,8 @@ impl NpmRegistryApi for SubsetRegistryApi {
     {
       self
         .data
-        .borrow_mut()
+        .lock()
+        .unwrap()
         .insert(name.to_string(), data.clone());
       return Ok(data);
     }
@@ -399,7 +409,8 @@ impl NpmRegistryApi for SubsetRegistryApi {
     let data = serde_json::from_str::<Arc<NpmPackageInfo>>(&text).unwrap();
     self
       .data
-      .borrow_mut()
+      .lock()
+      .unwrap()
       .insert(name.to_string(), data.clone());
     Ok(data)
   }

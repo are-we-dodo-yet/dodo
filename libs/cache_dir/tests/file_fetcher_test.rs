@@ -32,7 +32,7 @@ async fn test_file_fetcher_redirects() {
   #[derive(Debug)]
   struct TestHttpClient;
 
-  #[async_trait::async_trait(?Send)]
+  #[async_trait::async_trait]
   impl HttpClient for TestHttpClient {
     async fn send_no_follow(
       &self,
@@ -106,7 +106,7 @@ async fn test_file_fetcher_ensure_cached() {
   #[derive(Debug)]
   struct TestHttpClient;
 
-  #[async_trait::async_trait(?Send)]
+  #[async_trait::async_trait]
   impl HttpClient for TestHttpClient {
     async fn send_no_follow(
       &self,
@@ -207,7 +207,7 @@ async fn test_fetch_query_redirect_to_dts_is_cached() {
     request_count: deno_maybe_sync::MaybeArc<AtomicUsize>,
   }
 
-  #[async_trait::async_trait(?Send)]
+  #[async_trait::async_trait]
   impl HttpClient for TestHttpClient {
     async fn send_no_follow(
       &self,
@@ -335,7 +335,7 @@ async fn test_fetch_not_found_is_negatively_cached() {
     respond_success: deno_maybe_sync::MaybeArc<AtomicBool>,
   }
 
-  #[async_trait::async_trait(?Send)]
+  #[async_trait::async_trait]
   impl HttpClient for TestHttpClient {
     async fn send_no_follow(
       &self,

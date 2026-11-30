@@ -782,7 +782,8 @@ impl<
   }
 }
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 trait LoadOrCacheStrategy {
   type Response;
 
@@ -804,7 +805,8 @@ struct LoadStrategy<
   reporter: Option<GraphLoaderReporterRc>,
 }
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl<TBlobStore: BlobStore, TSys: DenoGraphLoaderSys, THttpClient: HttpClient>
   LoadOrCacheStrategy for LoadStrategy<TBlobStore, TSys, THttpClient>
 {
@@ -860,7 +862,8 @@ struct CacheStrategy<
   file_fetcher: PermissionedFileFetcherRc<TBlobStore, TSys, THttpClient>,
 }
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl<TBlobStore: BlobStore, TSys: DenoGraphLoaderSys, THttpClient: HttpClient>
   LoadOrCacheStrategy for CacheStrategy<TBlobStore, TSys, THttpClient>
 {
@@ -924,7 +927,7 @@ mod test {
   #[derive(Debug)]
   struct TestHttpClient;
 
-  #[async_trait::async_trait(?Send)]
+  #[async_trait::async_trait]
   impl deno_cache_dir::file_fetcher::HttpClient for TestHttpClient {
     async fn send_no_follow(
       &self,

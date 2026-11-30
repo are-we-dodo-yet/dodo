@@ -1062,29 +1062,32 @@ pub async fn get_deno_json_import_completions(
   }
   let offset_u32: u32 = line_index.offset(*position).ok()?.into();
   let offset = offset_u32 as usize;
-  let parse_result = jsonc_parser::parse_to_ast(
-    text,
-    &CollectOptions {
-      comments: CommentCollectionStrategy::Off,
-      tokens: false,
-    },
-    &ParseOptions {
-      allow_comments: true,
-      allow_trailing_commas: true,
-      allow_loose_object_property_names: false,
-      ..Default::default()
-    },
-  )
-  .ok()?;
-  let root_object = parse_result.value?.as_object()?.clone();
-  let mut path = Vec::new();
-  let string_lit = find_string_at(&root_object, offset, &mut path)?;
-  if !is_import_value_path(&path) {
-    return None;
-  }
-  let specifier_text = string_lit.value.as_ref();
-  let range =
-    jsonc_string_to_narrow_lsp_range(text, line_index, string_lit.range())?;
+  let (specifier_text, range) = {
+    let parse_result = jsonc_parser::parse_to_ast(
+      text,
+      &CollectOptions {
+        comments: CommentCollectionStrategy::Off,
+        tokens: false,
+      },
+      &ParseOptions {
+        allow_comments: true,
+        allow_trailing_commas: true,
+        allow_loose_object_property_names: false,
+        ..Default::default()
+      },
+    )
+    .ok()?;
+    let root_object = parse_result.value?.as_object()?.clone();
+    let mut path = Vec::new();
+    let string_lit = find_string_at(&root_object, offset, &mut path)?;
+    if !is_import_value_path(&path) {
+      return None;
+    }
+    let range =
+      jsonc_string_to_narrow_lsp_range(text, line_index, string_lit.range())?;
+    (string_lit.value.to_string(), range)
+  };
+  let specifier_text = specifier_text.as_str();
   if let Some(list) = get_jsr_completions(
     referrer,
     specifier_text,

@@ -131,7 +131,7 @@ error: Type checking failed.
 
 struct TestNpmPackageInfoProvider;
 
-#[async_trait::async_trait(?Send)]
+#[async_trait::async_trait]
 impl deno_lockfile::NpmPackageInfoProvider for TestNpmPackageInfoProvider {
   async fn get_npm_package_info(
     &self,

@@ -192,7 +192,7 @@ fn json_module_check_then_error() {
 
 struct TestNpmPackageInfoProvider;
 
-#[async_trait::async_trait(?Send)]
+#[async_trait::async_trait]
 impl NpmPackageInfoProvider for TestNpmPackageInfoProvider {
   async fn get_npm_package_info(
     &self,

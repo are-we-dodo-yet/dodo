@@ -1,7 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
@@ -10,7 +9,6 @@ use std::collections::VecDeque;
 use std::env;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use dashmap::DashMap;
@@ -87,6 +85,7 @@ use super::refactor;
 use super::registries::ModuleRegistry;
 use super::resolver::ImportMapHover;
 use super::resolver::LspResolver;
+use super::server::request_token;
 use super::test_code_actions::collect_test_code_actions;
 use super::testing;
 use super::text;
@@ -228,7 +227,7 @@ impl DidChangeBatchQueue {
 #[derive(Debug, Clone)]
 pub struct LanguageServer {
   client: Client,
-  pub inner: Rc<tokio::sync::RwLock<Inner>>,
+  pub inner: Arc<tokio::sync::RwLock<Inner>>,
   /// This is used to block out standard request handling until the complete
   /// user configuration has been fetched. This is done in the `initialized`
   /// handler which normally may occur concurrently with those other requests.
@@ -236,7 +235,7 @@ pub struct LanguageServer {
   /// `workspace/configuration` requests in the `initialize` handler. See:
   /// https://github.com/Microsoft/language-server-protocol/issues/567#issuecomment-2085131917
   init_flag: AsyncFlag,
-  did_change_batch_queue: RefCell<Option<Arc<DidChangeBatchQueue>>>,
+  did_change_batch_queue: Arc<Mutex<Option<Arc<DidChangeBatchQueue>>>>,
   performance: Arc<Performance>,
 }
 
@@ -378,7 +377,7 @@ impl LanguageServer {
     let performance = Arc::new(Performance::default());
     Self {
       client: client.clone(),
-      inner: Rc::new(tokio::sync::RwLock::new(Inner::new(
+      inner: Arc::new(tokio::sync::RwLock::new(Inner::new(
         client,
         performance.clone(),
       ))),
@@ -454,7 +453,7 @@ impl LanguageServer {
     let mark = self
       .performance
       .mark_with_args("lsp.cache", (&specifiers, &referrer));
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     let prepare_cache_result = self.inner.write().await.prepare_cache(
       specifiers,
       referrer,
@@ -477,7 +476,7 @@ impl LanguageServer {
         }
 
         // now get the lock back to update with the new information
-        *self.did_change_batch_queue.borrow_mut() = None;
+        *self.did_change_batch_queue.lock() = None;
         self.inner.write().await.post_cache().await;
         self.performance.measure(mark);
       }
@@ -491,10 +490,7 @@ impl LanguageServer {
     Ok(Some(json!(true)))
   }
 
-  pub async fn performance_request(
-    &self,
-    _token: CancellationToken,
-  ) -> LspResult<Option<Value>> {
+  pub async fn performance_request(&self) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     Ok(Some(self.inner.read().await.get_performance()))
   }
@@ -502,8 +498,8 @@ impl LanguageServer {
   pub async fn inferred_type(
     &self,
     params: Option<Value>,
-    token: CancellationToken,
   ) -> LspResult<Option<Value>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     match params.map(serde_json::from_value) {
       Some(Ok(params)) => Ok(Some(
@@ -525,10 +521,7 @@ impl LanguageServer {
     }
   }
 
-  pub async fn task_definitions(
-    &self,
-    _token: CancellationToken,
-  ) -> LspResult<Vec<TaskDefinition>> {
+  pub async fn task_definitions(&self) -> LspResult<Vec<TaskDefinition>> {
     self.init_flag.wait_raised().await;
     self.inner.read().await.task_definitions()
   }
@@ -536,7 +529,6 @@ impl LanguageServer {
   pub async fn test_run_request(
     &self,
     params: Option<Value>,
-    _token: CancellationToken,
   ) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     self.inner.read().await.test_run_request(params).await
@@ -545,7 +537,6 @@ impl LanguageServer {
   pub async fn test_run_cancel_request(
     &self,
     params: Option<Value>,
-    _token: CancellationToken,
   ) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     self.inner.read().await.test_run_cancel_request(params)
@@ -554,7 +545,6 @@ impl LanguageServer {
   pub async fn virtual_text_document(
     &self,
     params: Option<Value>,
-    _token: CancellationToken,
   ) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     match params.map(serde_json::from_value) {
@@ -606,7 +596,7 @@ impl LanguageServer {
         for (folder_uri, _) in folders.as_ref() {
           folder_settings.push((folder_uri.clone(), configs.next().unwrap()));
         }
-        *self.did_change_batch_queue.borrow_mut() = None;
+        *self.did_change_batch_queue.lock() = None;
         self
           .inner
           .write()
@@ -3651,11 +3641,10 @@ impl Inner {
   }
 }
 
-impl LanguageServer {
-  pub async fn execute_command(
+impl tower_lsp_server::LanguageServer for LanguageServer {
+  async fn execute_command(
     &self,
     params: ExecuteCommandParams,
-    _token: CancellationToken,
   ) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     if params.command == "deno.cache" {
@@ -3674,21 +3663,21 @@ impl LanguageServer {
         .cache(specifiers, referrer, options.force_global_cache)
         .await
     } else if params.command == "deno.reloadImportRegistries" {
-      *self.did_change_batch_queue.borrow_mut() = None;
+      *self.did_change_batch_queue.lock() = None;
       self.inner.write().await.reload_import_registries().await
     } else {
       Ok(None)
     }
   }
 
-  pub async fn initialize(
+  async fn initialize(
     &self,
     params: InitializeParams,
   ) -> LspResult<InitializeResult> {
     self.inner.write().await.initialize(params)
   }
 
-  pub async fn initialized(&self, _: InitializedParams) {
+  async fn initialized(&self, _: InitializedParams) {
     self.refresh_configuration().await;
     let (registrations, http_client) = {
       let mut inner = self.inner.write().await;
@@ -3735,20 +3724,20 @@ impl LanguageServer {
     lsp_log!("Server ready.");
   }
 
-  pub fn shutdown(&self) -> LspResult<()> {
+  async fn shutdown(&self) -> LspResult<()> {
     Ok(())
   }
 
-  pub async fn did_open(&self, params: DidOpenTextDocumentParams) {
+  async fn did_open(&self, params: DidOpenTextDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.did_open(params);
   }
 
-  pub async fn did_change(&self, params: DidChangeTextDocumentParams) {
+  async fn did_change(&self, params: DidChangeTextDocumentParams) {
     self.init_flag.wait_raised().await;
     let (batch_queue, token) = {
-      let existing = self.did_change_batch_queue.borrow_mut().take();
+      let existing = self.did_change_batch_queue.lock().take();
       let batch_queue = existing
         .filter(|q| q.uri == params.text_document.uri)
         .unwrap_or_else(|| {
@@ -3758,7 +3747,7 @@ impl LanguageServer {
         version: params.text_document.version,
         content_changes: params.content_changes,
       });
-      *self.did_change_batch_queue.borrow_mut() = Some(batch_queue.clone());
+      *self.did_change_batch_queue.lock() = Some(batch_queue.clone());
       (batch_queue, token)
     };
     tokio::select! {
@@ -3770,47 +3759,41 @@ impl LanguageServer {
     }
   }
 
-  pub async fn did_save(&self, params: DidSaveTextDocumentParams) {
+  async fn did_save(&self, params: DidSaveTextDocumentParams) {
     self.init_flag.wait_raised().await;
     self.inner.read().await.did_save(params).await;
   }
 
-  pub async fn did_close(&self, params: DidCloseTextDocumentParams) {
+  async fn did_close(&self, params: DidCloseTextDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.did_close(params);
   }
 
-  pub async fn notebook_did_open(&self, params: DidOpenNotebookDocumentParams) {
+  async fn notebook_did_open(&self, params: DidOpenNotebookDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.notebook_did_open(params)
   }
 
-  pub async fn notebook_did_change(
-    &self,
-    params: DidChangeNotebookDocumentParams,
-  ) {
+  async fn notebook_did_change(&self, params: DidChangeNotebookDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.notebook_did_change(params)
   }
 
-  pub async fn notebook_did_save(&self, params: DidSaveNotebookDocumentParams) {
+  async fn notebook_did_save(&self, params: DidSaveNotebookDocumentParams) {
     self.init_flag.wait_raised().await;
     self.inner.read().await.notebook_did_save(params).await
   }
 
-  pub async fn notebook_did_close(
-    &self,
-    params: DidCloseNotebookDocumentParams,
-  ) {
+  async fn notebook_did_close(&self, params: DidCloseNotebookDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.notebook_did_close(params)
   }
 
-  pub async fn did_change_configuration(
+  async fn did_change_configuration(
     &self,
     params: DidChangeConfigurationParams,
   ) {
@@ -3819,7 +3802,7 @@ impl LanguageServer {
       .performance
       .mark_with_args("lsp.did_change_configuration", &params);
     self.refresh_configuration().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self
       .inner
       .write()
@@ -3829,12 +3812,12 @@ impl LanguageServer {
     self.performance.measure(mark);
   }
 
-  pub async fn did_change_watched_files(
+  async fn did_change_watched_files(
     &self,
     params: DidChangeWatchedFilesParams,
   ) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self
       .inner
       .write()
@@ -3843,7 +3826,7 @@ impl LanguageServer {
       .await;
   }
 
-  pub async fn did_change_workspace_folders(
+  async fn did_change_workspace_folders(
     &self,
     params: DidChangeWorkspaceFoldersParams,
   ) {
@@ -3851,14 +3834,14 @@ impl LanguageServer {
     let mark = self
       .performance
       .mark_with_args("lsp.did_change_workspace_folders", &params);
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self
       .inner
       .write()
       .await
       .pre_did_change_workspace_folders(params);
     self.refresh_configuration().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self
       .inner
       .write()
@@ -3868,11 +3851,11 @@ impl LanguageServer {
     self.performance.measure(mark);
   }
 
-  pub async fn document_symbol(
+  async fn document_symbol(
     &self,
     params: DocumentSymbolParams,
-    token: CancellationToken,
   ) -> LspResult<Option<DocumentSymbolResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -3882,56 +3865,50 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn formatting(
+  async fn formatting(
     &self,
     params: DocumentFormattingParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<TextEdit>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.formatting(params, &token).await
   }
 
-  pub async fn hover(
-    &self,
-    params: HoverParams,
-    token: CancellationToken,
-  ) -> LspResult<Option<Hover>> {
+  async fn hover(&self, params: HoverParams) -> LspResult<Option<Hover>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.hover(params, &token).await
   }
 
-  pub async fn inlay_hint(
+  async fn inlay_hint(
     &self,
     params: InlayHintParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<InlayHint>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.inlay_hint(params, &token).await
   }
 
-  pub async fn code_action(
+  async fn code_action(
     &self,
     params: CodeActionParams,
-    token: CancellationToken,
   ) -> LspResult<Option<CodeActionResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.code_action(params, &token).await
   }
 
-  pub async fn code_lens(
+  async fn code_lens(
     &self,
     params: CodeLensParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<CodeLens>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.code_lens(params, &token).await
   }
 
-  pub async fn code_lens_resolve(
-    &self,
-    params: CodeLens,
-    token: CancellationToken,
-  ) -> LspResult<CodeLens> {
+  async fn code_lens_resolve(&self, params: CodeLens) -> LspResult<CodeLens> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -3941,11 +3918,11 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn document_highlight(
+  async fn document_highlight(
     &self,
     params: DocumentHighlightParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<DocumentHighlight>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -3955,20 +3932,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn references(
+  async fn references(
     &self,
     params: ReferenceParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<Location>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.references(params, &token).await
   }
 
-  pub async fn goto_definition(
+  async fn goto_definition(
     &self,
     params: GotoDefinitionParams,
-    token: CancellationToken,
   ) -> LspResult<Option<GotoDefinitionResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -3978,11 +3955,11 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn goto_type_definition(
+  async fn goto_type_definition(
     &self,
     params: GotoTypeDefinitionParams,
-    token: CancellationToken,
   ) -> LspResult<Option<GotoTypeDefinitionResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -3992,20 +3969,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn completion(
+  async fn completion(
     &self,
     params: CompletionParams,
-    token: CancellationToken,
   ) -> LspResult<Option<CompletionResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.completion(params, &token).await
   }
 
-  pub async fn completion_resolve(
+  async fn completion_resolve(
     &self,
     params: CompletionItem,
-    token: CancellationToken,
   ) -> LspResult<CompletionItem> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4015,20 +3992,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn diagnostic(
+  async fn diagnostic(
     &self,
     params: DocumentDiagnosticParams,
-    token: CancellationToken,
   ) -> LspResult<DocumentDiagnosticReportResult> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.diagnostic(params, &token).await
   }
 
-  pub async fn goto_implementation(
+  async fn goto_implementation(
     &self,
     params: GotoImplementationParams,
-    token: CancellationToken,
   ) -> LspResult<Option<GotoImplementationResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4038,38 +4015,38 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn folding_range(
+  async fn folding_range(
     &self,
     params: FoldingRangeParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<FoldingRange>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.folding_range(params, &token).await
   }
 
-  pub async fn incoming_calls(
+  async fn incoming_calls(
     &self,
     params: CallHierarchyIncomingCallsParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<CallHierarchyIncomingCall>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.incoming_calls(params, &token).await
   }
 
-  pub async fn outgoing_calls(
+  async fn outgoing_calls(
     &self,
     params: CallHierarchyOutgoingCallsParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<CallHierarchyOutgoingCall>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.outgoing_calls(params, &token).await
   }
 
-  pub async fn prepare_call_hierarchy(
+  async fn prepare_call_hierarchy(
     &self,
     params: CallHierarchyPrepareParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<CallHierarchyItem>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4079,20 +4056,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn rename(
+  async fn rename(
     &self,
     params: RenameParams,
-    token: CancellationToken,
   ) -> LspResult<Option<WorkspaceEdit>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.rename(params, &token).await
   }
 
-  pub async fn selection_range(
+  async fn selection_range(
     &self,
     params: SelectionRangeParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<SelectionRange>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4102,11 +4079,11 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn semantic_tokens_full(
+  async fn semantic_tokens_full(
     &self,
     params: SemanticTokensParams,
-    token: CancellationToken,
   ) -> LspResult<Option<SemanticTokensResult>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4116,11 +4093,11 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn semantic_tokens_range(
+  async fn semantic_tokens_range(
     &self,
     params: SemanticTokensRangeParams,
-    token: CancellationToken,
   ) -> LspResult<Option<SemanticTokensRangeResult>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4130,20 +4107,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn signature_help(
+  async fn signature_help(
     &self,
     params: SignatureHelpParams,
-    token: CancellationToken,
   ) -> LspResult<Option<SignatureHelp>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.signature_help(params, &token).await
   }
 
-  pub async fn will_rename_files(
+  async fn will_rename_files(
     &self,
     params: RenameFilesParams,
-    token: CancellationToken,
   ) -> LspResult<Option<WorkspaceEdit>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4153,13 +4130,14 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn symbol(
+  async fn symbol(
     &self,
     params: WorkspaceSymbolParams,
-    token: CancellationToken,
-  ) -> LspResult<Option<Vec<SymbolInformation>>> {
+  ) -> LspResult<Option<WorkspaceSymbolResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
-    self.inner.read().await.symbol(params, &token).await
+    let symbols = self.inner.read().await.symbol(params, &token).await?;
+    Ok(symbols.map(WorkspaceSymbolResponse::Flat))
   }
 }
 
