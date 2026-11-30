@@ -40,7 +40,6 @@ use indexmap::IndexMap;
 use indexmap::IndexSet;
 use node_resolver::NodeResolutionKind;
 use node_resolver::ResolutionMode;
-use node_resolver::cache::NodeResolutionThreadLocalCache;
 use once_cell::sync::Lazy;
 use tower_lsp_server::ls_types as lsp;
 use tower_lsp_server::ls_types::Uri;
@@ -52,6 +51,7 @@ use super::logging::lsp_warn;
 use super::resolver::LspResolver;
 use super::resolver::ScopeDepInfo;
 use super::resolver::SingleReferrerGraphResolver;
+use super::resolver::clear_resolution_caches;
 use super::testing::TestCollector;
 use super::testing::TestModule;
 use super::text::LineIndex;
@@ -1290,8 +1290,7 @@ impl DocumentModules {
     self.dep_info_by_scope = Default::default();
     self.assigned_scopes = Default::default();
 
-    node_resolver::PackageJsonThreadLocalCache::clear();
-    NodeResolutionThreadLocalCache::clear();
+    clear_resolution_caches();
 
     // Clean up non-existent documents.
     self.documents.server.retain(|_, d| {
@@ -1769,7 +1768,7 @@ impl DocumentModules {
     self
       .dep_info_by_scope
       .get_or_init(|| {
-        NodeResolutionThreadLocalCache::clear();
+        clear_resolution_caches();
         // Ensure at least module entries for workspace files are initialized.
         self.workspace_file_modules_by_scope();
         Arc::new(
