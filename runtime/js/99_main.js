@@ -1277,6 +1277,7 @@ const intlConstructorNames = [
   "Segmenter",
 ];
 let snapshotBuildIntl = null;
+let snapshotBuildStackTraceLimit = false;
 
 function startMainRuntimeSnapshotBuild() {
   const originals = [];
@@ -1303,10 +1304,18 @@ function startMainRuntimeSnapshotBuild() {
     ArrayPrototypePush(originals, { name, original });
   }
   snapshotBuildIntl = { originals, live };
+  if (Error.stackTraceLimit === undefined) {
+    Error.stackTraceLimit = 10;
+    snapshotBuildStackTraceLimit = true;
+  }
 }
 
 function prepareMainRuntimeSnapshot() {
   core.runSnapshotPrepareHooks();
+  if (snapshotBuildStackTraceLimit) {
+    delete Error.stackTraceLimit;
+    snapshotBuildStackTraceLimit = false;
+  }
   if (snapshotBuildIntl !== null) {
     const { originals } = snapshotBuildIntl;
     for (let i = 0; i < originals.length; i++) {

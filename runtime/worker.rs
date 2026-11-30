@@ -33,6 +33,7 @@ use deno_core::RuntimeOptions;
 use deno_core::SharedArrayBufferStore;
 use deno_core::SourceCodeCacheInfo;
 use deno_core::error::CoreError;
+use deno_core::error::CoreErrorKind;
 use deno_core::error::JsError;
 use deno_core::v8;
 use deno_cron::CronHandler;
@@ -1020,6 +1021,20 @@ impl MainWorker {
       return Err(JsError::from_v8_exception(scope, exception));
     }
     Ok(())
+  }
+
+  pub fn check_snapshot_evaluation(&mut self) -> Result<(), CoreError> {
+    let mut errors = self.js_runtime.pending_rejections_for_snapshot();
+    if errors.is_empty() {
+      return Ok(());
+    }
+    let first = errors.remove(0);
+    for error in errors {
+      log::error!(
+        "Also thrown while evaluating the module graph for the startup snapshot: {error}"
+      );
+    }
+    Err(CoreErrorKind::Js(first).into_box())
   }
 
   pub fn prepare_snapshot(
