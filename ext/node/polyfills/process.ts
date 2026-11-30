@@ -126,6 +126,7 @@ const { buildAllowedFlags } = core.loadExtScript(
 );
 const {
   getActiveHandles,
+  unregisterActiveHandle,
   getActiveRequests,
   getActiveResourceNames,
 } = core.loadExtScript("ext:deno_node/internal/process/active_resources.ts");
@@ -2072,6 +2073,9 @@ internals.__bootstrapNodeProcess = function (
 
 core.addSnapshotHooks(
   () => {
+    if (stdin != null) unregisterActiveHandle(stdin);
+    if (stdout != null) unregisterActiveHandle(stdout);
+    if (stderr != null) unregisterActiveHandle(stderr);
     stdin = undefined;
     stdout = undefined;
     stderr = undefined;
