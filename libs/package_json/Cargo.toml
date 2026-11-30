@@ -11,9 +11,6 @@ description = "package.json implementation for the Deno CLI"
 [lib]
 path = "lib.rs"
 
-[features]
-sync = ["deno_maybe_sync/sync"]
-
 [dependencies]
 boxed_error.workspace = true
 capacity_builder.workspace = true

@@ -39,8 +39,8 @@ v8.workspace = true
 [dependencies]
 async-trait.workspace = true
 deno_ast = { workspace = true, features = ["cjs"] }
-deno_cache_dir = { workspace = true, features = ["sync"] }
-deno_config = { workspace = true, features = ["sync", "workspace"] }
+deno_cache_dir.workspace = true
+deno_config = { workspace = true, features = ["workspace"] }
 deno_core.workspace = true
 deno_error.workspace = true
 deno_lib.workspace = true
@@ -48,9 +48,9 @@ deno_media_type = { workspace = true, features = ["data_url", "decoding"] }
 deno_node.workspace = true
 deno_npm.workspace = true
 deno_npmrc.workspace = true
-deno_package_json = { workspace = true, features = ["sync"] }
+deno_package_json.workspace = true
 deno_path_util.workspace = true
-deno_resolver = { workspace = true, features = ["sync"] }
+deno_resolver.workspace = true
 deno_runtime.workspace = true
 deno_semver.workspace = true
 deno_snapshots.workspace = true

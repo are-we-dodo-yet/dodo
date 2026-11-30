@@ -3620,7 +3620,6 @@ dependencies = [
  "boxed_error",
  "capacity_builder",
  "chrono",
- "dashmap 6.2.1",
  "deno_ast",
  "deno_cache_dir",
  "deno_config",

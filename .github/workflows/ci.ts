@@ -1590,7 +1590,6 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             "cargo check --no-default-features -p deno_config",
             "cargo check --no-default-features --features workspace -p deno_config",
             "cargo check --no-default-features --features package_json -p deno_config",
-            "cargo check --no-default-features --features workspace --features sync -p deno_config",
             "cargo check --target wasm32-unknown-unknown --all-features -p deno_config",
             "cargo check -p deno --features=lsp-tracing",
           ],
