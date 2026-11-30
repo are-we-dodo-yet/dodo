@@ -6781,6 +6781,93 @@ fn lsp_tsrs_definition() {
 }
 
 #[test(timeout = 300)]
+fn lsp_concurrent_requests() {
+  let context = TestContextBuilder::new().use_temp_cwd().build();
+  let temp_dir = context.temp_dir();
+  temp_dir.write("deno.json", "{}");
+  let file = temp_dir.source_file(
+    "file.ts",
+    "function greet(name: string): string {\n  return name;\n}\ngreet(\"a\");\n",
+  );
+  let mut client = context.new_lsp_command().build();
+  client.initialize_default();
+  client.did_open_file(&file);
+  let position = json!({ "line": 3, "character": 1 });
+  let hover = client.write_jsonrpc(
+    "textDocument/hover",
+    json!({ "textDocument": file.identifier(), "position": position }),
+  );
+  let references = client.write_jsonrpc(
+    "textDocument/references",
+    json!({
+      "textDocument": file.identifier(),
+      "position": position,
+      "context": { "includeDeclaration": true },
+    }),
+  );
+  let symbols = client.write_jsonrpc(
+    "textDocument/documentSymbol",
+    json!({ "textDocument": file.identifier() }),
+  );
+  let highlights = client.write_jsonrpc(
+    "textDocument/documentHighlight",
+    json!({ "textDocument": file.identifier(), "position": position }),
+  );
+  let mut responses = std::collections::HashMap::new();
+  for _ in 0..4 {
+    let (id, result, error) = client.read_latest_response();
+    assert!(error.is_none(), "{error:?}");
+    responses.insert(id, result.unwrap());
+  }
+  assert!(
+    responses[&hover]
+      .to_string()
+      .contains("greet(name: string): string"),
+    "{}",
+    responses[&hover]
+  );
+  assert_eq!(responses[&references].as_array().unwrap().len(), 2);
+  assert!(responses[&symbols].to_string().contains("\"greet\""));
+  assert_eq!(responses[&highlights].as_array().unwrap().len(), 2);
+  client.shutdown();
+}
+
+#[test(timeout = 300)]
+fn lsp_cancel_request() {
+  let context = TestContextBuilder::new().use_temp_cwd().build();
+  let temp_dir = context.temp_dir();
+  temp_dir.write("deno.json", "{}");
+  let file = temp_dir.source_file(
+    "file.ts",
+    "function greet(name: string): string {\n  return name;\n}\ngreet(\"a\");\n",
+  );
+  let mut client = context.new_lsp_command().build();
+  client.initialize_default();
+  client.did_open_file(&file);
+  let position = json!({ "line": 3, "character": 1 });
+  let id = client.write_cancelled_request(
+    "textDocument/references",
+    json!({
+      "textDocument": file.identifier(),
+      "position": position,
+      "context": { "includeDeclaration": true },
+    }),
+  );
+  let (response_id, result, error) = client.read_latest_response();
+  assert_eq!(response_id, id);
+  assert_eq!(error.map(|error| error.code()), Some(-32800), "{result:?}");
+  let res = client.write_request(
+    "textDocument/hover",
+    json!({ "textDocument": file.identifier(), "position": position }),
+  );
+  assert!(
+    res.to_string().contains("greet(name: string): string"),
+    "{res}"
+  );
+  client.shutdown();
+}
+
+#[test(timeout = 300)]
 fn lsp_tsrs_providers() {
   let context = TestContextBuilder::new().use_temp_cwd().build();
   let temp_dir = context.temp_dir();
