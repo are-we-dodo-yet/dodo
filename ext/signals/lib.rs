@@ -22,6 +22,11 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 type Handler = Box<dyn Fn() + Send>;
 type Handlers = HashMap<i32, Vec<(u32, bool, Handler)>>;
 static HANDLERS: OnceLock<(Handle, Mutex<Handlers>)> = OnceLock::new();
+static UNHANDLED: OnceLock<fn(i32) -> bool> = OnceLock::new();
+
+pub fn on_unhandled(f: fn(i32) -> bool) {
+  let _ = UNHANDLED.set(f);
+}
 
 #[cfg(unix)]
 struct Handle(signal_hook::iterator::Handle);
@@ -62,6 +67,9 @@ fn init() -> Handle {
     for signal in signals.forever() {
       let handled = handle_signal(signal);
       if !handled {
+        if UNHANDLED.get().is_some_and(|f| f(signal)) {
+          continue;
+        }
         if signal == SIGHUP || signal == SIGTERM || signal == SIGINT {
           run_exit();
         }

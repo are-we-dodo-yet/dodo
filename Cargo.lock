@@ -4056,6 +4056,7 @@ dependencies = [
  "deno_error",
  "deno_lib",
  "deno_runtime",
+ "deno_signals",
  "deno_snapshots",
  "deno_terminal",
  "denort",
