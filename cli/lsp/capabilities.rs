@@ -42,7 +42,7 @@ fn code_action_capabilities(
 
       CodeActionProviderCapability::Options(CodeActionOptions {
         code_action_kinds: Some(code_action_kinds),
-        resolve_provider: Some(true),
+        resolve_provider: None,
         work_done_progress_options: Default::default(),
       })
     })

@@ -4,7 +4,30 @@ use deno_core::serde_json::Map;
 use deno_core::serde_json::Value;
 use deno_core::serde_json::json;
 
-pub(crate) fn base_compiler_options() -> Map<String, Value> {
+pub(crate) fn checker_compiler_options(
+  user_opts: &Value,
+  types_root: &str,
+) -> Map<String, Value> {
+  let mut options = base_compiler_options();
+  merge_deno_options(&mut options, user_opts);
+  options.insert("module".to_string(), json!("nodenext"));
+  options.insert("moduleResolution".to_string(), json!("nodenext"));
+  options.insert("typeRoots".to_string(), json!([types_root]));
+  options
+}
+
+pub(crate) fn apply_isolated_declarations(options: &mut Map<String, Value>) {
+  if options
+    .get("isolatedDeclarations")
+    .and_then(|v| v.as_bool())
+    == Some(true)
+  {
+    options.insert("declaration".to_string(), json!(true));
+    options.remove("allowJs");
+  }
+}
+
+fn base_compiler_options() -> Map<String, Value> {
   let obj = json!({
     // Deno defaults
     "strict": true,
@@ -16,8 +39,6 @@ pub(crate) fn base_compiler_options() -> Map<String, Value> {
     "noEmit": true,
 
     "target": "esnext",
-    "module": "esnext",
-    "moduleResolution": "bundler",
     "moduleDetection": "force",
 
     // Allow .ts extensions in imports (TS 5.0+)
@@ -25,7 +46,6 @@ pub(crate) fn base_compiler_options() -> Map<String, Value> {
 
     "lib": ["esnext"],
 
-    "typeRoots": ["./types"],
     "types": ["deno"],
 
     "skipLibCheck": true,
@@ -37,10 +57,7 @@ pub(crate) fn base_compiler_options() -> Map<String, Value> {
   }
 }
 
-pub(crate) fn merge_deno_options(
-  base: &mut Map<String, Value>,
-  user_opts: &Value,
-) {
+fn merge_deno_options(base: &mut Map<String, Value>, user_opts: &Value) {
   let Some(user_map) = user_opts.as_object() else {
     return;
   };

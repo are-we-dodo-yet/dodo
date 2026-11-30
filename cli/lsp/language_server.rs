@@ -90,8 +90,8 @@ use super::resolver::LspResolver;
 use super::test_code_actions::collect_test_code_actions;
 use super::testing;
 use super::text;
-use super::ts_server::TsServer;
 use super::tsrs::ChangeKind;
+use super::tsrs::TsServer;
 use super::urls::uri_to_file_path;
 use super::urls::uri_to_url;
 use super::urls::url_to_uri;
@@ -2203,7 +2203,6 @@ impl Inner {
           .starts_with(kind.as_str())
       })
     }) {
-      let _snapshot = self.snapshot();
       let response = self
         .ts_server
         .provide_inferred_type(&module, params.range.start)
@@ -2464,15 +2463,6 @@ impl Inner {
   }
 
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
-  async fn code_action_resolve(
-    &self,
-    params: CodeAction,
-    token: &CancellationToken,
-  ) -> LspResult<CodeAction> {
-    let _ = token;
-    Ok(params)
-  }
-
   pub fn get_ts_response_import_mapper(
     &self,
     module: &DocumentModule,
@@ -3928,20 +3918,6 @@ impl LanguageServer {
     self.inner.read().await.code_action(params, &token).await
   }
 
-  pub async fn code_action_resolve(
-    &self,
-    params: CodeAction,
-    token: CancellationToken,
-  ) -> LspResult<CodeAction> {
-    self.init_flag.wait_raised().await;
-    self
-      .inner
-      .read()
-      .await
-      .code_action_resolve(params, &token)
-      .await
-  }
-
   pub async fn code_lens(
     &self,
     params: CodeLensParams,
@@ -4734,7 +4710,6 @@ impl Inner {
     let Some(module) = self.get_primary_module(&document)? else {
       return Ok(None);
     };
-    let _snapshot = self.snapshot();
     let response = self
       .ts_server
       .provide_inferred_type(&module, params.position)

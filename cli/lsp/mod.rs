@@ -30,7 +30,6 @@ mod test_code_actions;
 mod testing;
 mod text;
 mod trace;
-mod ts_server;
 pub mod tsrs;
 mod urls;
 

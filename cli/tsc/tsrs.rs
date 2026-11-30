@@ -2,8 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::hash::Hash;
-use std::hash::Hasher;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,7 +18,6 @@ use tsrs_compiler::ProgramLike;
 use tsrs_compiler::ProgramOptions;
 use tsrs_core::ModuleKind;
 use tsrs_core::P;
-use tsrs_core::alloc_str;
 use tsrs_core::context::Context;
 use tsrs_core::tspath;
 use tsrs_module::DiagAndArgs;
@@ -29,11 +26,9 @@ use tsrs_module::ResolvedModule;
 use tsrs_module::ResolvedProjectReference;
 use tsrs_module::ResolvedTypeReferenceDirective;
 use tsrs_module::Resolver;
-use tsrs_tsoptions::ParseConfigHost;
 use tsrs_vfs::Entries;
 use tsrs_vfs::FS;
 use tsrs_vfs::FileInfo;
-use tsrs_vfs::FileMode;
 
 use super::Diagnostics;
 use super::ExecError;
@@ -41,47 +36,39 @@ use super::Request;
 use super::RequestNpmState;
 use super::Response;
 use super::Stats;
+use super::vfs::CONFIG_FILE;
+use super::vfs::LIBS_ROOT;
+use super::vfs::REMOTE_ROOT;
+use super::vfs::STACK_SIZE;
+use super::vfs::STOCK_LIBS_ROOT;
+use super::vfs::TYPES_LIB_DIR;
+use super::vfs::deno_lib_reference_path;
+use super::vfs::is_virtual;
+use super::vfs::is_virtual_directory;
+use super::vfs::parse_config;
+use super::vfs::read_only;
+use super::vfs::read_virtual_types;
+use super::vfs::remote_virtual_path;
+use super::vfs::resolved_module;
+use super::vfs::types_root_for;
+use super::vfs::virtual_stat;
+use super::vfs::virtual_types_entries;
 use crate::args::TypeCheckMode;
-use crate::lsp::tsrs::VIRTUAL_ROOT;
-use crate::lsp::tsrs::is_virtual;
-use crate::lsp::tsrs::is_virtual_directory;
-use crate::lsp::tsrs::read_virtual_types;
-use crate::lsp::tsrs::types_root_for;
-use crate::lsp::tsrs::virtual_types_entries;
 
-const REMOTE_ROOT: &str = "/$deno/remote/";
-const CONFIG_FILE: &str = "/$deno/tsconfig.json";
-const TYPES_LIB_DIR: &str = "/$deno/types/deno/";
 const BUILD_INFO_FILE: &str = "/$deno/tsconfig.tsbuildinfo";
-const STACK_SIZE: usize = 512 << 20;
-
-impl super::LoadContent for String {
-  fn from_static(source: &'static str) -> Self {
-    source.to_string()
-  }
-
-  fn from_arc_str(source: Arc<str>) -> Self {
-    source.to_string()
-  }
-}
-
-struct Remapped(HashMap<String, ModuleSpecifier>);
-
-impl super::Mapper for Remapped {
-  fn maybe_remapped_specifier(
-    &self,
-    specifier: &str,
-  ) -> Option<&ModuleSpecifier> {
-    self.0.get(specifier)
-  }
-}
 
 struct State {
   graph: Arc<ModuleGraph>,
   maybe_npm: Option<RequestNpmState>,
   current_dir: PathBuf,
-  remapped: Mutex<Remapped>,
+  remapped: Mutex<HashMap<String, ModuleSpecifier>>,
   specifiers_by_path: Mutex<HashMap<String, String>>,
+  loaded: Mutex<HashMap<String, LoadedFile>>,
+}
+
+struct LoadedFile {
+  is_cjs: bool,
+  text: Option<String>,
 }
 
 impl State {
@@ -101,25 +88,7 @@ impl State {
         }
         Err(_) => format!("{REMOTE_ROOT}file{}", url.path()),
       },
-      Ok(url) => {
-        let mut path = format!("{REMOTE_ROOT}{}/", url.scheme());
-        if let Some(host) = url.host_str() {
-          path.push_str(host);
-          if let Some(port) = url.port() {
-            path.push_str(&format!("_{port}"));
-          }
-        }
-        path.push_str(url.path());
-        if let Some(query) = url.query() {
-          let mut hasher = std::collections::hash_map::DefaultHasher::new();
-          query.hash(&mut hasher);
-          path.push_str(&format!("_{:x}", hasher.finish()));
-        }
-        if let Some(fragment) = url.fragment() {
-          path.push_str(&format!("${fragment}"));
-        }
-        path
-      }
+      Ok(url) => remote_virtual_path(&url),
       Err(_) => format!("{REMOTE_ROOT}other/{specifier}"),
     };
     if let Some(extension) = extension
@@ -144,34 +113,54 @@ impl State {
     self.specifiers_by_path.lock().unwrap().get(path).cloned()
   }
 
-  fn load(&self, path: &str) -> Option<String> {
+  fn load_response(&self, path: &str) -> Option<super::LoadResponse> {
     let specifier = self.specifier_for_path(path)?;
     let remapped = self.remapped.lock().unwrap();
-    super::load_for_tsc::<String, _>(
+    super::load_for_tsc(
       &specifier,
       self.maybe_npm.as_ref(),
       &self.current_dir,
       &self.graph,
-      &*remapped,
+      &remapped,
     )
     .ok()
     .flatten()
-    .map(|response| response.data)
+  }
+
+  fn load(&self, path: &str) -> Option<String> {
+    let cached = self
+      .loaded
+      .lock()
+      .unwrap()
+      .get_mut(path)
+      .and_then(|file| file.text.take());
+    if cached.is_some() {
+      return cached;
+    }
+    let response = self.load_response(path)?;
+    self.loaded.lock().unwrap().insert(
+      path.to_string(),
+      LoadedFile {
+        is_cjs: response.is_cjs,
+        text: None,
+      },
+    );
+    Some(response.data)
   }
 
   fn is_cjs(&self, path: &str) -> Option<bool> {
-    let specifier = self.specifier_for_path(path)?;
-    let remapped = self.remapped.lock().unwrap();
-    super::load_for_tsc::<String, _>(
-      &specifier,
-      self.maybe_npm.as_ref(),
-      &self.current_dir,
-      &self.graph,
-      &*remapped,
-    )
-    .ok()
-    .flatten()
-    .map(|response| response.is_cjs)
+    if let Some(file) = self.loaded.lock().unwrap().get(path) {
+      return Some(file.is_cjs);
+    }
+    let response = self.load_response(path)?;
+    self.loaded.lock().unwrap().insert(
+      path.to_string(),
+      LoadedFile {
+        is_cjs: response.is_cjs,
+        text: (!is_virtual(path)).then_some(response.data),
+      },
+    );
+    Some(response.is_cjs)
   }
 
   fn resolve(
@@ -184,7 +173,6 @@ impl State {
     let referrer_specifier = self.specifier_for_path(containing_file)?;
     let mut remapped = self.remapped.lock().unwrap();
     let referrer = remapped
-      .0
       .get(&referrer_specifier)
       .cloned()
       .or_else(|| ModuleSpecifier::parse(&referrer_specifier).ok())?;
@@ -200,7 +188,7 @@ impl State {
       },
       self.maybe_npm.as_ref(),
       referrer_module,
-      &mut remapped.0,
+      &mut remapped,
     )
     .ok()?;
     drop(remapped);
@@ -221,13 +209,7 @@ impl State {
     } else {
       path
     };
-    Some(P::new(ResolvedModule {
-      extension: tspath::try_get_extension_from_path(&path),
-      is_external_library_import: path.contains("/node_modules/"),
-      resolved_file_name: alloc_str(&path),
-      is_custom_resolution: true,
-      ..Default::default()
-    }))
+    Some(resolved_module(&path))
   }
 }
 
@@ -248,7 +230,6 @@ struct GraphFs {
   state: Arc<State>,
   config_text: String,
   build_info: Option<String>,
-  emitted_build_info: Arc<Mutex<Option<String>>>,
   inner: Arc<dyn FS>,
 }
 
@@ -306,20 +287,16 @@ impl FS for GraphFs {
     self.inner.read_file(path)
   }
 
-  fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
-    if path == BUILD_INFO_FILE {
-      *self.emitted_build_info.lock().unwrap() = Some(data.to_string());
-      return Ok(());
-    }
-    Err(format!("{path} is read-only"))
+  fn write_file(&self, path: &str, _data: &str) -> Result<(), String> {
+    read_only(path)
   }
 
   fn append_file(&self, path: &str, _data: &str) -> Result<(), String> {
-    Err(format!("{path} is read-only"))
+    read_only(path)
   }
 
   fn remove(&self, path: &str) -> Result<(), String> {
-    Err(format!("{path} is read-only"))
+    read_only(path)
   }
 
   fn chtimes(
@@ -328,7 +305,7 @@ impl FS for GraphFs {
     _a_time: SystemTime,
     _m_time: SystemTime,
   ) -> Result<(), String> {
-    Err(format!("{path} is read-only"))
+    read_only(path)
   }
 
   fn directory_exists(&self, path: &str) -> bool {
@@ -347,24 +324,7 @@ impl FS for GraphFs {
 
   fn stat(&self, path: &str) -> Option<FileInfo> {
     if is_virtual(path) || self.is_known(path) {
-      let name = path.rsplit('/').next().unwrap_or_default().to_string();
-      if self.file_exists(path) {
-        return Some(FileInfo {
-          name,
-          size: 0,
-          mode: FileMode::None,
-          mod_time: None,
-        });
-      }
-      if is_virtual_directory(path) {
-        return Some(FileInfo {
-          name,
-          size: 0,
-          mode: FileMode::Dir,
-          mod_time: None,
-        });
-      }
-      return None;
+      return virtual_stat(path, self.file_exists(path));
     }
     self.inner.stat(path)
   }
@@ -461,7 +421,7 @@ impl Resolver for GraphResolver {
   }
 
   fn resolve_lib_reference(&self, lib_name: &str) -> Option<String> {
-    crate::lsp::tsrs::deno_lib_reference_path(lib_name)
+    deno_lib_reference_path(lib_name)
   }
 
   fn get_implied_node_format(
@@ -478,19 +438,16 @@ impl Resolver for GraphResolver {
   }
 }
 
-struct ConfigHost {
-  fs: Arc<dyn FS>,
-  cwd: String,
-}
-
-impl ParseConfigHost for ConfigHost {
-  fn fs(&self) -> &dyn FS {
-    &*self.fs
-  }
-
-  fn get_current_directory(&self) -> &str {
-    &self.cwd
-  }
+pub fn ambient_module_names(
+  program: &tsrs_compiler::Program,
+  ctx: &Context,
+) -> Vec<String> {
+  program
+    .get_type_checker(ctx)
+    .get_ambient_modules()
+    .iter()
+    .map(|symbol| symbol.name().trim_matches('"').to_string())
+    .collect()
 }
 
 pub fn exec(
@@ -502,9 +459,9 @@ pub fn exec(
     .name("tsc".to_string())
     .stack_size(STACK_SIZE)
     .spawn(move || exec_inner(request, root_names, remapped_specifiers))
-    .map_err(|_| ExecError::ResponseNotSet)?
+    .map_err(|_| ExecError::ThreadFailed)?
     .join()
-    .map_err(|_| ExecError::ResponseNotSet)
+    .map_err(|_| ExecError::ThreadFailed)
 }
 
 fn exec_inner(
@@ -517,8 +474,9 @@ fn exec_inner(
     graph: request.graph.clone(),
     maybe_npm: request.maybe_npm,
     current_dir: request.initial_cwd.clone(),
-    remapped: Mutex::new(Remapped(remapped_specifiers)),
+    remapped: Mutex::new(remapped_specifiers),
     specifiers_by_path: Default::default(),
+    loaded: Default::default(),
   });
 
   let root_paths = root_names
@@ -529,27 +487,11 @@ fn exec_inner(
     })
     .collect::<Vec<_>>();
 
-  let mut compiler_options = super::tsconfig_gen::base_compiler_options();
-  super::tsconfig_gen::merge_deno_options(
-    &mut compiler_options,
+  let mut compiler_options = super::tsconfig_gen::checker_compiler_options(
     &request.config.0,
+    &types_root_for(&request.config.0),
   );
-  if compiler_options
-    .get("isolatedDeclarations")
-    .and_then(|v| v.as_bool())
-    == Some(true)
-  {
-    compiler_options.insert("declaration".to_string(), serde_json::json!(true));
-    compiler_options.remove("allowJs");
-  }
-  compiler_options.insert("module".to_string(), serde_json::json!("nodenext"));
-  compiler_options.insert(
-    "moduleResolution".to_string(),
-    serde_json::json!("nodenext"),
-  );
-  let types_root = types_root_for(&request.config.0);
-  compiler_options
-    .insert("typeRoots".to_string(), serde_json::json!([types_root]));
+  super::tsconfig_gen::apply_isolated_declarations(&mut compiler_options);
   if request.capture_emitted_files {
     compiler_options.insert("noEmit".to_string(), serde_json::json!(false));
     compiler_options.insert("declaration".to_string(), serde_json::json!(true));
@@ -573,36 +515,19 @@ fn exec_inner(
   })
   .to_string();
 
-  let emitted_build_info: Arc<Mutex<Option<String>>> = Default::default();
+  let emitted_build_info: Mutex<Option<String>> = Default::default();
   let fs: Arc<dyn FS> = Arc::new(GraphFs {
     state: state.clone(),
     config_text: config_text.clone(),
     build_info: request.maybe_tsbuildinfo,
-    emitted_build_info: emitted_build_info.clone(),
-    inner: Arc::new(tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())),
+    inner: super::vfs::bundled_fs(),
   });
-  let (config, _) = tsrs_tsoptions::parse_config_file_text_to_json(
-    CONFIG_FILE,
-    tspath::Path::from(CONFIG_FILE),
-    &config_text,
-  );
-  let parsed = tsrs_tsoptions::parse_json_config_file_content(
-    config,
-    &ConfigHost {
-      fs: fs.clone(),
-      cwd: cwd.clone(),
-    },
-    VIRTUAL_ROOT,
-    None,
-    CONFIG_FILE,
-    &[],
-    None,
-  );
+  let parsed = parse_config(fs.clone(), cwd.clone(), &config_text);
   let config_diagnostics = parsed.errors.clone();
   let host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host(
     &cwd,
     fs,
-    crate::lsp::tsrs::STOCK_LIBS_ROOT,
+    STOCK_LIBS_ROOT,
     None,
     None,
     None,
@@ -746,7 +671,7 @@ fn exec_inner(
         Err(_) => path.to_string(),
       }
     });
-    match remapped.0.get(&specifier) {
+    match remapped.get(&specifier) {
       Some(original) => original.to_string(),
       None => specifier,
     }
@@ -771,7 +696,7 @@ fn exec_inner(
     .filter(|d| {
       if d.file().is_some_and(|file| {
         file.file_name().starts_with(TYPES_LIB_DIR)
-          || file.file_name().starts_with("/$deno/libs/")
+          || file.file_name().starts_with(LIBS_ROOT)
       }) {
         return false;
       }
@@ -785,14 +710,7 @@ fn exec_inner(
     .map(|d| super::native::convert_diagnostic(d, &file_name_for_path))
     .collect::<Vec<_>>();
 
-  let ambient_modules = {
-    let mut checker = program.get_type_checker(&ctx);
-    checker
-      .get_ambient_modules()
-      .iter()
-      .map(|symbol| symbol.name().trim_matches('"').to_string())
-      .collect()
-  };
+  let ambient_modules = ambient_module_names(program, &ctx);
 
   Response {
     diagnostics: Diagnostics::from(diagnostics),

@@ -320,7 +320,6 @@ semver = "1.0.25"
 serde = { version = "1.0.149", features = ["derive"] }
 serde_bytes = "0.11"
 serde_json = { version = "1.0.85", features = ["raw_value"] }
-serde_repr = "0.1.21"
 shlex = "2.0.1"
 signal-hook = "0.4.6"
 slab = "0.4"

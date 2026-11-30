@@ -180,6 +180,16 @@ pub fn remote_or_asset_url_to_uri(url: &Url) -> Option<Uri> {
   Some(uri)
 }
 
+pub fn remote_or_asset_uri_to_url(uri: &str) -> Option<Url> {
+  match uri.strip_prefix("deno:/")?.split_once('/')? {
+    ("asset", rest) => Url::parse(&format!("asset:///{rest}")).ok(),
+    (scheme @ ("http" | "https"), rest) => {
+      Url::parse(&format!("{scheme}://{rest}")).ok()
+    }
+    _ => None,
+  }
+}
+
 fn data_url_to_uri(url: &Url) -> Option<Uri> {
   let data_url = deno_media_type::data_url::RawDataUrl::parse(url).ok()?;
   let media_type = data_url.media_type();
@@ -515,8 +525,8 @@ pub static ASSET_DOCUMENTS: Lazy<AssetDocuments> =
     inner: crate::tsc::LAZILY_LOADED_STATIC_ASSETS
       .iter()
       .map(|(k, v)| {
-        let text =
-          super::tsrs::bundled_lib_text(k).unwrap_or_else(|| v.source.as_str());
+        let text = crate::tsc::vfs::bundled_lib_text(k)
+          .unwrap_or_else(|| v.source.as_str());
         let doc = Arc::new(ServerDocument::asset(k, text));
         let uri = doc.uri.clone();
         (uri, doc)
@@ -1694,11 +1704,6 @@ impl DocumentModules {
         for dependency in module.dependencies.values() {
           let code_specifier = dependency.get_code();
           let type_specifier = dependency.get_type();
-          if let Some(dep) = code_specifier
-            && dep.scheme() == "node"
-          {
-            dep_info.has_node_specifier = true;
-          }
           if dependency.maybe_deno_types_specifier.is_some()
             && let (Some(code_specifier), Some(type_specifier)) =
               (code_specifier, type_specifier)

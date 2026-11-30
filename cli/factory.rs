@@ -983,11 +983,6 @@ impl CliFactory {
             self.resolver_factory()?.pkg_json_resolver().clone(),
             self.sys(),
             self.compiler_options_resolver()?.clone(),
-            if cli_options.code_cache_enabled() {
-              Some(self.code_cache()?.clone())
-            } else {
-              None
-            },
           )))
         }
         .boxed_local(),

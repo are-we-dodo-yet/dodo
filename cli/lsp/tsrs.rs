@@ -26,7 +26,6 @@ use tower_lsp_server::ls_types as lsp;
 use tsrs_core::ModuleKind;
 use tsrs_core::P;
 use tsrs_core::ResolutionMode;
-use tsrs_core::alloc_str;
 use tsrs_core::context;
 use tsrs_core::context::Context;
 use tsrs_core::tspath;
@@ -44,30 +43,43 @@ use tsrs_project::session::Session;
 use tsrs_project::session::SessionInit;
 use tsrs_project::session::SessionOptions;
 use tsrs_project::session::new_session;
-use tsrs_tsoptions::ParseConfigHost;
 use tsrs_vfs::Entries;
 use tsrs_vfs::FS;
 use tsrs_vfs::FileInfo;
-use tsrs_vfs::FileMode;
 
 use super::documents::Document;
 use super::documents::DocumentModule;
+use super::documents::remote_or_asset_uri_to_url;
 use super::documents::remote_or_asset_url_to_uri;
 use super::language_server::StateSnapshot;
+use super::lsp_custom;
 use super::urls::uri_to_url;
+use crate::tsc::vfs::ASSET_PREFIX;
+use crate::tsc::vfs::BUNDLED_LIB_PREFIX;
+use crate::tsc::vfs::STACK_SIZE;
+use crate::tsc::vfs::STOCK_LIBS_DIR;
+use crate::tsc::vfs::STOCK_LIBS_ROOT;
+use crate::tsc::vfs::TYPES_FILE;
+use crate::tsc::vfs::TYPES_LIB_DIR;
+use crate::tsc::vfs::TYPES_ROOT;
+use crate::tsc::vfs::VIRTUAL_ROOT;
+use crate::tsc::vfs::asset_virtual_path;
+use crate::tsc::vfs::deno_lib_reference_path;
+use crate::tsc::vfs::is_virtual;
+use crate::tsc::vfs::is_virtual_directory;
+use crate::tsc::vfs::libs_index_key;
+use crate::tsc::vfs::read_only;
+use crate::tsc::vfs::read_virtual_types;
+use crate::tsc::vfs::remote_virtual_path;
+use crate::tsc::vfs::resolved_module;
+use crate::tsc::vfs::stock_lib_exists;
+use crate::tsc::vfs::types_root_for;
+use crate::tsc::vfs::virtual_stat;
+use crate::tsc::vfs::virtual_types_entries;
 
-pub const VIRTUAL_ROOT: &str = "/$deno";
-const REMOTE_ROOT: &str = "/$deno/remote/";
-pub const TYPES_ROOT: &str = "/$deno/types";
-const TYPES_PACKAGE_DIR: &str = "/$deno/types/deno";
-const TYPES_FILE: &str = "/$deno/types/deno/index.d.ts";
-const TYPES_LIB_PREFIX: &str = "/$deno/types/deno/lib.";
-const BUNDLED_LIB_PREFIX: &str = "bundled:///libs/";
-const ASSET_PREFIX: &str = "asset:///";
-const LIBS_ROOT: &str = "/$deno/libs/";
-const CONFIG_FILE: &str = "/$deno/tsconfig.json";
-const WORKER_STACK_SIZE: usize = 512 << 20;
 const NEEDS_AUTO_IMPORTS: &str = "completion list needs auto imports";
+const TS_SOURCE: &str =
+  super::diagnostics::DiagnosticSource::Ts.as_lsp_source();
 
 #[derive(Clone)]
 struct Scope {
@@ -144,45 +156,6 @@ pub enum ChangeKind {
   Closed,
 }
 
-pub const STOCK_LIBS_ROOT: &str = "/$deno/stdlib";
-const STOCK_LIBS_DIR: &str = "/$deno/stdlib/";
-
-fn is_deno_stock_lib(name: &str) -> bool {
-  (name.starts_with("lib.dom.") || name.starts_with("lib.webworker."))
-    && crate::tsc::LAZILY_LOADED_STATIC_ASSETS.contains_key(name)
-}
-
-pub fn stock_lib_exists(path: &str) -> bool {
-  let Some(name) = path.strip_prefix(STOCK_LIBS_DIR) else {
-    return false;
-  };
-  is_deno_stock_lib(name)
-    || tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())
-      .file_exists(&format!("{BUNDLED_LIB_PREFIX}{name}"))
-}
-
-pub fn stock_lib_text(path: &str) -> Option<String> {
-  let name = path.strip_prefix(STOCK_LIBS_DIR)?;
-  if is_deno_stock_lib(name) {
-    let asset = crate::tsc::LAZILY_LOADED_STATIC_ASSETS.get(name)?;
-    return Some(asset.source.as_str().to_string());
-  }
-  tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())
-    .read_file(&format!("{BUNDLED_LIB_PREFIX}{name}"))
-}
-
-pub fn bundled_lib_text(name: &str) -> Option<&'static str> {
-  if name.starts_with("lib.deno.")
-    || name.starts_with("lib.dom.")
-    || name.starts_with("lib.webworker.")
-  {
-    return None;
-  }
-  let text = tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())
-    .read_file(&format!("{BUNDLED_LIB_PREFIX}{name}"))?;
-  Some(Box::leak(text.into_boxed_str()))
-}
-
 pub fn tokens_within_range(
   tokens: &lsp::SemanticTokens,
   range: lsp::Range,
@@ -227,119 +200,6 @@ pub fn tokens_within_range(
     result_id: None,
     data,
   }
-}
-
-pub fn types_root_for(compiler_options: &serde_json::Value) -> String {
-  let libs = match compiler_options.get("lib").and_then(|lib| lib.as_array()) {
-    Some(libs) => libs
-      .iter()
-      .filter_map(|lib| lib.as_str())
-      .map(|lib| lib.to_ascii_lowercase())
-      .filter(|lib| lib.starts_with("deno."))
-      .collect::<Vec<_>>(),
-    None => vec!["deno.window".to_string(), "deno.unstable".to_string()],
-  };
-  if libs.is_empty() {
-    return format!("{LIBS_ROOT}none");
-  }
-  format!("{LIBS_ROOT}{}", libs.join("+"))
-}
-
-pub fn deno_lib_reference_path(lib_name: &str) -> Option<String> {
-  let lib = lib_name.to_ascii_lowercase();
-  if !lib.starts_with("deno.") {
-    return None;
-  }
-  crate::tsc::LAZILY_LOADED_STATIC_ASSETS
-    .contains_key(format!("lib.{lib}.d.ts").as_str())
-    .then(|| format!("{TYPES_LIB_PREFIX}{lib}.d.ts"))
-}
-
-fn libs_index_key(path: &str) -> Option<&str> {
-  path
-    .strip_prefix(LIBS_ROOT)?
-    .strip_suffix("/deno/index.d.ts")
-}
-
-pub fn read_virtual_types(path: &str) -> Option<String> {
-  if path == TYPES_FILE {
-    return Some(types_index_text(&["deno.window", "deno.unstable"]));
-  }
-  if let Some(key) = libs_index_key(path) {
-    let libs = key
-      .split('+')
-      .filter(|lib| *lib != "none")
-      .collect::<Vec<_>>();
-    return Some(types_index_text(&libs));
-  }
-  if let Some(text) = stock_lib_text(path) {
-    return Some(text);
-  }
-  types_lib_text(path)
-}
-
-pub fn virtual_types_entries(path: &str) -> Entries {
-  let path = path.trim_end_matches('/');
-  let libs_depth = path
-    .strip_prefix(LIBS_ROOT)
-    .map(|rest| rest.split('/').count());
-  if path == TYPES_ROOT || libs_depth == Some(1) {
-    return Entries {
-      directories: vec!["deno".to_string()],
-      ..Default::default()
-    };
-  }
-  if path == TYPES_PACKAGE_DIR
-    || (libs_depth == Some(2) && path.ends_with("/deno"))
-  {
-    return Entries {
-      files: vec!["index.d.ts".to_string()],
-      ..Default::default()
-    };
-  }
-  Entries::default()
-}
-
-fn types_index_text(libs: &[&str]) -> String {
-  let mut text = String::new();
-  for lib in libs {
-    text.push_str(&format!(
-      "/// <reference path=\"{TYPES_LIB_PREFIX}{lib}.d.ts\" />\n"
-    ));
-  }
-  text.push_str(
-    "declare module \"*.css\" {\n  const stylesheet: CSSStyleSheet;\n  export default stylesheet;\n}\n",
-  );
-  text
-}
-
-fn types_lib_text(path: &str) -> Option<String> {
-  let name = path.strip_prefix("/$deno/types/deno/")?;
-  let asset = crate::tsc::LAZILY_LOADED_STATIC_ASSETS.get(name)?;
-  Some(
-    asset
-      .source
-      .as_str()
-      .split('\n')
-      .map(|line| {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("/// <reference no-default-lib") {
-          return String::new();
-        }
-        if let Some(rest) = trimmed.strip_prefix("/// <reference lib=\"") {
-          let lib = rest.split('"').next().unwrap_or_default();
-          if lib.starts_with("deno.") || lib == "node" {
-            return format!(
-              "/// <reference path=\"{TYPES_LIB_PREFIX}{lib}.d.ts\" />"
-            );
-          }
-          return String::new();
-        }
-        line.to_string()
-      })
-      .collect::<Vec<_>>()
-      .join("\n"),
-  )
 }
 
 fn with_upper_drive_letter(path: String) -> String {
@@ -404,7 +264,7 @@ impl Shared {
   fn deno_uri_for_path(&self, path: &str) -> Option<String> {
     let url = if let Some(name) = path.strip_prefix(STOCK_LIBS_DIR) {
       Url::parse(&format!("{ASSET_PREFIX}{name}")).ok()?
-    } else if let Some(name) = path.strip_prefix("/$deno/types/deno/") {
+    } else if let Some(name) = path.strip_prefix(TYPES_LIB_DIR) {
       if name == "index.d.ts" {
         return None;
       }
@@ -529,20 +389,12 @@ impl Shared {
   }
 
   fn tsrs_uri(&self, uri: &str) -> Option<String> {
-    let url = match uri.strip_prefix("deno:/").and_then(|s| s.split_once('/')) {
-      Some(("asset", rest)) => {
-        Url::parse(&format!("{ASSET_PREFIX}{rest}")).ok()?
-      }
-      Some((scheme @ ("http" | "https"), rest)) => {
-        Url::parse(&format!("{scheme}://{rest}")).ok()?
-      }
-      _ => uri_to_url(&uri.parse().ok()?),
+    let url = match remote_or_asset_uri_to_url(uri) {
+      Some(url) => url,
+      None => uri_to_url(&uri.parse().ok()?),
     };
     let path = match url.as_str().strip_prefix(ASSET_PREFIX) {
-      Some(name) if !name.starts_with("lib.deno.") => {
-        format!("{STOCK_LIBS_DIR}{name}")
-      }
-      Some(name) => format!("/$deno/types/deno/{name}"),
+      Some(name) => asset_virtual_path(name),
       None => self.remote_paths.get(&url)?.clone(),
     };
     Some(uri_for_path(&path).0)
@@ -712,10 +564,7 @@ impl Shared {
       return Some(uri_for_path(&path_for_url(specifier)?));
     }
     if let Some(name) = specifier.as_str().strip_prefix(ASSET_PREFIX) {
-      if !name.starts_with("lib.deno.") {
-        return Some(uri_for_path(&format!("{STOCK_LIBS_DIR}{name}")));
-      }
-      return Some(uri_for_path(&format!("/$deno/types/deno/{name}")));
+      return Some(uri_for_path(&asset_virtual_path(name)));
     }
     let path = self.path_for_specifier(
       specifier,
@@ -820,29 +669,13 @@ impl Shared {
         continue;
       }
       let mut compiler_options =
-        crate::tsc::tsconfig_gen::base_compiler_options();
-      crate::tsc::tsconfig_gen::merge_deno_options(
+        crate::tsc::tsconfig_gen::checker_compiler_options(
+          &data.compiler_options.0,
+          &types_root_for(&data.compiler_options.0),
+        );
+      crate::tsc::tsconfig_gen::apply_isolated_declarations(
         &mut compiler_options,
-        &data.compiler_options.0,
       );
-      compiler_options
-        .insert("module".to_string(), serde_json::json!("nodenext"));
-      compiler_options.insert(
-        "moduleResolution".to_string(),
-        serde_json::json!("nodenext"),
-      );
-      if compiler_options
-        .get("isolatedDeclarations")
-        .and_then(|v| v.as_bool())
-        == Some(true)
-      {
-        compiler_options
-          .insert("declaration".to_string(), serde_json::json!(true));
-        compiler_options.remove("allowJs");
-      }
-      let types_root = types_root_for(&data.compiler_options.0);
-      compiler_options
-        .insert("typeRoots".to_string(), serde_json::json!([types_root]));
       let scope = data
         .workspace_dir_or_source_url
         .as_ref()
@@ -1113,7 +946,7 @@ impl Shared {
     media_type: MediaType,
     scope: Option<&Scope>,
   ) -> Option<String> {
-    if specifier.scheme() == "file" {
+    let mut path = if specifier.scheme() == "file" {
       let mut path = path_for_url(specifier)?;
       if specifier.fragment().is_none()
         && media_type != MediaType::Wasm
@@ -1140,33 +973,10 @@ impl Shared {
         }
         path.push_str(&format!("${fragment}"));
       }
-      if media_type == MediaType::Wasm
-        || MediaType::from_path(Path::new(&path)) != media_type
-      {
-        path.push_str(media_type.as_ts_extension());
-      }
-      self
-        .remote_specifiers
-        .insert(path.clone(), (specifier.clone(), scope.cloned()));
-      self.remote_paths.insert(specifier.clone(), path.clone());
-      return Some(path);
-    }
-    let mut path = format!("{REMOTE_ROOT}{}/", specifier.scheme());
-    if let Some(host) = specifier.host_str() {
-      path.push_str(host);
-      if let Some(port) = specifier.port() {
-        path.push_str(&format!("_{port}"));
-      }
-    }
-    path.push_str(specifier.path());
-    if let Some(query) = specifier.query() {
-      let mut hasher = DefaultHasher::new();
-      query.hash(&mut hasher);
-      path.push_str(&format!("_{:x}", hasher.finish()));
-    }
-    if let Some(fragment) = specifier.fragment() {
-      path.push_str(&format!("${fragment}"));
-    }
+      path
+    } else {
+      remote_virtual_path(specifier)
+    };
     if media_type == MediaType::Wasm
       || MediaType::from_path(Path::new(&path)) != media_type
     {
@@ -1224,7 +1034,7 @@ impl Shared {
     path == TYPES_FILE
       || stock_lib_exists(path)
       || libs_index_key(path).is_some()
-      || path.strip_prefix("/$deno/types/deno/").is_some_and(|name| {
+      || path.strip_prefix(TYPES_LIB_DIR).is_some_and(|name| {
         crate::tsc::LAZILY_LOADED_STATIC_ASSETS.contains_key(name)
       })
       || self.remote_specifiers.contains_key(path)
@@ -1314,49 +1124,13 @@ impl Shared {
       media_type => media_type,
     };
     let path = self.path_for_specifier(&specifier, media_type, Some(&scope))?;
-    Some(P::new(ResolvedModule {
-      extension: tspath::try_get_extension_from_path(&path),
-      is_external_library_import: path.contains("/node_modules/"),
-      resolved_file_name: alloc_str(&path),
-      is_custom_resolution: true,
-      ..Default::default()
-    }))
+    Some(resolved_module(&path))
   }
 }
 
 struct DenoFs {
   shared: Arc<Shared>,
   inner: Arc<dyn FS>,
-}
-
-pub fn is_virtual(path: &str) -> bool {
-  path == VIRTUAL_ROOT
-    || path
-      .strip_prefix(VIRTUAL_ROOT)
-      .is_some_and(|rest| rest.starts_with('/'))
-}
-
-pub fn is_virtual_directory(path: &str) -> bool {
-  let path = path.trim_end_matches('/');
-  path == VIRTUAL_ROOT
-    || path == STOCK_LIBS_ROOT
-    || path == TYPES_ROOT
-    || path == TYPES_PACKAGE_DIR
-    || path.strip_prefix(LIBS_ROOT).is_some_and(|rest| {
-      let parts = rest.split('/').collect::<Vec<_>>();
-      parts.len() == 1 || (parts.len() == 2 && parts[1] == "deno")
-    })
-    || path.strip_prefix("/$deno/types/deno/").is_some_and(|name| {
-      !name
-        .rsplit('/')
-        .next()
-        .is_some_and(|name| name.contains('.'))
-    })
-    || (format!("{path}/").starts_with(REMOTE_ROOT)
-      && !path
-        .rsplit('/')
-        .next()
-        .is_some_and(|name| name.contains('.')))
 }
 
 impl FS for DenoFs {
@@ -1380,21 +1154,21 @@ impl FS for DenoFs {
 
   fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
     if self.shared.is_virtual(path) {
-      return Err(format!("{path} is read-only"));
+      return read_only(path);
     }
     self.inner.write_file(path, data)
   }
 
   fn append_file(&self, path: &str, data: &str) -> Result<(), String> {
     if self.shared.is_virtual(path) {
-      return Err(format!("{path} is read-only"));
+      return read_only(path);
     }
     self.inner.append_file(path, data)
   }
 
   fn remove(&self, path: &str) -> Result<(), String> {
     if self.shared.is_virtual(path) {
-      return Err(format!("{path} is read-only"));
+      return read_only(path);
     }
     self.inner.remove(path)
   }
@@ -1406,7 +1180,7 @@ impl FS for DenoFs {
     m_time: SystemTime,
   ) -> Result<(), String> {
     if self.shared.is_virtual(path) {
-      return Err(format!("{path} is read-only"));
+      return read_only(path);
     }
     self.inner.chtimes(path, a_time, m_time)
   }
@@ -1427,24 +1201,7 @@ impl FS for DenoFs {
 
   fn stat(&self, path: &str) -> Option<FileInfo> {
     if self.shared.is_virtual(path) {
-      let name = path.rsplit('/').next().unwrap_or_default().to_string();
-      if self.file_exists(path) {
-        return Some(FileInfo {
-          name,
-          size: 0,
-          mode: FileMode::None,
-          mod_time: None,
-        });
-      }
-      if is_virtual_directory(path) {
-        return Some(FileInfo {
-          name,
-          size: 0,
-          mode: FileMode::Dir,
-          mod_time: None,
-        });
-      }
-      return None;
+      return virtual_stat(path, self.file_exists(path));
     }
     self.inner.stat(path)
   }
@@ -1628,21 +1385,6 @@ impl ModuleResolverFactory for DenoResolverFactory {
       }),
       Box::new(|| {}),
     )
-  }
-}
-
-struct ConfigHost {
-  fs: Arc<dyn FS>,
-  cwd: String,
-}
-
-impl ParseConfigHost for ConfigHost {
-  fn fs(&self) -> &dyn FS {
-    &*self.fs
-  }
-
-  fn get_current_directory(&self) -> &str {
-    &self.cwd
   }
 }
 
@@ -1882,23 +1624,21 @@ enum Message {
   ConfigsChanged(Vec<String>),
 }
 
-pub struct TsrsServer {
+pub struct TsServer {
   shared: Arc<Shared>,
   jobs: mpsc::Sender<Message>,
 }
 
-impl std::fmt::Debug for TsrsServer {
+impl std::fmt::Debug for TsServer {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    f.debug_struct("TsrsServer").finish_non_exhaustive()
+    f.debug_struct("TsServer").finish_non_exhaustive()
   }
 }
 
-fn create_session(
-  shared: &Arc<Shared>,
-) -> (Arc<Session>, Context, Option<P<tsrs_core::CompilerOptions>>) {
+fn create_session(shared: &Arc<Shared>) -> (Arc<Session>, Context) {
   let fs: Arc<dyn FS> = Arc::new(DenoFs {
     shared: shared.clone(),
-    inner: Arc::new(tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())),
+    inner: crate::tsc::vfs::bundled_fs(),
   });
   let cwd = with_lower_drive_letter(tspath::normalize_path(
     &crate::util::env::resolve_cwd_or_fallback(None).to_string_lossy(),
@@ -1940,48 +1680,28 @@ fn create_session(
     session.initialize_with_user_config(preferences);
   }
 
-  let mut compiler_options = crate::tsc::tsconfig_gen::base_compiler_options();
-  if let Some(snapshot) = shared.snapshot.read().clone()
-    && let Ok(unscoped) = Url::parse("file:///")
-  {
+  let snapshot = shared.snapshot.read().clone();
+  let unscoped_options = snapshot.as_ref().and_then(|snapshot| {
+    let unscoped = Url::parse("file:///").ok()?;
     let (_, data) = snapshot
       .compiler_options_resolver
       .entry_for_specifier(&unscoped);
-    crate::tsc::tsconfig_gen::merge_deno_options(
-      &mut compiler_options,
-      &data.compiler_options.0,
-    );
-  }
-  compiler_options.insert("module".to_string(), serde_json::json!("nodenext"));
-  compiler_options.insert(
-    "moduleResolution".to_string(),
-    serde_json::json!("nodenext"),
+    Some(&data.compiler_options.0)
+  });
+  let compiler_options = crate::tsc::tsconfig_gen::checker_compiler_options(
+    unscoped_options.unwrap_or(&serde_json::Value::Null),
+    TYPES_ROOT,
   );
-  compiler_options
-    .insert("typeRoots".to_string(), serde_json::json!([TYPES_ROOT]));
   let config_text = serde_json::json!({
     "compilerOptions": compiler_options,
     "files": [],
   })
   .to_string();
-  let (config, _) = tsrs_tsoptions::parse_config_file_text_to_json(
-    CONFIG_FILE,
-    tspath::Path::from(CONFIG_FILE),
-    &config_text,
-  );
-  let parsed = tsrs_tsoptions::parse_json_config_file_content(
-    config,
-    &ConfigHost { fs, cwd },
-    VIRTUAL_ROOT,
-    None,
-    CONFIG_FILE,
-    &[],
-    None,
-  );
+  let parsed = crate::tsc::vfs::parse_config(fs, cwd, &config_text);
   let compiler_options = parsed.compiler_options();
   session
     .did_change_compiler_options_for_inferred_projects(&ctx, compiler_options);
-  (session, ctx, compiler_options)
+  (session, ctx)
 }
 
 fn convert<T: DeserializeOwned>(
@@ -2006,18 +1726,18 @@ fn language_kind(uri: &str) -> lsproto::LanguageKind {
   }
 }
 
-impl TsrsServer {
+impl TsServer {
   pub fn new() -> Self {
     let shared = Arc::new(Shared::default());
     let (jobs, rx) = mpsc::channel::<Message>();
     let worker_shared = shared.clone();
     std::thread::Builder::new()
       .name("tsrs".to_string())
-      .stack_size(WORKER_STACK_SIZE)
+      .stack_size(STACK_SIZE)
       .spawn(move || {
         let mut state = None;
         for message in rx {
-          let (session, ctx, _) =
+          let (session, ctx) =
             state.get_or_insert_with(|| create_session(&worker_shared));
           let job = match message {
             Message::Job(job) => job,
@@ -2185,6 +1905,25 @@ impl TsrsServer {
   pub async fn provide_diagnostics(
     &self,
     module: &DocumentModule,
+    snapshot: &StateSnapshot,
+  ) -> Result<Vec<lsp::Diagnostic>, AnyError> {
+    let mut diagnostics = self.checker_diagnostics(module).await?;
+    let suggestion_actions_enabled = snapshot
+      .config
+      .language_settings_for_specifier(&module.specifier)
+      .is_none_or(|s| s.suggestion_actions.enabled);
+    if !suggestion_actions_enabled {
+      diagnostics.retain(|d| {
+        d.severity != Some(lsp::DiagnosticSeverity::HINT)
+          || d.tags.as_ref().is_some_and(|tags| !tags.is_empty())
+      });
+    }
+    Ok(diagnostics)
+  }
+
+  async fn checker_diagnostics(
+    &self,
+    module: &DocumentModule,
   ) -> Result<Vec<lsp::Diagnostic>, AnyError> {
     if module.open_data.is_none() {
       return Ok(Vec::new());
@@ -2219,7 +1958,7 @@ impl TsrsServer {
         );
         let response = language_service
           .provide_diagnostics(&ctx, &uri)
-          .map_err(|e| anyhow!("{}", e.message))?;
+          .map_err(ls_error)?;
         let Some(report) = response.full_document_diagnostic_report else {
           return Ok(Vec::new());
         };
@@ -2239,7 +1978,7 @@ impl TsrsServer {
           })
           .map(|item| {
             let mut diagnostic: lsp::Diagnostic = convert(&shared, item)?;
-            diagnostic.source = Some("deno-ts".to_string());
+            diagnostic.source = Some(TS_SOURCE.to_string());
             if diagnostic.message == "Cannot find name 'Deno'." {
               diagnostic.message.push_str(
                 " Do you need to change your target library? Try changing the 'lib' compiler option to include 'deno.ns' or add a triple-slash directive to the top of your entrypoint (main file): /// <reference lib=\"deno.ns\" />",
@@ -2275,9 +2014,8 @@ impl TsrsServer {
     let shared = self.shared.clone();
     self
       .run(move |session, ctx| {
-        let language_service = session
-          .get_language_service(ctx, &uri)
-          .map_err(|e| anyhow!("{}", e.message))?;
+        let language_service =
+          session.get_language_service(ctx, &uri).map_err(ls_error)?;
         let response = match f(&shared, &language_service, ctx, &uri) {
           Err(err) if err.to_string() == NEEDS_AUTO_IMPORTS => {
             let language_service = session
@@ -2286,7 +2024,7 @@ impl TsrsServer {
                 &session.snapshot(),
                 &uri,
               )
-              .map_err(|e| anyhow!("{}", e.message))?;
+              .map_err(ls_error)?;
             f(&shared, &language_service, ctx, &uri)?
           }
           response => response?,
@@ -2323,7 +2061,7 @@ impl TsrsServer {
         shared.load_scope_projects(session, ctx);
         let (default_project, language_service, all_projects) = session
           .get_language_service_and_projects_for_file(ctx, &uri)
-          .map_err(|e| anyhow!("{}", e.message))?;
+          .map_err(ls_error)?;
         let orchestrator = Orchestrator {
           session: session.clone(),
           default_project: Arc::<tsrs_project::Project>::clone(
@@ -2358,8 +2096,9 @@ impl TsrsServer {
     &self,
     module: &DocumentModule,
     position: lsp::Position,
-    context: Option<lsp::CompletionContext>,
+    context: Option<&lsp::CompletionContext>,
   ) -> Result<Option<lsp::CompletionResponse>, AnyError> {
+    let context = context.cloned();
     let mut response: serde_json::Value = self
       .call(module, move |shared, ls, ctx, uri| {
         let context = context
@@ -2399,9 +2138,12 @@ impl TsrsServer {
     &self,
     module: &DocumentModule,
     mut item: lsp::CompletionItem,
-    data: serde_json::Value,
+    data: super::completions::CompletionItemData,
   ) -> Result<lsp::CompletionItem, AnyError> {
-    item.data = Some(data);
+    let super::completions::CompletionItemData::Tsrs(data) = data else {
+      return Ok(item);
+    };
+    item.data = Some(data.data);
     let original = item.clone();
     let mut resolved: serde_json::Value = self
       .call(module, move |shared, ls, ctx, _| {
@@ -2433,17 +2175,12 @@ impl TsrsServer {
     };
     self
       .run(move |session, ctx| {
-        let language_service = session
-          .get_language_service(ctx, &uri)
-          .map_err(|e| anyhow!("{}", e.message))?;
-        let mut checker = language_service.get_program().get_type_checker(ctx);
-        Ok(
-          checker
-            .get_ambient_modules()
-            .iter()
-            .map(|symbol| symbol.name().trim_matches('"').to_string())
-            .collect(),
-        )
+        let language_service =
+          session.get_language_service(ctx, &uri).map_err(ls_error)?;
+        Ok(crate::tsc::tsrs::ambient_module_names(
+          language_service.get_program(),
+          ctx,
+        ))
       })
       .await?
   }
@@ -2473,9 +2210,8 @@ impl TsrsServer {
           .as_ref()
           .map(|data| data.uri.clone())
           .ok_or_else(|| anyhow!("code lens has no data"))?;
-        let language_service = session
-          .get_language_service(ctx, &uri)
-          .map_err(|e| anyhow!("{}", e.message))?;
+        let language_service =
+          session.get_language_service(ctx, &uri).map_err(ls_error)?;
         let command = "deno.client.showReferences".to_string();
         let mut resolved = language_service
           .resolve_code_lens(ctx, code_lens, Some(&command), None)
@@ -2519,8 +2255,9 @@ impl TsrsServer {
 
   pub async fn provide_workspace_symbol(
     &self,
-    query: String,
+    query: &str,
   ) -> Result<Option<Vec<lsp::SymbolInformation>>, AnyError> {
+    let query = query.to_string();
     let shared = self.shared.clone();
     let response: Option<lsp::WorkspaceSymbolResponse> = self
       .run(move |session, ctx| {
@@ -2573,8 +2310,9 @@ impl TsrsServer {
 
   pub async fn provide_will_rename_files(
     &self,
-    file_renames: Vec<lsp::FileRename>,
+    file_renames: &[lsp::FileRename],
   ) -> Result<Option<lsp::WorkspaceEdit>, AnyError> {
+    let file_renames = file_renames.to_vec();
     let shared = self.shared.clone();
     self
       .run(move |session, ctx| {
@@ -2612,7 +2350,6 @@ impl TsrsServer {
               continue;
             }
             let mut value: serde_json::Value = convert(&shared, &change)?;
-            shared.rewrite_uris(&mut value);
             if let Some(edits) = value
               .get_mut("edits")
               .and_then(|edits| edits.as_array_mut())
@@ -2646,11 +2383,13 @@ impl TsrsServer {
     &self,
     module: &DocumentModule,
     range: lsp::Range,
-    mut context: lsp::CodeActionContext,
+    context: &lsp::CodeActionContext,
+    client_provides_organize_imports: bool,
   ) -> Result<Option<lsp::CodeActionResponse>, AnyError> {
+    let mut context = context.clone();
     context
       .diagnostics
-      .retain(|d| d.source.as_deref() == Some("deno-ts"));
+      .retain(|d| d.source.as_deref() == Some(TS_SOURCE));
     for diagnostic in &mut context.diagnostics {
       diagnostic.source = Some("ts".to_string());
     }
@@ -2694,11 +2433,48 @@ impl TsrsServer {
         .and_then(|diagnostics| diagnostics.as_array_mut());
       for diagnostic in diagnostics.into_iter().flatten() {
         if diagnostic.get("source").and_then(|s| s.as_str()) == Some("ts") {
-          diagnostic["source"] = serde_json::json!("deno-ts");
+          diagnostic["source"] = serde_json::json!(TS_SOURCE);
         }
       }
     }
-    Ok(serde_json::from_value(response)?)
+    let mut actions: Option<lsp::CodeActionResponse> =
+      serde_json::from_value(response)?;
+    if client_provides_organize_imports && let Some(actions) = &mut actions {
+      actions.retain(|action| match action {
+        lsp::CodeActionOrCommand::CodeAction(action) => {
+          action.kind != Some(lsp::CodeActionKind::SOURCE_ORGANIZE_IMPORTS)
+        }
+        lsp::CodeActionOrCommand::Command(_) => true,
+      });
+    }
+    Ok(actions)
+  }
+
+  pub async fn provide_inferred_type(
+    &self,
+    module: &DocumentModule,
+    position: lsp::Position,
+  ) -> Result<Option<lsp_custom::InferredTypeResponse>, AnyError> {
+    let Some(hover) = self.provide_hover(module, position).await? else {
+      return Ok(None);
+    };
+    let (Some(range), lsp::HoverContents::Markup(contents)) =
+      (hover.range, hover.contents)
+    else {
+      return Ok(None);
+    };
+    let text = match contents.value.split_once("```") {
+      Some((_, rest)) => rest
+        .split_once('\n')
+        .and_then(|(_, code)| code.split_once("```"))
+        .map(|(code, _)| code.trim_end().to_string()),
+      None => Some(contents.value.clone()),
+    };
+    Ok(
+      text
+        .filter(|text| !text.is_empty())
+        .map(|text| lsp_custom::InferredTypeResponse { text, range }),
+    )
   }
 
   pub async fn provide_definition(
@@ -2801,8 +2577,9 @@ impl TsrsServer {
   pub async fn provide_selection_ranges(
     &self,
     module: &DocumentModule,
-    positions: Vec<lsp::Position>,
+    positions: &[lsp::Position],
   ) -> Result<Option<Vec<lsp::SelectionRange>>, AnyError> {
+    let positions = positions.to_vec();
     self
       .call(module, move |shared, ls, ctx, uri| {
         let params = shared.params(serde_json::json!({
@@ -2818,8 +2595,9 @@ impl TsrsServer {
     &self,
     module: &DocumentModule,
     position: lsp::Position,
-    context: Option<lsp::SignatureHelpContext>,
+    context: Option<&lsp::SignatureHelpContext>,
   ) -> Result<Option<lsp::SignatureHelp>, AnyError> {
+    let context = context.cloned();
     self
       .call(module, move |shared, ls, ctx, uri| {
         let context = context
@@ -2852,8 +2630,9 @@ impl TsrsServer {
     &self,
     module: &DocumentModule,
     position: lsp::Position,
-    new_name: String,
+    new_name: &str,
   ) -> Result<Option<lsp::WorkspaceEdit>, AnyError> {
+    let new_name = new_name.to_string();
     self
       .call_cross(module, move |shared, ls, ctx, uri, orchestrator| {
         let params = shared.params(serde_json::json!({
@@ -2883,8 +2662,9 @@ impl TsrsServer {
   pub async fn provide_call_hierarchy_incoming_calls(
     &self,
     module: &DocumentModule,
-    item: lsp::CallHierarchyItem,
+    item: &lsp::CallHierarchyItem,
   ) -> Result<Option<Vec<lsp::CallHierarchyIncomingCall>>, AnyError> {
+    let item = item.clone();
     self
       .call_cross(module, move |shared, ls, ctx, _, orchestrator| {
         let item = shared.params(serde_json::to_value(&item)?)?;
@@ -2897,8 +2677,9 @@ impl TsrsServer {
   pub async fn provide_call_hierarchy_outgoing_calls(
     &self,
     module: &DocumentModule,
-    item: lsp::CallHierarchyItem,
+    item: &lsp::CallHierarchyItem,
   ) -> Result<Option<Vec<lsp::CallHierarchyOutgoingCall>>, AnyError> {
+    let item = item.clone();
     self
       .call(module, move |shared, ls, ctx, _| {
         let item = shared.params(serde_json::to_value(&item)?)?;

@@ -48,6 +48,7 @@ mod diagnostics;
 pub mod native;
 pub mod tsconfig_gen;
 pub mod tsrs;
+pub mod vfs;
 
 pub use self::diagnostics::Diagnostic;
 pub use self::diagnostics::DiagnosticCategory;
@@ -123,23 +124,14 @@ macro_rules! maybe_compressed_source {
   }};
 }
 
-macro_rules! maybe_compressed_static_asset {
-  ($name: expr, $file: expr, $is_lib: literal) => {
+macro_rules! maybe_compressed_lib {
+  ($name: expr, $file: expr) => {
     (
       $name,
       StaticAsset {
         source: maybe_compressed_source!(concat!("tsc/dts/", $file)),
       },
     )
-  };
-  ($e: expr, $is_lib: literal) => {
-    maybe_compressed_static_asset!($e, $e, $is_lib)
-  };
-}
-
-macro_rules! maybe_compressed_lib {
-  ($name: expr, $file: expr) => {
-    maybe_compressed_static_asset!($name, $file, true)
   };
   ($e: expr) => {
     maybe_compressed_lib!($e, $e)
@@ -522,9 +514,6 @@ pub enum LoadError {
   #[error("{0}")]
   ResolveUrlOrPathError(#[from] deno_path_util::ResolveUrlOrPathError),
   #[class(inherit)]
-  #[error("Error converting a string module specifier for \"op_resolve\": {0}")]
-  ModuleResolution(#[from] deno_core::ModuleResolutionError),
-  #[class(inherit)]
   #[error("{0}")]
   ClosestPkgJson(#[from] node_resolver::errors::PackageJsonLoadError),
 }
@@ -593,9 +582,6 @@ fn get_specifier_raw_import(specifier: &Url) -> Option<RawImportKind> {
 
 #[derive(Debug, Error, deno_error::JsError)]
 pub enum ResolveError {
-  #[class(inherit)]
-  #[error("Error converting a string module specifier for \"op_resolve\": {0}")]
-  ModuleResolution(#[from] deno_core::ModuleResolutionError),
   #[class(inherit)]
   #[error(transparent)]
   FilePathToUrl(#[from] deno_path_util::PathToUrlError),
@@ -822,8 +808,8 @@ fn resolve_transitive_types_node(
 #[derive(Debug, Error, deno_error::JsError)]
 pub enum ExecError {
   #[class(generic)]
-  #[error("The response for the exec request was not set.")]
-  ResponseNotSet,
+  #[error("The type checker thread failed.")]
+  ThreadFailed,
 }
 
 #[derive(Clone)]
@@ -862,15 +848,11 @@ pub(crate) fn decompress_source(contents: &[u8]) -> Arc<str> {
 /// Execute a request on the supplied snapshot, returning a response which
 /// contains information, like any emitted files, diagnostics, statistics and
 /// optionally an updated TypeScript build info.
-pub fn exec(
-  request: Request,
-  code_cache: Option<Arc<dyn deno_runtime::code_cache::CodeCache>>,
-) -> Result<Response, ExecError> {
+pub fn exec(request: Request) -> Result<Response, ExecError> {
   // tsc cannot handle root specifiers that don't have one of the "acceptable"
   // extensions.  Therefore, we have to check the root modules against their
   // extensions and remap any that are unacceptable to tsc and add them to the
   // op state so when requested, we can remap to the original specifier.
-  let mut root_map = HashMap::new();
   let mut remapped_specifiers = HashMap::new();
   log::debug!(
     "exec request, root_names: {:?}",
@@ -883,26 +865,25 @@ pub fn exec(
   let root_names: Vec<String> = request
     .root_names
     .iter()
-    .map(|(s, mt)| match s.scheme() {
-      "data" | "blob" => {
-        let specifier_str = hash_url(s, *mt);
-        remapped_specifiers.insert(specifier_str.clone(), s.clone());
-        specifier_str
-      }
-      _ => {
-        if let Some(new_specifier) = mapped_specifier_for_tsc(s, *mt) {
-          root_map.insert(new_specifier.clone(), s.clone());
-          new_specifier
-        } else {
-          s.to_string()
-        }
-      }
-    })
+    .map(|(s, mt)| remap_specifier(s, *mt, &mut remapped_specifiers))
     .collect();
-
-  let _ = code_cache;
-  remapped_specifiers.extend(root_map);
   tsrs::exec(request, root_names, remapped_specifiers)
+}
+
+fn remap_specifier(
+  specifier: &ModuleSpecifier,
+  media_type: MediaType,
+  remapped_specifiers: &mut HashMap<String, ModuleSpecifier>,
+) -> String {
+  let specifier_str = match specifier.scheme() {
+    "data" | "blob" => hash_url(specifier, media_type),
+    _ => match mapped_specifier_for_tsc(specifier, media_type) {
+      Some(specifier_str) => specifier_str,
+      None => return specifier.to_string(),
+    },
+  };
+  remapped_specifiers.insert(specifier_str.clone(), specifier.clone());
+  specifier_str
 }
 
 pub fn resolve_specifier_for_tsc(
@@ -991,24 +972,8 @@ pub fn resolve_specifier_for_tsc(
   };
   let result = match maybe_result {
     Some((specifier, media_type)) => {
-      let specifier_str = match specifier.scheme() {
-        "data" | "blob" => {
-          let specifier_str = hash_url(&specifier, media_type);
-
-          remapped_specifiers.insert(specifier_str.clone(), specifier);
-          specifier_str
-        }
-        _ => {
-          if let Some(specifier_str) =
-            mapped_specifier_for_tsc(&specifier, media_type)
-          {
-            remapped_specifiers.insert(specifier_str.clone(), specifier);
-            specifier_str
-          } else {
-            specifier.to_string()
-          }
-        }
-      };
+      let specifier_str =
+        remap_specifier(&specifier, media_type, remapped_specifiers);
       (
         specifier_str,
         match media_type {
@@ -1027,37 +992,25 @@ pub fn resolve_specifier_for_tsc(
   Ok(result)
 }
 
-pub trait LoadContent: AsRef<str> {
-  fn from_static(source: &'static str) -> Self;
-  fn from_arc_str(source: Arc<str>) -> Self;
-}
-
 #[derive(Debug)]
-pub struct LoadResponse<T: LoadContent> {
-  data: T,
+pub struct LoadResponse {
+  data: String,
   is_cjs: bool,
 }
 
-pub trait Mapper {
-  fn maybe_remapped_specifier(
-    &self,
-    specifier: &str,
-  ) -> Option<&ModuleSpecifier>;
-}
-
-pub fn load_for_tsc<T: LoadContent, M: Mapper>(
+pub fn load_for_tsc(
   load_specifier: &str,
   maybe_npm: Option<&RequestNpmState>,
   current_dir: &Path,
   graph: &ModuleGraph,
-  remapper: &M,
-) -> Result<Option<LoadResponse<T>>, LoadError> {
-  fn load_from_node_modules<T: LoadContent>(
+  remapped_specifiers: &HashMap<String, ModuleSpecifier>,
+) -> Result<Option<LoadResponse>, LoadError> {
+  fn load_from_node_modules(
     specifier: &ModuleSpecifier,
     npm_state: Option<&RequestNpmState>,
     media_type: &mut MediaType,
     is_cjs: &mut bool,
-  ) -> Result<Option<T>, LoadError> {
+  ) -> Result<Option<String>, LoadError> {
     *media_type = MediaType::from_specifier(specifier);
     let file_path = specifier.to_file_path().unwrap();
     let code = match std::fs::read_to_string(&file_path) {
@@ -1078,7 +1031,7 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
         npm_state.cjs_tracker.is_cjs(specifier, *media_type, &code)
       })
       .unwrap_or(false);
-    Ok(Some(T::from_arc_str(code)))
+    Ok(Some(code.to_string()))
   }
 
   let specifier =
@@ -1124,33 +1077,29 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
         .filter(|p| p.exists())
         .map(|_| spec)
     });
-    let source: Arc<str> = match user_types_node {
+    Some(match user_types_node {
       Some(spec) => format!(
         "/// <reference no-default-lib=\"true\"/>\n/// <reference path=\"{}\" />\n",
         spec.as_str(),
-      )
-      .into(),
-      None => get_lazily_loaded_asset("lib.node.d.ts").unwrap_or_default().into(),
-    };
-    Some(T::from_arc_str(source))
+      ),
+      None => get_lazily_loaded_asset("lib.node.d.ts")
+        .unwrap_or_default()
+        .to_string(),
+    })
   } else if let Some(name) = load_specifier.strip_prefix("asset:///") {
     let maybe_source = get_lazily_loaded_asset(name);
     media_type = MediaType::from_str(load_specifier);
     is_cjs = media_type == MediaType::Dcts;
-    maybe_source.map(T::from_static)
+    maybe_source.map(str::to_string)
   } else if let Some(source) = load_raw_import_source(&specifier) {
     return Ok(Some(LoadResponse {
-      data: T::from_static(source),
+      data: source.to_string(),
       is_cjs: false,
     }));
   } else {
-    let specifier = if let Some(remapped_specifier) =
-      remapper.maybe_remapped_specifier(load_specifier)
-    {
-      remapped_specifier
-    } else {
-      &specifier
-    };
+    let specifier = remapped_specifiers
+      .get(load_specifier)
+      .unwrap_or(&specifier);
     let maybe_module = graph.try_get(specifier).ok().flatten();
     if let Some(module) = maybe_module {
       match module {
@@ -1165,16 +1114,12 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
           Some(
             module
               .fast_check_module()
-              .map(|m| T::from_arc_str(m.source.clone()))
-              .unwrap_or(T::from_arc_str(module.source.text.clone())),
+              .map(|m| m.source.to_string())
+              .unwrap_or_else(|| module.source.text.to_string()),
           )
         }
-        Module::Json(module) => {
-          Some(T::from_arc_str(module.source.text.clone()))
-        }
-        Module::Wasm(module) => {
-          Some(T::from_arc_str(module.source_dts.clone()))
-        }
+        Module::Json(module) => Some(module.source.text.to_string()),
+        Module::Wasm(module) => Some(module.source_dts.to_string()),
         Module::Npm(_) | Module::Node(_) => None,
         Module::External(module) => {
           if module.specifier.scheme() != "file" {

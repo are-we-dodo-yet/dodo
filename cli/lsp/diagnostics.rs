@@ -53,7 +53,7 @@ use super::documents::DocumentModule;
 use super::language_server;
 use super::language_server::StateSnapshot;
 use super::performance::Performance;
-use super::ts_server::TsServer;
+use super::tsrs::TsServer;
 use crate::args::Flags;
 use crate::args::InternalFlags;
 use crate::args::PermissionFlags;
@@ -84,7 +84,7 @@ pub enum DiagnosticSource {
 }
 
 impl DiagnosticSource {
-  pub fn as_lsp_source(&self) -> &'static str {
+  pub const fn as_lsp_source(&self) -> &'static str {
     match self {
       Self::Deno => "deno",
       Self::Doc => "deno-doc",
@@ -337,32 +337,6 @@ impl DiagnosticsServer {
       tx.send(message).map_err(|err| err.into())
     } else {
       Err(anyhow!("diagnostics server not started"))
-    }
-  }
-}
-
-impl<'a> From<&'a crate::tsc::DiagnosticCategory> for lsp::DiagnosticSeverity {
-  fn from(category: &'a crate::tsc::DiagnosticCategory) -> Self {
-    match category {
-      crate::tsc::DiagnosticCategory::Error => lsp::DiagnosticSeverity::ERROR,
-      crate::tsc::DiagnosticCategory::Warning => {
-        lsp::DiagnosticSeverity::WARNING
-      }
-      crate::tsc::DiagnosticCategory::Suggestion => {
-        lsp::DiagnosticSeverity::HINT
-      }
-      crate::tsc::DiagnosticCategory::Message => {
-        lsp::DiagnosticSeverity::INFORMATION
-      }
-    }
-  }
-}
-
-impl<'a> From<&'a crate::tsc::Position> for lsp::Position {
-  fn from(pos: &'a crate::tsc::Position) -> Self {
-    Self {
-      line: pos.line as u32,
-      character: pos.character as u32,
     }
   }
 }

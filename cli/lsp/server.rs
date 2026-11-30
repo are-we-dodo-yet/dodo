@@ -311,7 +311,6 @@ impl tower_lsp_server::LanguageServer for LanguageServerProxy {
     hover(HoverParams) -> Option<Hover>;
     inlay_hint(InlayHintParams) -> Option<Vec<InlayHint>>;
     code_action(CodeActionParams) -> Option<CodeActionResponse>;
-    code_action_resolve(CodeAction) -> CodeAction;
     code_lens(CodeLensParams) -> Option<Vec<CodeLens>>;
     code_lens_resolve(CodeLens) -> CodeLens;
     document_highlight(DocumentHighlightParams)
