@@ -145,6 +145,7 @@ keyring = { workspace = true, features = ["v1"] }
 lax-css.workspace = true
 lax-markup.workspace = true
 lax-sql.workspace = true
+laufey-bundle.workspace = true
 lazy-regex.workspace = true
 libc.workspace = true
 liblzma.workspace = true
