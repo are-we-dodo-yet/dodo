@@ -5176,6 +5176,33 @@ fn desktop_exclude_unused_npm() {
 }
 
 #[test]
+fn desktop_snapshot() {
+  let r = flags_from_vec(svec!["deno", "desktop", "main.tsx"]);
+  let DenoSubcommand::Desktop(desktop) = r.unwrap().subcommand else {
+    panic!("expected desktop subcommand");
+  };
+  assert!(!desktop.snapshot);
+  assert!(!desktop.strip_sources);
+
+  let r = flags_from_vec(svec![
+    "deno",
+    "desktop",
+    "--snapshot",
+    "--strip-sources",
+    "main.tsx"
+  ]);
+  let DenoSubcommand::Desktop(desktop) = r.unwrap().subcommand else {
+    panic!("expected desktop subcommand");
+  };
+  assert!(desktop.snapshot);
+  assert!(desktop.strip_sources);
+
+  let r =
+    flags_from_vec(svec!["deno", "desktop", "--strip-sources", "main.tsx"]);
+  assert!(r.is_err());
+}
+
+#[test]
 fn compile_watch_with_no_clear_screen() {
   let r = flags_from_vec(svec![
     "deno",

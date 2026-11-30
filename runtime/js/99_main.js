@@ -865,6 +865,28 @@ const executionModes = {
 let protoSetRecorded = false;
 let protoGetRecorded = false;
 
+let mainServeOptions = null;
+
+function resolveMainServeOptions(runtimeOptions) {
+  const {
+    8: mode,
+    9: servePort,
+    10: serveHost,
+    11: serveIsMain,
+    12: serveWorkerCountOrIndex,
+    16: autoServe,
+  } = runtimeOptions;
+  return {
+    __proto__: null,
+    mode,
+    servePort,
+    serveHost,
+    autoServe,
+    serveIsMain: autoServe ? true : serveIsMain,
+    serveWorkerCountOrIndex: autoServe ? 0 : serveWorkerCountOrIndex,
+  };
+}
+
 // By default Deno disables the `Object.prototype.__proto__` accessor for
 // security reasons (it enables prototype pollution), see
 // https://tc39.es/ecma262/#sec-get-object.prototype.__proto__
@@ -953,10 +975,6 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
       6: argv0,
       7: nodeDebug,
       8: mode,
-      9: servePort,
-      10: serveHost,
-      11: serveIsMain,
-      12: serveWorkerCountOrIndex,
       13: otelConfig,
       15: standalone,
       16: autoServe,
@@ -967,12 +985,11 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
 
     denoNs.build.standalone = standalone;
 
-    let serveIsMain_ = serveIsMain;
-    let serveWorkerCountOrIndex_ = serveWorkerCountOrIndex;
-    if (autoServe) {
-      serveIsMain_ = true;
-      serveWorkerCountOrIndex_ = 0;
-    }
+    mainServeOptions = resolveMainServeOptions(runtimeOptions);
+    const {
+      serveIsMain: serveIsMain_,
+      serveWorkerCountOrIndex: serveWorkerCountOrIndex_,
+    } = mainServeOptions;
 
     if (mode === executionModes.serve || autoServe) {
       const hasMultipleThreads = serveIsMain_
@@ -994,6 +1011,14 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
     if (mode === executionModes.run || mode === executionModes.serve) {
       let serve = undefined;
       core.addMainModuleHandler((main) => {
+        const {
+          mode,
+          servePort,
+          serveHost,
+          autoServe,
+          serveIsMain: serveIsMain_,
+          serveWorkerCountOrIndex: serveWorkerCountOrIndex_,
+        } = mainServeOptions;
         if (ObjectHasOwn(main, "default")) {
           const dflt = main.default;
           // `registerDeclarativeServer` returns immediately unless the default
@@ -1209,6 +1234,7 @@ function refreshMainRuntime(runtimeOptions) {
     17: nodeClusterUniqueId,
     18: nodeClusterSchedPolicy,
   } = runtimeOptions;
+  mainServeOptions = resolveMainServeOptions(runtimeOptions);
   resetMemoizedLazy();
   performance.setTimeOrigin();
   const runtimeArgs = {

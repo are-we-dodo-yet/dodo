@@ -3088,6 +3088,15 @@ pub static DESKTOP_SUBCOMMAND: CommandDef = CommandDef {
       .long("exclude-unused-npm")
       .set_true()
 .help("Embed only the npm packages reachable from the module graph (managed npm; no node_modules directory).\n  Without this flag the full managed npm snapshot from the lockfile / package.json is embedded.\n  Reduces binary size when the lockfile contains packages the entrypoint does not import.\n  Skips packages that are only reached through non-statically-analyzable dynamic imports;\n  pass those with --include npm:<pkg> if needed."),
+    ArgDef::new("snapshot")
+      .long("snapshot")
+      .set_true()
+.help("Experimental. Evaluate the entrypoint at build time and embed a V8 heap snapshot in the app.\n  Top-level code runs once while building (with import.meta.main === false); at startup the\n  snapshot is restored and the entrypoint's exported main() function or default fetch handler is called.\n  Desktop APIs (Deno.BrowserWindow, Deno.desktop, ...) are installed at startup, so use them from main().\n  Only supported for the host target."),
+    ArgDef::new("strip-sources")
+      .long("strip-sources")
+      .set_true()
+      .requires(&["snapshot"])
+.help("Experimental. Leave the source code of modules evaluated into the snapshot out of the app.\n  Writes source maps for decoding stack traces to <output>.sourcemaps/.\n  Function.prototype.toString() of stripped functions returns placeholder text."),
     ArgDef::new("output")
       .short('o')
       .long("output")

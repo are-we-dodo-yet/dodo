@@ -1456,6 +1456,63 @@ fn run_on_runtime_thread<F: FnOnce() + Send + 'static>(f: F) {
   }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn deno_desktop_build_snapshot() -> std::ffi::c_int {
+  let thread = std::thread::Builder::new()
+    .name("deno-desktop-snapshot".to_string())
+    .stack_size(RUNTIME_THREAD_STACK_SIZE)
+    .spawn(|| -> std::ffi::c_int { build_snapshot() })
+    .expect("failed to spawn desktop snapshot thread");
+  thread.join().unwrap_or(1)
+}
+
+fn build_snapshot() -> ! {
+  denort::init_logging(None, None);
+  deno_runtime::deno_permissions::mark_standalone();
+  let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+  let result = (|| -> Result<i32, AnyError> {
+    let data = denort::binary::extract_standalone_with_finder(
+      Cow::Owned(env::args_os().collect()),
+      find_section_in_dylib,
+    )?;
+    let sys = denort::file_system::DenoRtSys::new(data.vfs.clone());
+    deno_runtime::deno_telemetry::init(
+      &sys,
+      otel_runtime_config(),
+      data.metadata.otel_config.clone(),
+    )?;
+    denort::init_logging(
+      data.metadata.log_level,
+      Some(data.metadata.otel_config.clone()),
+    );
+    denort::load_env_vars(&data.metadata.env_vars_from_env_file);
+    deno_runtime::tokio_util::create_basic_runtime().block_on(
+      denort::run::run_with_options(
+        Arc::new(sys.clone()),
+        sys,
+        data,
+        RunOptions::default(),
+      ),
+    )
+  })();
+  match result {
+    Ok(exit_code) => deno_runtime::exit(exit_code),
+    Err(error) => {
+      let error_string = match js_error_downcast_ref(&error) {
+        Some(js_error) => format_js_error(js_error, None),
+        None => format!("{:?}", error),
+      };
+      log::error!(
+        "{}: {}",
+        colors::red_bold("error"),
+        error_string.trim_start_matches("error: ")
+      );
+      deno_runtime::exit(1)
+    }
+  }
+}
+
 /// Run as a headless worker (no Laufey window). Used when a framework dev
 /// server forks child processes that re-execute this dylib.
 fn run_headless_worker() {

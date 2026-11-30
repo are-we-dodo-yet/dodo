@@ -282,6 +282,8 @@ pub struct DesktopFlags {
   /// the full managed snapshot. Same opt-in semantics as
   /// `deno compile --exclude-unused-npm`.
   pub exclude_unused_npm: bool,
+  pub snapshot: bool,
+  pub strip_sources: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

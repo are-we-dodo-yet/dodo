@@ -861,6 +861,7 @@ pub(crate) fn boot_phase(label: &str) {
 }
 
 pub fn main() {
+  tools::desktop::maybe_run_snapshot_builder();
   boot_phase("main start");
   #[cfg(feature = "dhat-heap")]
   let profiler = dhat::Profiler::new_heap();
