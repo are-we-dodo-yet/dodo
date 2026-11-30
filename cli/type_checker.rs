@@ -121,7 +121,6 @@ pub struct TypeChecker {
   package_json_resolver: Arc<CliPackageJsonResolver>,
   sys: CliSys,
   compiler_options_resolver: Arc<CompilerOptionsResolver>,
-  code_cache: Option<Arc<crate::cache::CodeCache>>,
 }
 
 impl TypeChecker {
@@ -136,7 +135,6 @@ impl TypeChecker {
     package_json_resolver: Arc<CliPackageJsonResolver>,
     sys: CliSys,
     compiler_options_resolver: Arc<CompilerOptionsResolver>,
-    code_cache: Option<Arc<crate::cache::CodeCache>>,
   ) -> Self {
     Self {
       caches,
@@ -148,7 +146,6 @@ impl TypeChecker {
       package_json_resolver,
       sys,
       compiler_options_resolver,
-      code_cache,
     }
   }
 
@@ -196,21 +193,18 @@ impl TypeChecker {
 
     let compiler_options = Arc::new(CompilerOptions::new(config_value));
 
-    let response = tsc::exec(
-      tsc::Request {
-        config: compiler_options,
-        graph,
-        maybe_npm: Some(self.create_request_npm_state()),
-        root_names,
-        // Declaration emit requires full type-checking regardless of
-        // the user's type_check_mode setting.
-        check_mode: TypeCheckMode::All,
-        initial_cwd: self.cli_options.initial_cwd().to_path_buf(),
-        capture_emitted_files: true,
-        maybe_tsbuildinfo: None,
-      },
-      None,
-    )?;
+    let response = tsc::exec(tsc::Request {
+      config: compiler_options,
+      graph,
+      maybe_npm: Some(self.create_request_npm_state()),
+      root_names,
+      // Declaration emit requires full type-checking regardless of
+      // the user's type_check_mode setting.
+      check_mode: TypeCheckMode::All,
+      initial_cwd: self.cli_options.initial_cwd().to_path_buf(),
+      capture_emitted_files: true,
+      maybe_tsbuildinfo: None,
+    })?;
 
     // Declaration emit type-checks with `TypeCheckMode::All`, which (unlike
     // `deno check`'s default `Local` mode) doesn't scope semantic diagnostics
@@ -332,7 +326,6 @@ impl TypeChecker {
         current_group_index: 0,
         options,
         seen_diagnotics: Default::default(),
-        code_cache: self.code_cache.clone(),
         initial_cwd: self.cli_options.initial_cwd().to_path_buf(),
         current_dir: deno_path_util::url_from_directory_path(
           self.cli_options.initial_cwd(),
@@ -481,7 +474,6 @@ struct DiagnosticsByFolderRealIterator<'a> {
   npm_check_state_hash: Option<u64>,
   seen_diagnotics: FxHashSet<String>,
   options: CheckOptions,
-  code_cache: Option<Arc<crate::cache::CodeCache>>,
   initial_cwd: PathBuf,
   current_dir: Url,
   /// Names of packages importable by bare specifier (workspace members and
@@ -647,27 +639,20 @@ impl DiagnosticsByFolderRealIterator<'_> {
     };
 
     let compiler_options = check_group.compiler_options.clone();
-    let code_cache = self.code_cache.as_ref().map(|c| {
-      let c: Arc<dyn deno_runtime::code_cache::CodeCache> = c.clone();
-      c
-    });
-    let response = tsc::exec(
-      tsc::Request {
-        config: compiler_options,
-        graph: self.graph.clone(),
-        maybe_npm: Some(tsc::RequestNpmState {
-          cjs_tracker: self.cjs_tracker.clone(),
-          node_resolver: self.node_resolver.clone(),
-          npm_resolver: self.npm_resolver.clone(),
-        }),
-        root_names,
-        check_mode: self.options.type_check_mode,
-        initial_cwd: self.initial_cwd.clone(),
-        capture_emitted_files: false,
-        maybe_tsbuildinfo,
-      },
-      code_cache,
-    )?;
+    let response = tsc::exec(tsc::Request {
+      config: compiler_options,
+      graph: self.graph.clone(),
+      maybe_npm: Some(tsc::RequestNpmState {
+        cjs_tracker: self.cjs_tracker.clone(),
+        node_resolver: self.node_resolver.clone(),
+        npm_resolver: self.npm_resolver.clone(),
+      }),
+      root_names,
+      check_mode: self.options.type_check_mode,
+      initial_cwd: self.initial_cwd.clone(),
+      capture_emitted_files: false,
+      maybe_tsbuildinfo,
+    })?;
     if let Some(tsbuildinfo) = &response.maybe_tsbuildinfo {
       self
         .type_check_cache
