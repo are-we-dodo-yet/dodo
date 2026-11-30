@@ -1281,6 +1281,7 @@ let snapshotBuildIntl = null;
 let snapshotBuildStackTraceLimit = false;
 
 function startMainRuntimeSnapshotBuild() {
+  core.startSnapshotBuild();
   const originals = [];
   const live = [];
   for (let i = 0; i < intlConstructorNames.length; i++) {
@@ -1525,6 +1526,8 @@ globalThis.bootstrap = {
   startMainRuntimeSnapshotBuild,
   prepareMainRuntimeSnapshot,
   liveSnapshotBlockers,
+  runSnapshotSerializeCallbacks: core.runSnapshotSerializeCallbacks,
+  runSnapshotDeserializeCallbacks: core.runSnapshotDeserializeCallbacks,
   workerRuntime: bootstrapWorkerRuntime,
   dispatchLoadEvent,
   dispatchUnloadEvent,

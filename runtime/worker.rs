@@ -1023,6 +1023,43 @@ impl MainWorker {
     Ok(())
   }
 
+  pub async fn run_snapshot_serialize_callbacks(
+    &mut self,
+  ) -> Result<(), CoreError> {
+    self
+      .await_bootstrap_ns_fn(b"runSnapshotSerializeCallbacks")
+      .await
+  }
+
+  pub async fn run_snapshot_deserialize_callbacks(
+    &mut self,
+  ) -> Result<(), CoreError> {
+    self
+      .await_bootstrap_ns_fn(b"runSnapshotDeserializeCallbacks")
+      .await
+  }
+
+  async fn await_bootstrap_ns_fn(
+    &mut self,
+    name: &'static [u8],
+  ) -> Result<(), CoreError> {
+    let Some(result) = self.call_bootstrap_ns_fn(name) else {
+      return Ok(());
+    };
+    {
+      deno_core::scope!(scope, &mut self.js_runtime);
+      if v8::Local::new(scope, &result).is_undefined() {
+        return Ok(());
+      }
+    }
+    let resolved = self.js_runtime.resolve(result);
+    self
+      .js_runtime
+      .with_event_loop_promise(resolved, PollEventLoopOptions::default())
+      .await?;
+    Ok(())
+  }
+
   pub fn check_snapshot_evaluation(&mut self) -> Result<(), CoreError> {
     let mut errors = self.js_runtime.pending_rejections_for_snapshot();
     if errors.is_empty() {
