@@ -1464,7 +1464,17 @@ pub extern "C" fn host_initialize_import_meta_object_callback(
   }
 
   // Add special method that allows Wasm module to instantiate themselves.
-  if module_type == ModuleType::Wasm {
+  if module_type == ModuleType::Wasm
+    && let Some(wasm_bytes) = module_map.take_wasm_snapshot_bytes(&name)
+  {
+    let wasm_bytes_key = WASM_BYTES.v8_string(scope).unwrap();
+    let wasm_bytes_val = v8::Local::new(scope, wasm_bytes);
+    meta.create_data_property(
+      scope,
+      wasm_bytes_key.into(),
+      wasm_bytes_val.into(),
+    );
+  } else if module_type == ModuleType::Wasm {
     let wasm_instance_key = WASM_INSTANCE.v8_string(scope).unwrap();
     match state.wasm_instance_fn.borrow().as_ref() {
       Some(f) => {

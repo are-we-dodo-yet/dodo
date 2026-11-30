@@ -48,6 +48,7 @@ v8_static_strings!(
   STACK = "stack",
   TYPE = "type",
   URL = "url",
+  WASM_BYTES = "wasmBytes",
   WASM_INSTANCE = "WasmInstance",
   WASM_INSTANCES = "wasmInstances",
   WEAK_MAP = "WeakMap",
