@@ -497,22 +497,6 @@ pub struct LanguageWorkspaceSettings {
   pub update_imports_on_file_move: UpdateImportsOnFileMoveOptions,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[serde(untagged)]
-pub enum InspectSetting {
-  Bool(bool),
-  String(String),
-}
-
-impl Default for InspectSetting {
-  fn default() -> Self {
-    InspectSetting::Bool(false)
-  }
-}
-
-impl InspectSetting {}
-
 /// Deno language server specific settings that are applied to a workspace.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -559,9 +543,6 @@ pub struct WorkspaceSettings {
   /// A flag that indicates if internal debug logging should be made available.
   #[serde(default)]
   pub internal_debug: bool,
-
-  #[serde(default)]
-  pub internal_inspect: InspectSetting,
 
   /// Write logs to a file in a project-local directory.
   #[serde(default)]
@@ -625,7 +606,6 @@ impl Default for WorkspaceSettings {
       import_map: None,
       code_lens: Default::default(),
       internal_debug: false,
-      internal_inspect: Default::default(),
       log_file: false,
       lint: true,
       document_preload_limit: default_document_preload_limit(),
@@ -2211,7 +2191,6 @@ mod tests {
           test: true,
         },
         internal_debug: false,
-        internal_inspect: InspectSetting::Bool(false),
         log_file: false,
         lint: true,
         document_preload_limit: 1_000,

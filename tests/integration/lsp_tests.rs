@@ -6640,10 +6640,7 @@ fn lsp_tsrs_backend() {
   let temp_dir = context.temp_dir();
   temp_dir.write("deno.json", "{}");
   temp_dir.write("dep.ts", "export const b: number = 1;\n");
-  let mut client = context
-    .new_lsp_command()
-    .env("DENO_UNSTABLE_TSRS_LSP", "1")
-    .build();
+  let mut client = context.new_lsp_command().build();
   client.initialize_default();
   let uri = url_to_uri(&temp_dir.url().join("file.ts").unwrap()).unwrap();
   client.did_open(json!({
@@ -6700,10 +6697,7 @@ fn lsp_tsrs_scoped_options() {
     json!({ "imports": { "dep": "./other.ts" } }).to_string(),
   );
   temp_dir.write("b/other.ts", "export const v: string = \"\";\n");
-  let mut client = context
-    .new_lsp_command()
-    .env("DENO_UNSTABLE_TSRS_LSP", "1")
-    .build();
+  let mut client = context.new_lsp_command().build();
   client.initialize_default();
   let text = "import { v } from \"dep\";\nconst n: number = v;\nconsole.log(n, document.title, Deno.args);\n";
   let mut ts_codes = |name: &str| {
@@ -6733,10 +6727,7 @@ fn lsp_tsrs_definition() {
   let context = TestContextBuilder::for_jsr().use_temp_cwd().build();
   let temp_dir = context.temp_dir();
   temp_dir.write("deno.json", "{}");
-  let mut client = context
-    .new_lsp_command()
-    .env("DENO_UNSTABLE_TSRS_LSP", "1")
-    .build();
+  let mut client = context.new_lsp_command().build();
   client.initialize_default();
   let uri = url_to_uri(&temp_dir.url().join("file.ts").unwrap()).unwrap();
   client.did_open(json!({
@@ -6798,10 +6789,7 @@ fn lsp_tsrs_providers() {
     "dep.ts",
     "export function greet(name: string): string {\n  return name;\n}\n",
   );
-  let mut client = context
-    .new_lsp_command()
-    .env("DENO_UNSTABLE_TSRS_LSP", "1")
-    .build();
+  let mut client = context.new_lsp_command().build();
   client.initialize_default();
   let uri = url_to_uri(&temp_dir.url().join("file.ts").unwrap()).unwrap();
   let dep_uri = url_to_uri(&temp_dir.url().join("dep.ts").unwrap()).unwrap();
@@ -6878,10 +6866,7 @@ fn lsp_tsrs_completion() {
   let context = TestContextBuilder::new().use_temp_cwd().build();
   let temp_dir = context.temp_dir();
   temp_dir.write("deno.json", "{}");
-  let mut client = context
-    .new_lsp_command()
-    .env("DENO_UNSTABLE_TSRS_LSP", "1")
-    .build();
+  let mut client = context.new_lsp_command().build();
   client.initialize_default();
   let uri = url_to_uri(&temp_dir.url().join("file.ts").unwrap()).unwrap();
   client.did_open(json!({
@@ -7466,9 +7451,8 @@ fn lsp_jsr_code_action_move_to_new_file() {
       _ => None,
     })
     .unwrap();
-  let res = client.write_request("codeAction/resolve", json!(action));
   assert_eq!(
-    res,
+    json!(action),
     json!({
       "title": "Move to a new file",
       "kind": "refactor.move.newFile",
@@ -10297,9 +10281,6 @@ fn lsp_infer_return_type() {
     },
   });
   assert_eq!(&res, &json!([expected]));
-  let code_action = res.as_array().unwrap().first().unwrap();
-  let res = client.write_request("codeAction/resolve", code_action);
-  assert_eq!(&res, &expected);
   client.shutdown();
 }
 

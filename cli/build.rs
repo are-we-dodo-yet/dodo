@@ -204,7 +204,7 @@ fn process_node_types(out_dir: &Path) {
     let relative = path.strip_prefix(&dts_dir).unwrap();
     let relative_str = relative.to_string_lossy().replace('\\', "/");
     generated.push_str(&format!(
-      "      maybe_compressed_static_asset!(\"{}\", false),\n",
+      "      maybe_compressed_lib!(\"{}\"),\n",
       relative_str
     ));
   }
@@ -246,10 +246,6 @@ fn compress_source(out_dir: &Path, file: &str) {
     .unwrap();
 
   file.write_all(&compressed).unwrap();
-}
-
-fn compress_sources(out_dir: &Path) {
-  compress_decls(out_dir);
 }
 
 /// Read the pinned `laufey` capi crate version from the workspace Cargo.lock and
@@ -560,7 +556,7 @@ fn main() {
   emit_dts_rerun_if_changed();
 
   if !cfg!(debug_assertions) && std::env::var("CARGO_FEATURE_HMR").is_err() {
-    compress_sources(&out_dir);
+    compress_decls(&out_dir);
   }
 
   if let Ok(c) = env::var("DENO_CANARY") {
