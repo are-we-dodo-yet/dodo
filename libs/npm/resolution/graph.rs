@@ -7641,20 +7641,20 @@ mod test {
 
   #[tokio::test]
   async fn snapshot_version_missing_registry_force_reload() {
-    struct ReloadRegistry(RefCell<Vec<TestNpmRegistryApi>>);
+    struct ReloadRegistry(std::sync::Mutex<Vec<TestNpmRegistryApi>>);
 
-    #[async_trait::async_trait(?Send)]
+    #[async_trait::async_trait]
     impl NpmRegistryApi for ReloadRegistry {
       async fn package_info(
         &self,
         name: &str,
       ) -> Result<Arc<NpmPackageInfo>, NpmRegistryPackageInfoLoadError> {
-        let reg = self.0.borrow()[0].clone();
+        let reg = self.0.lock().unwrap()[0].clone();
         reg.package_info(name).await
       }
 
       fn mark_force_reload(&self) -> bool {
-        let mut regs = self.0.borrow_mut();
+        let mut regs = self.0.lock().unwrap();
         if regs.len() == 2 {
           regs.remove(0);
           true
@@ -7707,7 +7707,7 @@ mod test {
     }
 
     let reload_registry =
-      ReloadRegistry(RefCell::new(Vec::from([missing_api, api])));
+      ReloadRegistry(std::sync::Mutex::new(Vec::from([missing_api, api])));
     let snapshot = run_resolver_with_options_and_get_snapshot(
       &reload_registry,
       RunResolverOptions {
@@ -7718,7 +7718,7 @@ mod test {
     )
     .await
     .unwrap();
-    assert_eq!(reload_registry.0.borrow().len(), 1); // ensure the reload happened
+    assert_eq!(reload_registry.0.lock().unwrap().len(), 1); // ensure the reload happened
     let (packages, package_reqs) = snapshot_to_packages(snapshot);
     assert_eq!(
       packages,

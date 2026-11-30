@@ -1346,7 +1346,7 @@ mod tests {
 
   impl std::error::Error for PackageNotFound {}
 
-  #[async_trait::async_trait(?Send)]
+  #[async_trait::async_trait]
   impl NpmPackageInfoProvider for TestNpmPackageInfoProvider {
     async fn get_npm_package_info(
       &self,
