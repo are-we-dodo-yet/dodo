@@ -69,9 +69,9 @@ winres.workspace = true
 [dependencies]
 deno_ast = { workspace = true, features = ["cjs", "codegen", "proposal", "react", "sourcemap", "transforms", "typescript", "view", "visit", "utils"] }
 deno_bundle_runtime.workspace = true
-deno_cache_dir = { workspace = true, features = ["sync"] }
+deno_cache_dir.workspace = true
 deno_cli_parser.workspace = true
-deno_config = { workspace = true, features = ["sync", "workspace"] }
+deno_config = { workspace = true, features = ["workspace"] }
 deno_core.workspace = true
 deno_doc = { workspace = true, features = ["rust", "comrak"] }
 deno_error.workspace = true
@@ -85,11 +85,11 @@ deno_npm_cache.workspace = true
 deno_npm_installer = { workspace = true }
 deno_npmrc.workspace = true
 deno_os.workspace = true
-deno_package_json = { workspace = true, features = ["sync"] }
+deno_package_json.workspace = true
 deno_panic = { workspace = true, optional = true }
 deno_path_util.workspace = true
 deno_print.workspace = true
-deno_resolver = { workspace = true, features = ["deno_ast", "graph", "sync"] }
+deno_resolver = { workspace = true, features = ["deno_ast", "graph"] }
 deno_runtime.workspace = true
 deno_semver.workspace = true
 deno_signals.workspace = true
@@ -99,7 +99,7 @@ deno_telemetry.workspace = true
 deno_terminal.workspace = true
 eszip.workspace = true
 libsui.workspace = true
-node_resolver = { workspace = true, features = ["graph", "sync"] }
+node_resolver = { workspace = true, features = ["graph"] }
 node_shim.workspace = true
 v8.workspace = true
 

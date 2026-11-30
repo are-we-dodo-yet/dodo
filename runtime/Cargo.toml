@@ -44,7 +44,7 @@ deno_error.workspace = true
 deno_features.workspace = true
 deno_fetch.workspace = true
 deno_ffi.workspace = true
-deno_fs = { workspace = true, features = ["sync_fs"] }
+deno_fs.workspace = true
 deno_http.workspace = true
 deno_image.workspace = true
 deno_inspector_server.workspace = true
@@ -59,7 +59,7 @@ deno_os.workspace = true
 deno_path_util.workspace = true
 deno_permissions.workspace = true
 deno_process.workspace = true
-deno_resolver = { workspace = true, features = ["sync"] }
+deno_resolver.workspace = true
 deno_signals.workspace = true
 deno_telemetry.workspace = true
 deno_terminal.workspace = true
@@ -78,7 +78,7 @@ http-body-util.workspace = true
 hyper.workspace = true
 libc.workspace = true
 log.workspace = true
-node_resolver = { workspace = true, features = ["sync"] }
+node_resolver.workspace = true
 notify.workspace = true
 once_cell.workspace = true
 qbsdiff.workspace = true

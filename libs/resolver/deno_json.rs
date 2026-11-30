@@ -32,10 +32,7 @@ use node_resolver::NodeResolutionKind;
 use node_resolver::NodeResolver;
 use node_resolver::NpmPackageFolderResolver;
 use node_resolver::ResolutionMode;
-#[cfg(feature = "sync")]
 use once_cell::sync::OnceCell;
-#[cfg(not(feature = "sync"))]
-use once_cell::unsync::OnceCell;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::Serializer;

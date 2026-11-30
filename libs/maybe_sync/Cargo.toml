@@ -11,9 +11,6 @@ description = "Optionally sync structures for Deno crates"
 [lib]
 path = "lib.rs"
 
-[features]
-sync = ["dashmap"]
-
 [dependencies]
-dashmap = { workspace = true, optional = true }
+dashmap.workspace = true
 rustc-hash.workspace = true
