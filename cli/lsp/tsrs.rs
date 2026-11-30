@@ -352,6 +352,54 @@ fn with_upper_drive_letter(path: String) -> String {
   path
 }
 
+fn with_lower_drive_letter(path: String) -> String {
+  let bytes = path.as_bytes();
+  if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_uppercase() {
+    let mut path = path;
+    path[..1].make_ascii_lowercase();
+    return path;
+  }
+  path
+}
+
+fn path_for_uri(uri: &str) -> Option<String> {
+  let uri = lsproto::DocumentUri(uri.to_string());
+  uri.check().ok()?;
+  Some(with_lower_drive_letter(uri.file_name()))
+}
+
+fn path_for_url(url: &Url) -> Option<String> {
+  if url.scheme() != "file" {
+    return None;
+  }
+  let mut url = url.clone();
+  url.set_query(None);
+  url.set_fragment(None);
+  path_for_uri(url.as_str())
+}
+
+fn uri_for_path(path: &str) -> lsproto::DocumentUri {
+  tsrs_ls::lsconv::file_name_to_document_uri(path)
+}
+
+fn deno_url_for_path(path: &str) -> Option<Url> {
+  let path = with_upper_drive_letter(path.to_string());
+  if let Ok(url) = url_from_file_path(Path::new(&path)) {
+    return Some(url);
+  }
+  let url_path = match path.as_bytes() {
+    [b'/', b'/', ..] => return None,
+    [b'/', ..] => path,
+    [drive, b':', b'/', ..] if drive.is_ascii_alphabetic() => {
+      format!("/{path}")
+    }
+    _ => return None,
+  };
+  let mut url = Url::parse("file:///").ok()?;
+  url.set_path(&url_path.replace('%', "%25"));
+  Some(url)
+}
+
 impl Shared {
   fn deno_uri_for_path(&self, path: &str) -> Option<String> {
     let url = if let Some(name) = path.strip_prefix(STOCK_LIBS_DIR) {
@@ -379,37 +427,51 @@ impl Shared {
     Some(remote_or_asset_url_to_uri(&url)?.as_str().to_string())
   }
 
+  fn deno_uri_for_uri(&self, uri: &str) -> Option<String> {
+    if let Some(name) = uri.strip_prefix(BUNDLED_LIB_PREFIX) {
+      return Url::parse(&format!("{ASSET_PREFIX}{name}"))
+        .ok()
+        .and_then(|url| remote_or_asset_url_to_uri(&url))
+        .map(|uri| uri.as_str().to_string());
+    }
+    if !uri.starts_with("file://") {
+      return None;
+    }
+    let path = path_for_uri(uri)?;
+    if is_virtual(&path) || self.remote_specifiers.contains_key(&path) {
+      return self.deno_uri_for_path(&path);
+    }
+    super::urls::url_to_uri(&deno_url_for_path(&path)?)
+      .ok()
+      .map(|uri| uri.as_str().to_string())
+  }
+
+  fn display_name_for_path(&self, path: &str) -> Option<String> {
+    let url = match self.remote_specifiers.get(path) {
+      Some(entry) => entry.0.clone(),
+      None if is_virtual(path) => return None,
+      None => deno_url_for_path(path)?,
+    };
+    if url.scheme() == "file"
+      && let Ok(path) = url_to_file_path(&url)
+    {
+      return Some(path.to_string_lossy().into_owned());
+    }
+    Some(url.to_string())
+  }
+
+  fn uri_for_deno_uri(&self, uri: &str) -> Option<String> {
+    let url = uri_to_url(&uri.parse().ok()?);
+    if let Some(path) = self.remote_paths.get(&url) {
+      return Some(uri_for_path(&path).0);
+    }
+    Some(uri_for_path(&path_for_url(&url)?).0)
+  }
+
   fn rewrite_uris(&self, value: &mut serde_json::Value) {
     match value {
       serde_json::Value::String(text) => {
-        let mapped = if let Some(name) = text.strip_prefix(BUNDLED_LIB_PREFIX) {
-          Url::parse(&format!("{ASSET_PREFIX}{name}"))
-            .ok()
-            .and_then(|url| remote_or_asset_url_to_uri(&url))
-            .map(|uri| uri.as_str().to_string())
-        } else if text.starts_with("file:///") {
-          Url::parse(text).ok().and_then(|url| {
-            let path = url_to_file_path(&url)
-              .ok()
-              .map(|path| {
-                with_upper_drive_letter(
-                  path.to_string_lossy().replace('\\', "/"),
-                )
-              })
-              .filter(|path| {
-                is_virtual(path) || self.remote_specifiers.contains_key(path)
-              });
-            match path {
-              Some(path) => self.deno_uri_for_path(&path),
-              None => super::urls::url_to_uri(&url)
-                .ok()
-                .map(|uri| uri.as_str().to_string()),
-            }
-          })
-        } else {
-          None
-        };
-        if let Some(mapped) = mapped {
+        if let Some(mapped) = self.deno_uri_for_uri(text) {
           *text = mapped;
         }
       }
@@ -419,6 +481,26 @@ impl Shared {
         }
       }
       serde_json::Value::Object(map) => {
+        if map.keys().any(|key| key.starts_with("file://")) {
+          *map = std::mem::take(map)
+            .into_iter()
+            .map(|(key, item)| {
+              (self.deno_uri_for_uri(&key).unwrap_or(key), item)
+            })
+            .collect();
+        }
+        let display_name = match (map.get("uri"), map.get("name")) {
+          (
+            Some(serde_json::Value::String(uri)),
+            Some(serde_json::Value::String(name)),
+          ) if path_for_uri(uri).as_ref() == Some(name) => {
+            self.display_name_for_path(name)
+          }
+          _ => None,
+        };
+        if let Some(display_name) = display_name {
+          map.insert("name".to_string(), display_name.into());
+        }
         for (uri_key, range_keys) in [
           ("targetUri", &["targetRange", "targetSelectionRange"][..]),
           ("uri", &["range"][..]),
@@ -463,15 +545,20 @@ impl Shared {
       Some(name) => format!("/$deno/types/deno/{name}"),
       None => self.remote_paths.get(&url)?.clone(),
     };
-    Some(url_from_file_path(Path::new(&path)).ok()?.to_string())
+    Some(uri_for_path(&path).0)
   }
 
   fn rewrite_request_uris(&self, value: &mut serde_json::Value) {
     match value {
       serde_json::Value::String(text) => {
-        if text.starts_with("deno:/")
-          && let Some(mapped) = self.tsrs_uri(text)
-        {
+        let mapped = if text.starts_with("deno:/") {
+          self.tsrs_uri(text)
+        } else if text.starts_with("file://") {
+          self.uri_for_deno_uri(text)
+        } else {
+          None
+        };
+        if let Some(mapped) = mapped {
           *text = mapped;
         }
       }
@@ -505,12 +592,10 @@ impl Shared {
     if !specifier.contains("$deno/remote/") {
       return None;
     }
-    let base = url_from_file_path(Path::new(referrer_path)).ok()?;
-    let resolved = base.join(specifier).ok()?;
-    let path = url_to_file_path(&resolved)
-      .ok()?
-      .to_string_lossy()
-      .replace('\\', "/");
+    let path = tspath::get_normalized_absolute_path(
+      specifier,
+      &tspath::get_directory_path(referrer_path),
+    );
     let stem = [".js", ".jsx", ".mjs", ".cjs"]
       .iter()
       .find_map(|extension| path.strip_suffix(extension));
@@ -545,9 +630,10 @@ impl Shared {
                 *text = specifier;
               }
             }
-            ("newText" | "detail", serde_json::Value::String(text))
-              if text.contains("$deno/remote/") =>
-            {
+            (
+              "newText" | "detail" | "title",
+              serde_json::Value::String(text),
+            ) if text.contains("$deno/remote/") => {
               let mut result = String::with_capacity(text.len());
               let mut rest = text.as_str();
               while let Some(start) = rest.find(['"', '\'']) {
@@ -582,12 +668,7 @@ impl Shared {
   }
 
   fn module_path(&self, module: &DocumentModule) -> Option<String> {
-    Some(
-      url_to_file_path(&module.specifier)
-        .ok()?
-        .to_string_lossy()
-        .replace('\\', "/"),
-    )
+    path_for_url(&module.specifier)
   }
 
   fn cell_path(
@@ -625,23 +706,16 @@ impl Shared {
       };
       let path =
         self.path_for_specifier(specifier, module.media_type, Some(&scope))?;
-      let url = url_from_file_path(Path::new(&path)).ok()?;
-      return Some(lsproto::DocumentUri(url.to_string()));
+      return Some(uri_for_path(&path));
     }
     if specifier.scheme() == "file" {
-      return Some(lsproto::DocumentUri(specifier.to_string()));
+      return Some(uri_for_path(&path_for_url(specifier)?));
     }
     if let Some(name) = specifier.as_str().strip_prefix(ASSET_PREFIX) {
       if !name.starts_with("lib.deno.") {
-        let url =
-          url_from_file_path(Path::new(&format!("{STOCK_LIBS_DIR}{name}")))
-            .ok()?;
-        return Some(lsproto::DocumentUri(url.to_string()));
+        return Some(uri_for_path(&format!("{STOCK_LIBS_DIR}{name}")));
       }
-      let url =
-        url_from_file_path(Path::new(&format!("/$deno/types/deno/{name}")))
-          .ok()?;
-      return Some(lsproto::DocumentUri(url.to_string()));
+      return Some(uri_for_path(&format!("/$deno/types/deno/{name}")));
     }
     let path = self.path_for_specifier(
       specifier,
@@ -651,8 +725,7 @@ impl Shared {
         key: module.compiler_options_key.clone(),
       }),
     )?;
-    let url = url_from_file_path(Path::new(&path)).ok()?;
-    Some(lsproto::DocumentUri(url.to_string()))
+    Some(uri_for_path(&path))
   }
 
   fn is_virtual(&self, path: &str) -> bool {
@@ -669,8 +742,7 @@ impl Shared {
       .filter_map(|config| {
         config.roots.iter().chain(&config.workspace_roots).next()
       })
-      .filter_map(|path| url_from_file_path(Path::new(path)).ok())
-      .map(|url| lsproto::DocumentUri(url.to_string()))
+      .map(|path| uri_for_path(path))
       .collect::<Vec<_>>()
   }
 
@@ -709,45 +781,34 @@ impl Shared {
     for (key, data) in entries {
       let config_path = match key {
         CompilerOptionsKey::WorkspaceConfig(Some(dir)) => {
-          let Ok(dir_path) = url_to_file_path(dir) else {
+          let Some(dir_path) = path_for_url(dir) else {
             continue;
           };
-          format!(
-            "{}/tsconfig.json",
-            dir_path
-              .to_string_lossy()
-              .replace('\\', "/")
-              .trim_end_matches('/')
-          )
+          format!("{}/tsconfig.json", dir_path.trim_end_matches('/'))
         }
         CompilerOptionsKey::TsConfig(_) => {
           let Some(path) = data
             .workspace_dir_or_source_url
             .as_ref()
-            .and_then(|url| url_to_file_path(url).ok())
+            .and_then(|url| path_for_url(url))
           else {
             continue;
           };
-          path.to_string_lossy().replace('\\', "/")
+          path
         }
         CompilerOptionsKey::WorkspaceConfig(None) => {
-          let Some(dir_path) = snapshot
-            .config
-            .root_url()
-            .and_then(|url| url_to_file_path(url).ok())
-          else {
+          let Some(root_url) = snapshot.config.root_url() else {
             continue;
           };
-          if dir_path.join("tsconfig.json").exists() {
+          if url_to_file_path(root_url)
+            .is_ok_and(|dir_path| dir_path.join("tsconfig.json").exists())
+          {
             continue;
           }
-          format!(
-            "{}/tsconfig.json",
-            dir_path
-              .to_string_lossy()
-              .replace('\\', "/")
-              .trim_end_matches('/')
-          )
+          let Some(dir_path) = path_for_url(root_url) else {
+            continue;
+          };
+          format!("{}/tsconfig.json", dir_path.trim_end_matches('/'))
         }
       };
       if !config_path.ends_with(".json") {
@@ -806,10 +867,7 @@ impl Shared {
             .map(|previous| previous.roots)
             .unwrap_or_default()
             .into_iter()
-            .chain(data.ts_config_roots.iter().filter_map(|url| {
-              let path = url_to_file_path(url).ok()?;
-              Some(path.to_string_lossy().replace('\\', "/"))
-            }))
+            .chain(data.ts_config_roots.iter().filter_map(path_for_url))
             .collect(),
           workspace_roots: Default::default(),
           alias_keys: Vec::new(),
@@ -865,13 +923,13 @@ impl Shared {
       .into_values()
     {
       for module in modules {
-        let Ok(path) = url_to_file_path(&module.specifier) else {
+        let Some(path) = path_for_url(&module.specifier) else {
           continue;
         };
         roots_by_key
           .entry(module.compiler_options_key.clone())
           .or_default()
-          .insert(path.to_string_lossy().replace('\\', "/"));
+          .insert(path);
       }
     }
     for (key, data) in snapshot.compiler_options_resolver.entries() {
@@ -1056,8 +1114,7 @@ impl Shared {
     scope: Option<&Scope>,
   ) -> Option<String> {
     if specifier.scheme() == "file" {
-      let path = url_to_file_path(specifier).ok()?;
-      let mut path = path.to_string_lossy().replace('\\', "/");
+      let mut path = path_for_url(specifier)?;
       if specifier.fragment().is_none()
         && media_type != MediaType::Wasm
         && MediaType::from_path(Path::new(&path)) == media_type
@@ -1070,17 +1127,14 @@ impl Shared {
           .is_some_and(|parent| parent.parent().is_none());
         let scope_dir = scope
           .and_then(|scope| scope.scope.as_deref())
-          .and_then(|scope| url_to_file_path(scope).ok());
+          .and_then(path_for_url);
         if in_memory
           && let Some(scope_dir) = scope_dir
           && let Some(name) = Path::new(&path).file_name()
         {
           path = format!(
             "{}/$deno$untitled/{}",
-            scope_dir
-              .to_string_lossy()
-              .replace('\\', "/")
-              .trim_end_matches('/'),
+            scope_dir.trim_end_matches('/'),
             name.to_string_lossy()
           );
         }
@@ -1132,7 +1186,7 @@ impl Shared {
     if path.starts_with(VIRTUAL_ROOT) {
       return None;
     }
-    url_from_file_path(Path::new(path)).ok()
+    deno_url_for_path(path)
   }
 
   fn module_for_specifier(
@@ -1196,13 +1250,15 @@ impl Shared {
           .values()
           .map(|config| config.scope.clone())
           .collect::<Vec<_>>();
-        let referrer_module = scopes
-          .into_iter()
-          .filter(|scope| {
+        let (prefixed, others): (Vec<_>, Vec<_>) =
+          scopes.into_iter().partition(|scope| {
             scope.scope.as_ref().is_some_and(|scope| {
               referrer.as_str().starts_with(scope.as_str())
             })
-          })
+          });
+        let referrer_module = prefixed
+          .into_iter()
+          .chain(others)
           .find_map(|scope| {
             snapshot.document_modules.module_for_specifier(
               referrer,
@@ -1397,7 +1453,7 @@ impl FS for DenoFs {
     if self.shared.is_virtual(path) {
       return path.to_string();
     }
-    self.inner.realpath(path)
+    with_lower_drive_letter(self.inner.realpath(path))
   }
 }
 
@@ -1844,9 +1900,9 @@ fn create_session(
     shared: shared.clone(),
     inner: Arc::new(tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())),
   });
-  let cwd = tspath::normalize_path(
+  let cwd = with_lower_drive_letter(tspath::normalize_path(
     &crate::util::env::resolve_cwd_or_fallback(None).to_string_lossy(),
-  );
+  ));
   let client_capabilities = shared
     .snapshot
     .read()
@@ -1975,9 +2031,8 @@ impl TsrsServer {
             Message::ConfigsChanged(paths) => {
               let events = paths
                 .iter()
-                .filter_map(|path| url_from_file_path(Path::new(path)).ok())
-                .map(|url| lsproto::FileEvent {
-                  uri: lsproto::DocumentUri(url.to_string()),
+                .map(|path| lsproto::FileEvent {
+                  uri: uri_for_path(path),
                   type_: lsproto::FileChangeType::CHANGED,
                 })
                 .collect::<Vec<_>>();
@@ -2028,10 +2083,10 @@ impl TsrsServer {
       let path = match self.shared.cell_path(&snapshot, document) {
         Some(path) => path,
         None => {
-          let Ok(path) = url_to_file_path(&uri_to_url(document.uri())) else {
+          let Some(path) = path_for_url(&uri_to_url(document.uri())) else {
             continue;
           };
-          path.to_string_lossy().replace('\\', "/")
+          path
         }
       };
       match kind {
@@ -2080,20 +2135,17 @@ impl TsrsServer {
     }
     for (document, kind) in documents {
       let uri = document.uri().as_str();
-      let uri = if let Some(url) = self
-        .shared
-        .cell_path(&snapshot, document)
-        .and_then(|path| url_from_file_path(Path::new(&path)).ok())
+      let uri = if let Some(path) = self.shared.cell_path(&snapshot, document) {
+        uri_for_path(&path)
+      } else if uri.starts_with("file:")
+        && let Some(path) = path_for_url(&uri_to_url(document.uri()))
       {
-        url.to_string()
-      } else if uri.starts_with("file:") {
-        uri_to_url(document.uri()).to_string()
+        uri_for_path(&path)
       } else if uri.starts_with("untitled:") {
-        uri.to_string()
+        lsproto::DocumentUri(uri.to_string())
       } else {
         continue;
       };
-      let uri = lsproto::DocumentUri(uri);
       let job: Job = match (kind, document.open()) {
         (ChangeKind::Opened, Some(open)) => {
           let (version, text) = (open.version, open.text.to_string());
@@ -2138,8 +2190,13 @@ impl TsrsServer {
       return Ok(Vec::new());
     }
     let uri = module.uri.as_str().to_string();
-    let uri = if uri.starts_with("file:") || uri.starts_with("untitled:") {
+    let uri = if uri.starts_with("untitled:") {
       lsproto::DocumentUri(uri)
+    } else if uri.starts_with("file:") {
+      let Some(path) = path_for_url(&uri_to_url(&module.uri)) else {
+        return Ok(Vec::new());
+      };
+      uri_for_path(&path)
     } else if module.specifier.fragment().is_some()
       && let Some(uri) = self.shared.document_uri(module)
     {
@@ -2524,10 +2581,12 @@ impl TsrsServer {
         let renames = file_renames
           .iter()
           .map(|rename| {
-            (
-              lsproto::DocumentUri(rename.old_uri.clone()),
-              lsproto::DocumentUri(rename.new_uri.clone()),
-            )
+            let tsrs_uri = |uri: &String| {
+              lsproto::DocumentUri(
+                shared.uri_for_deno_uri(uri).unwrap_or(uri.clone()),
+              )
+            };
+            (tsrs_uri(&rename.old_uri), tsrs_uri(&rename.new_uri))
           })
           .collect::<Vec<_>>();
         let mut uris = renames
@@ -2547,9 +2606,8 @@ impl TsrsServer {
               continue;
             }
             if change.text_document_edit.as_ref().is_some_and(|edit| {
-              shared.is_virtual(&with_upper_drive_letter(
-                edit.text_document.uri.file_name(),
-              ))
+              path_for_uri(&edit.text_document.uri.0)
+                .is_some_and(|path| shared.is_virtual(&path))
             }) {
               continue;
             }
@@ -2619,11 +2677,8 @@ impl TsrsServer {
             .pointer("/textDocument/uri")
             .and_then(|uri| uri.as_str())
             .and_then(|uri| Url::parse(uri).ok())
-            .and_then(|url| url_to_file_path(&url).ok())
+            .and_then(|url| path_for_url(&url))
             .is_some_and(|path| {
-              let path = with_upper_drive_letter(
-                path.to_string_lossy().replace('\\', "/"),
-              );
               path.ends_with(".json")
                 && self.shared.scopes.read().contains_key(&path)
             })
@@ -2862,5 +2917,122 @@ fn pos(position: lsp::Position) -> lsproto::Position {
   lsproto::Position {
     line: position.line,
     character: position.character,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn paths_and_uris_round_trip() {
+    for (uri, path) in [
+      ("file:///C:/Users/x/f.ts", "c:/Users/x/f.ts"),
+      ("file:///c%3A/Users/x/f.ts", "c:/Users/x/f.ts"),
+      ("file:///a/file.ts", "/a/file.ts"),
+    ] {
+      assert_eq!(path_for_uri(uri).as_deref(), Some(path), "{uri}");
+      assert_eq!(path_for_uri(&uri_for_path(path).0).as_deref(), Some(path));
+    }
+    assert_eq!(
+      uri_for_path("c:/Users/x/f.ts").0,
+      "file:///c%3A/Users/x/f.ts"
+    );
+    for path in [
+      "/$deno/stdlib/lib.es5.d.ts",
+      "/$deno/types/deno/lib.deno.ns.d.ts",
+      "/$deno/remote/http/localhost_4545/subdir/mod1.ts",
+    ] {
+      assert_eq!(path_for_uri(&uri_for_path(path).0).as_deref(), Some(path));
+    }
+    let url = Url::parse("file:///C:/Users/x/f.ipynb#cell").unwrap();
+    assert_eq!(path_for_url(&url).as_deref(), Some("c:/Users/x/f.ipynb"));
+    assert_eq!(
+      path_for_url(&Url::parse("http://localhost:4545/mod.ts").unwrap()),
+      None
+    );
+  }
+
+  #[test]
+  fn deno_urls_for_paths() {
+    assert_eq!(
+      deno_url_for_path("c:/Users/x/f.ts").unwrap().as_str(),
+      "file:///C:/Users/x/f.ts"
+    );
+    assert_eq!(
+      deno_url_for_path("/a/file.ts").unwrap().as_str(),
+      "file:///a/file.ts"
+    );
+    assert_eq!(deno_url_for_path("a/file.ts"), None);
+  }
+
+  #[test]
+  fn remote_specifiers_for_virtual_paths() {
+    let shared = Shared::default();
+    let remote =
+      Url::parse("http://localhost:4545/subdir/print_hello.ts").unwrap();
+    shared.remote_specifiers.insert(
+      "/$deno/remote/http/localhost_4545/subdir/print_hello.ts".to_string(),
+      (remote.clone(), None),
+    );
+    for (referrer, specifier) in [
+      (
+        "c:/Users/x/f.ts",
+        "/$deno/remote/http/localhost_4545/subdir/print_hello.js",
+      ),
+      (
+        "/tmp/deno-cli-test/f.ts",
+        "../../$deno/remote/http/localhost_4545/subdir/print_hello.js",
+      ),
+      (
+        "/var/folders/20/x/T/deno-cli-test/f.ts",
+        "../../../../../../$deno/remote/http/localhost_4545/subdir/print_hello",
+      ),
+    ] {
+      assert_eq!(
+        shared.remote_specifier_for_relative(referrer, specifier),
+        Some(remote.to_string()),
+        "{referrer} {specifier}"
+      );
+    }
+    let mut value = serde_json::json!({
+      "title": "Add import from \"/$deno/remote/http/localhost_4545/subdir/print_hello.js\"",
+      "newText": "import { a } from \"./a.ts\";\n",
+    });
+    shared.rewrite_virtual_specifiers(&mut value, "c:/Users/x/f.ts");
+    assert_eq!(
+      value,
+      serde_json::json!({
+        "title": format!("Add import from \"{remote}\""),
+        "newText": "import { a } from \"./a.ts\";\n",
+      })
+    );
+  }
+
+  #[test]
+  fn rewrites_response_uris() {
+    let shared = Shared::default();
+    let remote = Url::parse("http://localhost:4545/mod.ts").unwrap();
+    let remote_path = "/$deno/remote/http/localhost_4545/mod.ts";
+    shared
+      .remote_specifiers
+      .insert(remote_path.to_string(), (remote.clone(), None));
+    let remote_uri = remote_or_asset_url_to_uri(&remote).unwrap();
+    let local_uri = uri_for_path("/tmp/x/f.ts").0;
+    let mut value = serde_json::json!({
+      "changes": { local_uri: [] },
+      "from": {
+        "name": remote_path,
+        "uri": uri_for_path(remote_path).0,
+      },
+    });
+    shared.rewrite_uris(&mut value);
+    assert_eq!(
+      value,
+      serde_json::json!({
+        "changes": { "file:///tmp/x/f.ts": [] },
+        "from": { "name": remote.as_str(), "uri": remote_uri.as_str() },
+      })
+    );
   }
 }

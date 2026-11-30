@@ -11046,7 +11046,7 @@ fn lsp_completions_auto_import_and_quick_fix_with_import_map() {
   assert_eq!(
     res,
     json!([{
-      "title": "Add import from \"../../$deno/remote/http/localhost_4545/subdir/print_hello.ts\"",
+      "title": "Add import from \"print_hello\"",
       "kind": "quickfix",
       "diagnostics": [
         {
