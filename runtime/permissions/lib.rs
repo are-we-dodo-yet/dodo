@@ -4357,6 +4357,34 @@ impl PermissionsContainer {
     self.check_open_with_requested(path, access_kind, None, api_name)
   }
 
+  /// Only the special-file part of [`Self::check_open`] (`/proc/<pid>/environ`
+  /// needs env access, `/proc/<pid>/mem` and the like need every
+  /// permission), for a path reached some other way than through
+  /// `check_open`: a `Deno.Root` reaches paths beneath its held directory
+  /// without a per-path allow check, and checks each path it opens or stats
+  /// here, both the path as resolved within the root and, after an open, the
+  /// opened object's own location. With every permission granted it passes.
+  pub fn check_special_file_at(
+    &self,
+    path: &Path,
+    access_kind: OpenAccessKind,
+    api_name: Option<&str>,
+  ) -> Result<(), PermissionCheckError> {
+    if self.inner.lock().all_granted() {
+      return Ok(());
+    }
+    let path = self
+      .descriptor_parser
+      .parse_path_query(Cow::Borrowed(path))?;
+    let special_path = if access_kind.is_no_follow() {
+      SpecialFilePathQueryDescriptor::from_path_query_no_canonicalize(path)
+    } else {
+      self.descriptor_parser.parse_special_file_descriptor(path)?
+    };
+    self.check_special_file(special_path, access_kind, api_name)?;
+    Ok(())
+  }
+
   /// As `check_open()`, but permission error messages will anonymize the path
   /// by replacing it with the given `display`.
   #[must_use = "the resolved return value to mitigate time-of-check to time-of-use issues"]

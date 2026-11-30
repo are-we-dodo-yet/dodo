@@ -78,6 +78,10 @@ pub struct OpenScope {
   roots: Option<Vec<Root>>,
   deny: Vec<PathBuf>,
   walk_only: bool,
+  /// A scope over held directories (`with_open_root`): a root's name is
+  /// never looked up again, so a name operation on a root itself (its
+  /// parent reopened by path) is refused.
+  pinned: bool,
 }
 
 struct Root {
@@ -120,6 +124,7 @@ impl OpenScope {
       roots,
       deny,
       walk_only: false,
+      pinned: false,
     })
   }
 
@@ -142,6 +147,7 @@ impl OpenScope {
         *root.fd.get_mut() = Some(fd.clone());
       }
     }
+    scope.pinned = true;
     Ok(scope)
   }
 
@@ -153,6 +159,32 @@ impl OpenScope {
 
   fn is_denied(&self, path: &Path) -> bool {
     self.deny.iter().any(|d| path_starts_with(path, d))
+  }
+
+  /// Whether `path` is denied, or a deny lies beneath it: what a recursive
+  /// remove of `path` would reach.
+  pub fn deny_at_or_under(&self, path: &Path) -> bool {
+    self
+      .deny
+      .iter()
+      .any(|d| path_starts_with(path, d) || path_starts_with(d, path))
+  }
+
+  /// Whether the scope carries any deny.
+  pub fn has_denies(&self) -> bool {
+    !self.deny.is_empty()
+  }
+
+  /// Whether `path` is one of a held scope's roots itself (its metadata is
+  /// read through the held descriptor, never by name).
+  pub fn is_pinned_root(&self, path: &Path) -> bool {
+    self.pinned
+      && normalize_absolute(path).is_some_and(|path| {
+        self
+          .roots
+          .as_ref()
+          .is_some_and(|roots| roots.iter().any(|r| r.path == path))
+      })
   }
 
   /// The root that holds `path` (the longest), with its descriptor.
@@ -210,15 +242,11 @@ impl OpenScope {
     }
   }
 
-  /// Whether a deny lies beneath `root` or covers it (then `openat2`
-  /// can't hold it and the walk does).
-  #[cfg(target_os = "linux")]
-  fn deny_touches(&self, root: &Path) -> bool {
-    self
-      .deny
-      .iter()
-      .any(|d| path_starts_with(d, root) || path_starts_with(root, d))
-  }
+  // The `openat2` fast paths run only with no deny at all. They used to run
+  // when no deny lay at or beneath the root's *recorded* path, but a root
+  // moved since its open (`with_open_root`) can sit under a deny now, and an
+  // `openat2` result is not checked again: the component walk, which checks
+  // each descriptor's current location (`post_open_check`), takes over.
 
   /// The check after an open: the descriptor's own path is outside the
   /// denies (or can't be read back, which counts as denied).
@@ -548,7 +576,50 @@ impl CheckedParent {
   /// so a symlink swapped in for a directory is removed as a link, never
   /// entered.
   pub fn remove_dir_all(&self) -> io::Result<()> {
-    remove_tree(self.dir.as_fd(), &self.name, 0)
+    remove_tree(self.dir.as_fd(), &self.name, 0, None)
+  }
+
+  /// [`Self::remove_dir_all`] under `scope`'s denies: refused up front when
+  /// the folder, or anything a deny names beneath it, is denied (its current
+  /// location, read back from the descriptors), and every entry is checked
+  /// again by its own location before it is removed or entered, so a deny
+  /// renamed into the tree meanwhile is not deleted either. A location that
+  /// can't be read back counts as denied.
+  pub fn remove_dir_all_denying(&self, scope: &OpenScope) -> io::Result<()> {
+    if !scope.has_denies() {
+      return self.remove_dir_all();
+    }
+    match self.real_path() {
+      Some(at) if !scope.deny_at_or_under(&at) => {}
+      _ => return Err(DenyHit::error()),
+    }
+    remove_tree(self.dir.as_fd(), &self.name, 0, Some(scope))
+  }
+}
+
+/// The error a deny-checked remove stops with when it reaches a denied
+/// location ([`CheckedParent::remove_dir_all_denying`]): an `io::Error` of
+/// kind `PermissionDenied` carrying this, told apart from the file system's own
+/// permission errors by [`DenyHit::is`].
+#[derive(Debug)]
+pub struct DenyHit;
+
+impl std::fmt::Display for DenyHit {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("a denied location")
+  }
+}
+
+impl std::error::Error for DenyHit {}
+
+impl DenyHit {
+  fn error() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, DenyHit)
+  }
+
+  /// Whether `err` is a deny-checked remove's refusal.
+  pub fn is(err: &io::Error) -> bool {
+    err.get_ref().is_some_and(|e| e.is::<DenyHit>())
   }
 }
 
@@ -560,6 +631,7 @@ fn remove_tree(
   parent: BorrowedFd<'_>,
   name: &OsStr,
   depth: usize,
+  scope: Option<&OpenScope>,
 ) -> io::Result<()> {
   if depth > MAX_REMOVE_DEPTH {
     return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
@@ -571,10 +643,23 @@ fn remove_tree(
     0,
   )?;
   for entry in read_dir_fd(dir.as_fd())? {
+    if let Some(scope) = scope {
+      // the entry's current location, from the held folder's descriptor
+      let denied = match fd_path(dir.as_fd()) {
+        Some(mut at) => {
+          at.push(&entry);
+          scope.deny_at_or_under(&at)
+        }
+        None => true,
+      };
+      if denied {
+        return Err(DenyHit::error());
+      }
+    }
     let is_dir = fstatat(dir.as_fd(), &entry, libc::AT_SYMLINK_NOFOLLOW)
       .is_ok_and(|st| st.st_mode & libc::S_IFMT == libc::S_IFDIR);
     let removed = if is_dir {
-      remove_tree(dir.as_fd(), &entry, depth + 1)
+      remove_tree(dir.as_fd(), &entry, depth + 1, scope)
     } else {
       unlinkat(dir.as_fd(), &entry, 0)
     };
@@ -692,7 +777,7 @@ pub fn open_checked(
     #[cfg(target_os = "linux")]
     {
       if !scope.walk_only
-        && !scope.deny_touches(&root)
+        && !scope.has_denies()
         && !scope.in_file_root(&root, &path)
         && openat2_available()
       {
@@ -740,26 +825,38 @@ pub fn open_checked(
       }
     };
     race_hook(RaceStage::BeforeFinal);
-    let opened = match openat(dir.as_fd(), name, final_flags(opts), opts.mode) {
+    let checked = scope.has_denies();
+    let opened = match open_final(dir.as_fd(), name, opts, checked) {
       // a path-only open names a symlink instead of refusing it: when
       // links are followed, read it like a refused one
-      Ok(fd)
+      Ok(f)
         if opts.path_only
           && opts.symlinks == Symlinks::Follow
-          && is_symlink_fd(fd.as_fd()) =>
+          && is_symlink_fd(f.fd.as_fd()) =>
       {
         Err(io::Error::from_raw_os_error(libc::ELOOP))
       }
       other => other,
     };
     match opened {
-      Ok(fd) => {
+      Ok(Final {
+        fd,
+        created,
+        truncate,
+      }) => {
         if !scope.post_open_check(fd.as_fd(), None) {
-          if opts.create_new {
+          if created || opts.create_new {
             // created by this call: take it back
             let _ = unlinkat(dir.as_fd(), name, 0);
           }
           return Err(CheckedOpenError::NotCapable(path));
+        }
+        if truncate {
+          // only now that the file is known to be allowed
+          // SAFETY: a valid descriptor
+          if unsafe { libc::ftruncate(fd.as_raw_fd(), 0) } != 0 {
+            return Err(io_err(&display)(io::Error::last_os_error()));
+          }
         }
         return Ok(CheckedFile { fd, display });
       }
@@ -807,6 +904,13 @@ pub fn parent_checked(
     let (root, root_fd) = scope.root_for(&path)?;
     let rel = relative_components(&path, &root);
     let Some((name, dirs)) = rel.split_last() else {
+      if scope.pinned {
+        // a held root's parent is not opened by the root's old path name:
+        // after a move it names something else (or nothing), and a
+        // `mkdir` / `remove` / `rename` there would act outside the root.
+        // This also catches a link inside the root that resolves back to it.
+        return Err(CheckedOpenError::NotCapable(path));
+      }
       // a root itself: its parent, by path, like the root
       let (parent, name) = split_parent(&path).ok_or_else(|| {
         io_err(&display)(io::Error::from_raw_os_error(libc::EINVAL))
@@ -821,7 +925,7 @@ pub fn parent_checked(
     #[cfg(target_os = "linux")]
     {
       if !scope.walk_only
-        && !scope.deny_touches(&root)
+        && !scope.has_denies()
         && !scope.in_file_root(&root, &path)
         && openat2_available()
       {
@@ -929,6 +1033,74 @@ fn relative(path: &Path) -> CheckedOpenError {
 /// is read and checked by the caller instead).
 fn final_flags(opts: &CheckedOpenOptions) -> libc::c_int {
   opts.flags() | libc::O_NOFOLLOW
+}
+
+/// The walk's last open: the descriptor, whether this call created the
+/// file, and whether it is still to be truncated.
+struct Final {
+  fd: OwnedFd,
+  created: bool,
+  truncate: bool,
+}
+
+/// Opens the walk's last component. With denies in force (`checked`) the
+/// open has no side effect before the caller's deny check on the
+/// descriptor's current location: no `O_TRUNC` (the caller truncates after
+/// the check), and a create that is not exclusive is split into an open of an
+/// existing file, then an exclusive create, so the caller knows whether this
+/// call created the file and can take it back. Without denies it is the one
+/// open it always was.
+fn open_final(
+  dir: BorrowedFd<'_>,
+  name: &OsStr,
+  opts: &CheckedOpenOptions,
+  checked: bool,
+) -> io::Result<Final> {
+  let flags = final_flags(opts);
+  if !checked {
+    let fd = openat(dir, name, flags, opts.mode)?;
+    return Ok(Final {
+      fd,
+      created: false,
+      truncate: false,
+    });
+  }
+  let truncate = flags & libc::O_TRUNC != 0;
+  let flags = flags & !libc::O_TRUNC;
+  let creates = flags & libc::O_CREAT != 0;
+  if !creates || flags & libc::O_EXCL != 0 {
+    let fd = openat(dir, name, flags, opts.mode)?;
+    return Ok(Final {
+      fd,
+      created: creates,
+      truncate,
+    });
+  }
+  // a plain create: open what is there, else create it exclusively (and a
+  // file created by someone else meanwhile is opened, not created)
+  for _ in 0..2 {
+    match openat(dir, name, flags & !libc::O_CREAT, 0) {
+      Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+      other => {
+        return other.map(|fd| Final {
+          fd,
+          created: false,
+          truncate,
+        });
+      }
+    }
+    match openat(dir, name, flags | libc::O_EXCL, opts.mode) {
+      Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+      other => {
+        return other.map(|fd| Final {
+          fd,
+          created: true,
+          truncate: false,
+        });
+      }
+    }
+  }
+  Err(io::Error::from_raw_os_error(libc::EEXIST))
 }
 
 /// A directory used only as the base of `*at` calls.
@@ -1946,6 +2118,52 @@ mod tests {
       },
     );
     assert!(res.unwrap_err().is_not_capable());
+  }
+
+  #[test]
+  fn a_refused_open_has_no_side_effect() {
+    // the walk's held folder is renamed into a deny before the last open:
+    // a truncating open must leave the file as it was, and a creating open
+    // must leave nothing behind (the open is refused by the post-open check)
+    let t = tree();
+    fs::create_dir(t.allowed.join("denied")).unwrap();
+    fs::write(t.allowed.join("dir/f"), "keep").unwrap();
+    let scope = OpenScope::new(
+      Some(vec![t.allowed.clone()]),
+      vec![t.allowed.join("denied")],
+    )
+    .unwrap();
+    let (a, d) = (t.allowed.join("dir"), t.allowed.join("denied/dir"));
+    let (a2, d2) = (a.clone(), d.clone());
+    let res = with_hook(
+      RaceStage::BeforeFinal,
+      move || fs::rename(&a, &d).unwrap(),
+      || {
+        open_checked(
+          &scope,
+          &t.allowed.join("dir/f"),
+          &CheckedOpenOptions::new().write(true).truncate(true),
+        )
+      },
+    );
+    assert!(res.unwrap_err().is_not_capable());
+    assert_eq!(fs::read_to_string(d2.join("f")).unwrap(), "keep");
+    // and a create: renamed back, then into the deny again before the open
+    fs::rename(&d2, &a2).unwrap();
+    let (a3, d3) = (a2.clone(), d2.clone());
+    let res = with_hook(
+      RaceStage::BeforeFinal,
+      move || fs::rename(&a3, &d3).unwrap(),
+      || {
+        open_checked(
+          &scope,
+          &t.allowed.join("dir/new"),
+          &CheckedOpenOptions::new().write(true).create(true),
+        )
+      },
+    );
+    assert!(res.unwrap_err().is_not_capable());
+    assert!(!d2.join("new").exists());
   }
 
   #[test]

@@ -439,6 +439,14 @@ pub struct Root {
 
 /// One operation's path: its components beneath the root (the permission
 /// check was made on the path they spell).
+/// Where an opened file is now. On Windows the special files the check
+/// guards (`/proc`, `/dev`) don't exist and every operation's path is the
+/// directory's current location already (`Root::prepare` checks it with
+/// `check_open`), so nothing more is checked after the open.
+pub fn file_location(_file: &std::fs::File) -> Option<PathBuf> {
+  None
+}
+
 pub struct Prepared {
   components: Vec<OsString>,
   abs: PathBuf,
@@ -449,6 +457,19 @@ impl Prepared {
   pub fn display_path(&self) -> PathBuf {
     self.abs.clone()
   }
+}
+
+/// The refusal for a path under a `--deny-read` scope.
+fn denied_error(path: &Path) -> FsError {
+  FsError::PermissionCheck(
+    deno_permissions::PermissionDeniedError {
+      access: format!("read access to \"{}\"", path.display()),
+      name: "read",
+      custom_message: None,
+      state: deno_permissions::PermissionState::Denied,
+    }
+    .into(),
+  )
 }
 
 /// `\\?\C:\x` → `C:\x`, `\\?\UNC\server\share` → `\\server\share`.
@@ -523,6 +544,11 @@ impl Root {
     self.final_path()
   }
 
+  /// The directory's path as opened (the base of every prepared path).
+  pub fn root_path(&self) -> &Path {
+    &self.path
+  }
+
   /// Checks the operation's path as `Deno.open()` would: no link inside a
   /// root is followed here, so the path the components spell from where
   /// the directory is now is the object the operation reaches.
@@ -540,9 +566,34 @@ impl Root {
       abs.push(c);
       rel.push(c);
     }
-    permissions
-      .check_open(Cow::Borrowed(abs.as_path()), access, Some(api_name))
-      .map_err(FsError::PermissionCheck)?;
+    // Read access was taken by `Deno.openRoot` (on the path it was given);
+    // a root keeps it wherever the directory moves, as on Unix. What is
+    // checked again at the directory's current location: the denies (a
+    // `--deny-read` / `--deny-write` scope still holds inside the root), the
+    // special-file rules, and write access, which an operation that writes
+    // needs where the directory is now.
+    let read_denied = access.is_read()
+      && permissions
+        .open_denies(OpenAccessKind::Read)
+        .iter()
+        .any(|d| abs.starts_with(d));
+    if read_denied {
+      return Err(denied_error(&abs));
+    }
+    if access.is_write() {
+      let write = if access.is_no_follow() {
+        OpenAccessKind::WriteNoFollow
+      } else {
+        OpenAccessKind::Write
+      };
+      permissions
+        .check_open(Cow::Borrowed(abs.as_path()), write, Some(api_name))
+        .map_err(FsError::PermissionCheck)?;
+    } else {
+      permissions
+        .check_special_file_at(&abs, access, Some(api_name))
+        .map_err(FsError::PermissionCheck)?;
+    }
     Ok(Prepared {
       components,
       abs,

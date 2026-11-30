@@ -343,16 +343,21 @@ Deno.test(
     let inside = 0;
     try {
       for (let i = 0; i < 2000; i++) {
+        let text: string | undefined;
         try {
-          const text = await root.readTextFile("sub/secret.txt");
-          assertEquals(text, "inside", "read outside the root");
-          inside++;
+          text = await root.readTextFile("sub/secret.txt");
         } catch (err) {
           // refused (the link), or caught between the swap's steps: the
           // name gone, a link where the walk wanted a folder, or a link gone
           // again before the walk read it (EINVAL). Any refusal is fine;
           // reading the outside file is not.
           assert(err instanceof Error, String(err));
+        }
+        // Outside the catch: a read that succeeded must have read the
+        // inside file, or the test fails.
+        if (text !== undefined) {
+          assertEquals(text, "inside", "read outside the root");
+          inside++;
         }
       }
     } finally {
@@ -409,5 +414,105 @@ Deno.test(
       () => Deno.openRoot("./root-test-missing"),
       Deno.errors.NotFound,
     );
+  },
+);
+
+/** Runs `code` in a child Deno with `flags`; resolves to its stdout. */
+async function child(flags: string[], code: string): Promise<string> {
+  const out = await new Deno.Command(Deno.execPath(), {
+    args: ["eval", ...flags, code],
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  return new TextDecoder().decode(out.stdout).trim();
+}
+
+Deno.test(
+  { permissions: { read: true, write: true, run: true } },
+  async function rootRecursiveRemoveKeepsDeniedSubtree() {
+    using b = bed();
+    const kept = join(b.root, "tree", "protected", "keep.txt");
+    Deno.mkdirSync(join(b.root, "tree", "protected"), { recursive: true });
+    Deno.writeTextFileSync(kept, "x");
+    const result = await child(
+      [
+        `--allow-read=${b.tmp}`,
+        `--allow-write=${b.tmp}`,
+        `--deny-write=${join(b.root, "tree", "protected")}`,
+      ],
+      `
+      const root = Deno.openRootSync(${JSON.stringify(b.root)});
+      const out = [];
+      for (const go of [
+        () => root.removeSync("tree", { recursive: true }),
+        () => root.remove("tree", { recursive: true }),
+      ]) {
+        try { await go(); out.push("removed"); }
+        catch (e) { out.push(e.name); }
+      }
+      console.log(out.join(","));
+      `,
+    );
+    assertEquals(result, "NotCapable,NotCapable");
+    assertEquals(Deno.readTextFileSync(kept), "x");
+  },
+);
+
+Deno.test(
+  {
+    ignore: Deno.build.os !== "linux",
+    permissions: { read: true, run: true },
+  },
+  async function rootSpecialFilesKeepTheirChecks() {
+    // a root at "/" with read access only: /proc/<pid>/environ needs env
+    // access, as for `Deno.readTextFile`
+    const result = await child(
+      ["--allow-read=/"],
+      `
+      const root = Deno.openRootSync("/");
+      try {
+        root.readTextFileSync("proc/" + Deno.pid + "/environ");
+        console.log("read");
+      } catch (e) { console.log(e.name); }
+      `,
+    );
+    assertEquals(result, "NotCapable");
+  },
+);
+
+Deno.test(
+  { ignore: windows, permissions: { read: true, write: true } },
+  function rootWriteFileModeAppliesToAnExistingFile() {
+    using b = bed();
+    const file = join(b.root, "f.txt");
+    Deno.writeTextFileSync(file, "old");
+    Deno.chmodSync(file, 0o644);
+    using root = Deno.openRootSync(b.root);
+    root.writeTextFileSync("f.txt", "new", { mode: 0o600 });
+    assertEquals(Deno.statSync(file).mode! & 0o777, 0o600);
+  },
+);
+
+Deno.test(
+  { ignore: windows, permissions: { read: true, write: true } },
+  function rootNameOpsOnTheRootItselfAfterAMove() {
+    using b = bed();
+    using root = Deno.openRootSync(b.root);
+    // the directory moves; its old path is free again
+    Deno.renameSync(b.root, join(b.tmp, "moved"));
+    for (
+      const op of [
+        () => root.mkdirSync("."),
+        () => root.mkdirSync(".", { recursive: true }),
+        () => root.removeSync("."),
+      ]
+    ) {
+      assertThrows(op);
+    }
+    // nothing was made at the old location
+    assertThrows(() => Deno.statSync(b.root), Deno.errors.NotFound);
+    // the root still reads from where the directory is now
+    Deno.writeTextFileSync(join(b.tmp, "moved", "x.txt"), "here");
+    assertEquals(root.readTextFileSync("x.txt"), "here");
   },
 );

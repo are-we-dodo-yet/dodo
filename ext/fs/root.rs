@@ -203,10 +203,54 @@ impl FsRoot {
     if access.is_write() {
       self.check_write(permissions, api_name)?;
     }
-    self
+    let prepared = self
       .inner
       .prepare(permissions, components, access, api_name)
-      .map_err(|err| op_error(err, "open", path))
+      .map_err(|err| op_error(err, "open", path))?;
+    self.check_special(permissions, &prepared, access, api_name)?;
+    Ok(prepared)
+  }
+
+  /// The special-file check `Deno.open` makes (`check_open`): a root at `/`
+  /// must not read `/proc/<pid>/environ` without env access, or reach
+  /// `/proc/<pid>/mem` and the like without every permission. Checked on
+  /// the path as resolved within the root, at the directory's current
+  /// location and as first given (an alias such as macOS `/var`), and the
+  /// following resolution resolves a link to its target.
+  fn check_special(
+    &self,
+    permissions: &PermissionsContainer,
+    prepared: &imp::Prepared,
+    access: OpenAccessKind,
+    api_name: &str,
+  ) -> Result<(), FsOpsError> {
+    let at = prepared.display_path();
+    permissions.check_special_file_at(&at, access, Some(api_name))?;
+    if let Some(current) = self.inner.current_path()
+      && let Ok(rel) = at.strip_prefix(self.inner.root_path())
+    {
+      let now = current.join(rel);
+      if now != at {
+        permissions.check_special_file_at(&now, access, Some(api_name))?;
+      }
+    }
+    Ok(())
+  }
+
+  /// The special-file check on an object a root opened, at its own
+  /// location (where a link inside the root, or a rename meanwhile, took
+  /// the open).
+  fn check_opened(
+    &self,
+    permissions: &PermissionsContainer,
+    file: &std::fs::File,
+    access: OpenAccessKind,
+    api_name: &str,
+  ) -> Result<(), FsOpsError> {
+    if let Some(at) = imp::file_location(file) {
+      permissions.check_special_file_at(&at, access, Some(api_name))?;
+    }
+    Ok(())
   }
 }
 
@@ -373,6 +417,12 @@ pub fn op_fs_root_file_open_sync(
     .inner
     .open(&prepared, &options)
     .map_err(|e| op_error(e, "open", path))?;
+  root.check_opened(
+    state.borrow::<PermissionsContainer>(),
+    &file,
+    options.access_kind(),
+    "Deno.Root.openSync()",
+  )?;
   Ok(file_rid(state, file, display))
 }
 
@@ -384,7 +434,7 @@ pub async fn op_fs_root_file_open_async(
   #[string] path: String,
   #[scoped] options: Option<RootOpenOptions>,
 ) -> Result<ResourceId, FsOpsError> {
-  let (root, prepared, options) = {
+  let (root, prepared, options, permissions) = {
     let state = state.borrow();
     let root = get_root(&state, rid)?;
     let (prepared, options) = open_file(
@@ -394,14 +444,22 @@ pub async fn op_fs_root_file_open_async(
       options,
       "Deno.Root.open()",
     )?;
-    (root, prepared, options)
+    let permissions = state.borrow::<PermissionsContainer>().clone();
+    (root, prepared, options, permissions)
   };
   let display = prepared.display_path();
   let file = blocking(move || {
-    root
+    let file = root
       .inner
       .open(&prepared, &options)
-      .map_err(|e| op_error(e, "open", &path))
+      .map_err(|e| op_error(e, "open", &path))?;
+    root.check_opened(
+      &permissions,
+      &file,
+      options.access_kind(),
+      "Deno.Root.open()",
+    )?;
+    Ok::<_, FsOpsError>(file)
   })
   .await?;
   Ok(file_rid(&mut state.borrow_mut(), file, display))
@@ -409,6 +467,7 @@ pub async fn op_fs_root_file_open_async(
 
 fn read_file(
   root: &FsRoot,
+  permissions: &PermissionsContainer,
   prepared: &imp::Prepared,
   path: &str,
 ) -> Result<Vec<u8>, FsOpsError> {
@@ -416,6 +475,12 @@ fn read_file(
     .inner
     .open(prepared, &OpenOptions::read())
     .map_err(|e| op_error(e, "readfile", path))?;
+  root.check_opened(
+    permissions,
+    &file,
+    OpenAccessKind::Read,
+    "Deno.Root.readFile()",
+  )?;
   let mut buf = Vec::new();
   file
     .read_to_end(&mut buf)
@@ -436,7 +501,15 @@ pub fn op_fs_root_read_file_sync(
     OpenAccessKind::Read,
     "Deno.Root.readFileSync()",
   )?;
-  Ok(read_file(&root, &prepared, path)?.into())
+  Ok(
+    read_file(
+      &root,
+      state.borrow::<PermissionsContainer>(),
+      &prepared,
+      path,
+    )?
+    .into(),
+  )
 }
 
 #[op2(async(deferred), fast, stack_trace)]
@@ -445,7 +518,7 @@ pub async fn op_fs_root_read_file_async(
   #[smi] rid: ResourceId,
   #[string] path: String,
 ) -> Result<Uint8Array, FsOpsError> {
-  let (root, prepared) = {
+  let (root, prepared, permissions) = {
     let state = state.borrow();
     let root = get_root(&state, rid)?;
     let prepared = root.prepare(
@@ -454,9 +527,11 @@ pub async fn op_fs_root_read_file_async(
       OpenAccessKind::Read,
       "Deno.Root.readFile()",
     )?;
-    (root, prepared)
+    let permissions = state.borrow::<PermissionsContainer>().clone();
+    (root, prepared, permissions)
   };
-  let buf = blocking(move || read_file(&root, &prepared, &path)).await?;
+  let buf =
+    blocking(move || read_file(&root, &permissions, &prepared, &path)).await?;
   Ok(buf.into())
 }
 
@@ -480,6 +555,7 @@ fn write_options(
 
 fn write_file(
   root: &FsRoot,
+  permissions: &PermissionsContainer,
   prepared: &imp::Prepared,
   options: &OpenOptions,
   data: &[u8],
@@ -489,6 +565,22 @@ fn write_file(
     .inner
     .open(prepared, options)
     .map_err(|e| op_error(e, "writefile", path))?;
+  root.check_opened(
+    permissions,
+    &file,
+    OpenAccessKind::Write,
+    "Deno.Root.writeFile()",
+  )?;
+  // `mode` is applied to an existing file too, through the open descriptor,
+  // as `Deno.writeFile` does (`std_fs.rs`): the open's mode only reaches a
+  // file it creates.
+  #[cfg(unix)]
+  if let Some(mode) = options.mode {
+    use std::os::unix::fs::PermissionsExt;
+    file
+      .set_permissions(std::fs::Permissions::from_mode(mode))
+      .map_err(|e| op_error(FsError::Io(e), "writefile", path))?;
+  }
   file
     .write_all(data)
     .map_err(|e| op_error(FsError::Io(e), "writefile", path))?;
@@ -515,7 +607,14 @@ pub fn op_fs_root_write_file_sync(
     options.access_kind(),
     "Deno.Root.writeFileSync()",
   )?;
-  write_file(&root, &prepared, &options, data, path)
+  write_file(
+    &root,
+    state.borrow::<PermissionsContainer>(),
+    &prepared,
+    &options,
+    data,
+    path,
+  )
 }
 
 #[op2(async(deferred), stack_trace)]
@@ -531,7 +630,7 @@ pub async fn op_fs_root_write_file_async(
   data: Uint8Array,
 ) -> Result<(), FsOpsError> {
   let options = write_options(mode, append, create, create_new);
-  let (root, prepared) = {
+  let (root, prepared, permissions) = {
     let state = state.borrow();
     let root = get_root(&state, rid)?;
     let prepared = root.prepare(
@@ -540,9 +639,13 @@ pub async fn op_fs_root_write_file_async(
       options.access_kind(),
       "Deno.Root.writeFile()",
     )?;
-    (root, prepared)
+    let permissions = state.borrow::<PermissionsContainer>().clone();
+    (root, prepared, permissions)
   };
-  blocking(move || write_file(&root, &prepared, &options, &data.0, &path)).await
+  blocking(move || {
+    write_file(&root, &permissions, &prepared, &options, &data.0, &path)
+  })
+  .await
 }
 
 #[op2(stack_trace)]
@@ -651,6 +754,22 @@ pub async fn op_fs_root_mkdir_async(
   .await
 }
 
+/// A recursive remove reaches the whole tree beneath the path, so it takes
+/// the strict write check, as `Deno.remove` does (ops.rs): a deny scope
+/// *inside* the path blocks it, where the root's own (partial) check would
+/// let it through. On Windows the path is the root's current location; on
+/// Unix the descriptor-relative remove also checks every entry's current
+/// location (`scoped::remove`).
+fn strict_remove_check(
+  permissions: &PermissionsContainer,
+  prepared: &imp::Prepared,
+  api_name: &str,
+) -> Result<(), FsOpsError> {
+  let path = prepared.display_path();
+  permissions.check_write(Cow::Borrowed(path.as_path()), api_name)?;
+  Ok(())
+}
+
 #[op2(fast, stack_trace)]
 pub fn op_fs_root_remove_sync(
   state: &mut OpState,
@@ -665,6 +784,13 @@ pub fn op_fs_root_remove_sync(
     OpenAccessKind::WriteNoFollow,
     "Deno.Root.removeSync()",
   )?;
+  if recursive {
+    strict_remove_check(
+      state.borrow::<PermissionsContainer>(),
+      &prepared,
+      "Deno.Root.removeSync()",
+    )?;
+  }
   root
     .inner
     .remove(&prepared, recursive)
@@ -687,6 +813,13 @@ pub async fn op_fs_root_remove_async(
       OpenAccessKind::WriteNoFollow,
       "Deno.Root.remove()",
     )?;
+    if recursive {
+      strict_remove_check(
+        state.borrow::<PermissionsContainer>(),
+        &prepared,
+        "Deno.Root.remove()",
+      )?;
+    }
     (root, prepared)
   };
   blocking(move || {
@@ -942,6 +1075,14 @@ mod unix {
   }
 
   /// One operation's path, with the scope it is opened in.
+  /// Where an opened file is now (`None` when that can't be told).
+  pub fn file_location(file: &std::fs::File) -> Option<PathBuf> {
+    match opened_path(file.as_fd()) {
+      OpenedPath::At(path) => Some(path),
+      _ => None,
+    }
+  }
+
   pub struct Prepared {
     abs: PathBuf,
     rel: String,
@@ -1029,6 +1170,11 @@ mod unix {
         OpenedPath::Unlinked => None,
         OpenedPath::Unknown => Some(self.path.clone()),
       }
+    }
+
+    /// The directory's path as opened (the base of every prepared path).
+    pub fn root_path(&self) -> &Path {
+      &self.path
     }
 
     pub fn prepare(

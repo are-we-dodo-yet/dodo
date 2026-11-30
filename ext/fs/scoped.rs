@@ -118,7 +118,14 @@ pub fn remove(scope: &OpenScope, path: &Path, recursive: bool) -> FsResult<()> {
   let result = if !is_dir {
     parent.remove_file()
   } else if recursive {
-    parent.remove_dir_all()
+    // a deny at or beneath the folder blocks the whole remove, as the strict
+    // check does for `Deno.remove` (ops.rs)
+    match parent.remove_dir_all_denying(scope) {
+      Err(err) if deno_permissions::checked_open::DenyHit::is(&err) => {
+        return Err(not_capable(path));
+      }
+      other => other,
+    }
   } else {
     parent.remove_dir()
   };
@@ -204,8 +211,15 @@ pub fn stat(scope: &OpenScope, path: &Path) -> FsResult<FsStat> {
           Some(libc::EACCES | libc::EPERM | libc::EOPNOTSUPP | libc::ENXIO)
         ) =>
       {
-        let real = checked_name(scope, path)?;
-        Ok(FsStat::from_std(fs::metadata(real)?))
+        // the entry itself, from its folder's descriptor (no lookup by
+        // path name): a link here was not followed by the checked open,
+        // and is not followed now either
+        let parent = parent_checked(scope, path).map_err(fs_error)?;
+        let st = parent.symlink_metadata()?;
+        if st.st_mode & libc::S_IFMT == libc::S_IFLNK {
+          return Err(FsError::Io(source));
+        }
+        Ok(stat_from_libc(&st))
       }
       Err(err) => Err(fs_error(err)),
     }
@@ -224,17 +238,51 @@ pub fn lstat(scope: &OpenScope, path: &Path) -> FsResult<FsStat> {
   }
   #[cfg(not(any(target_os = "linux", target_os = "android")))]
   {
-    let real = checked_name(scope, path)?;
-    Ok(FsStat::from_std(fs::symlink_metadata(real)?))
+    // a held root itself: through its own descriptor
+    if scope.is_pinned_root(path) {
+      let opts = CheckedOpenOptions::new().read(true).directory(true);
+      let file = open_checked(scope, path, &opts).map_err(fs_error)?;
+      return Ok(FsStat::from_std(file.into_std_file().metadata()?));
+    }
+    // `fstatat` on the held folder: the folder is not looked up again by
+    // its path name, which a folder swapped for a link meanwhile would
+    // redirect
+    let parent = parent_checked(scope, path).map_err(fs_error)?;
+    Ok(stat_from_libc(&parent.symlink_metadata()?))
   }
 }
 
-/// The entry's folder opened in the scope, and the entry's name there as
-/// the kernel spells the folder now (for a last step that is by name).
+/// An `FsStat` from a `stat(2)` record (what `fstatat` on a held folder
+/// gives), as `FsStat::from_std` builds one from `std::fs::Metadata`.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn checked_name(scope: &OpenScope, path: &Path) -> FsResult<PathBuf> {
-  let parent = parent_checked(scope, path).map_err(fs_error)?;
-  parent.real_path().ok_or_else(|| not_capable(path))
+fn stat_from_libc(st: &libc::stat) -> FsStat {
+  fn msec(sec: i64, nsec: i64) -> Option<i64> {
+    Some(sec * 1000 + nsec / 1_000_000)
+  }
+  let kind = st.st_mode as u32 & libc::S_IFMT as u32;
+  FsStat {
+    is_file: kind == libc::S_IFREG as u32,
+    is_directory: kind == libc::S_IFDIR as u32,
+    is_symlink: kind == libc::S_IFLNK as u32,
+    size: st.st_size as u64,
+    mtime: msec(st.st_mtime as i64, st.st_mtime_nsec as i64),
+    atime: msec(st.st_atime as i64, st.st_atime_nsec as i64),
+    birthtime: msec(st.st_birthtime as i64, st.st_birthtime_nsec as i64),
+    ctime: msec(st.st_ctime as i64, st.st_ctime_nsec as i64),
+    dev: st.st_dev as u64,
+    ino: Some(st.st_ino as u64),
+    mode: st.st_mode as u32,
+    nlink: Some(st.st_nlink as u64),
+    uid: st.st_uid,
+    gid: st.st_gid,
+    rdev: st.st_rdev as u64,
+    blksize: st.st_blksize as u64,
+    blocks: Some(st.st_blocks as u64),
+    is_block_device: kind == libc::S_IFBLK as u32,
+    is_char_device: kind == libc::S_IFCHR as u32,
+    is_fifo: kind == libc::S_IFIFO as u32,
+    is_socket: kind == libc::S_IFSOCK as u32,
+  }
 }
 
 pub fn read_link(scope: &OpenScope, path: &Path) -> FsResult<PathBuf> {
