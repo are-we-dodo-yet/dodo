@@ -245,6 +245,10 @@ fn uri_for_path(path: &str) -> lsproto::DocumentUri {
   tsrs_ls::lsconv::file_name_to_document_uri(path)
 }
 
+fn has_drive_letter(path: &str) -> bool {
+  matches!(path.as_bytes(), [drive, b':', b'/', ..] if drive.is_ascii_alphabetic())
+}
+
 fn deno_url_for_path(path: &str) -> Option<Url> {
   let path = with_upper_drive_letter(path.to_string());
   if let Ok(url) = url_from_file_path(Path::new(&path)) {
@@ -253,9 +257,7 @@ fn deno_url_for_path(path: &str) -> Option<Url> {
   let url_path = match path.as_bytes() {
     [b'/', b'/', ..] => return None,
     [b'/', ..] => path,
-    [drive, b':', b'/', ..] if drive.is_ascii_alphabetic() => {
-      format!("/{path}")
-    }
+    _ if has_drive_letter(&path) => format!("/{path}"),
     _ => return None,
   };
   let mut url = Url::parse("file:///").ok()?;
@@ -439,11 +441,14 @@ impl Shared {
     to_lsproto(&value)
   }
 
-  fn remote_specifier_for_relative(
+  fn deno_specifier_for(
     &self,
     referrer_path: &str,
     specifier: &str,
   ) -> Option<String> {
+    if has_drive_letter(specifier) {
+      return deno_url_for_path(specifier).map(|url| url.to_string());
+    }
     if !specifier.contains("$deno/remote/") {
       return None;
     }
@@ -480,7 +485,7 @@ impl Shared {
           match (key.as_str(), &mut *item) {
             ("description", serde_json::Value::String(text)) => {
               if let Some(specifier) =
-                self.remote_specifier_for_relative(referrer_path, text)
+                self.deno_specifier_for(referrer_path, text)
               {
                 *text = specifier;
               }
@@ -488,7 +493,7 @@ impl Shared {
             (
               "newText" | "detail" | "title",
               serde_json::Value::String(text),
-            ) if text.contains("$deno/remote/") => {
+            ) if text.contains("$deno/remote/") || text.contains(":/") => {
               let mut result = String::with_capacity(text.len());
               let mut rest = text.as_str();
               while let Some(start) = rest.find(['"', '\'']) {
@@ -499,7 +504,7 @@ impl Shared {
                   break;
                 };
                 let inner = &rest[..end];
-                match self.remote_specifier_for_relative(referrer_path, inner) {
+                match self.deno_specifier_for(referrer_path, inner) {
                   Some(specifier) => result.push_str(&specifier),
                   None => result.push_str(inner),
                 }
@@ -3008,7 +3013,7 @@ mod tests {
       ),
     ] {
       assert_eq!(
-        shared.remote_specifier_for_relative(referrer, specifier),
+        shared.deno_specifier_for(referrer, specifier),
         Some(remote.to_string()),
         "{referrer} {specifier}"
       );
@@ -3023,6 +3028,37 @@ mod tests {
       serde_json::json!({
         "title": format!("Add import from \"{remote}\""),
         "newText": "import { a } from \"./a.ts\";\n",
+      })
+    );
+  }
+
+  #[test]
+  fn drive_path_specifiers_become_file_urls() {
+    let shared = Shared::default();
+    let referrer = "c:/Users/y/f.ts";
+    let path = "c:/Users/x/npm/localhost_4260/pkg/1.0.0/client.js";
+    let url = "file:///C:/Users/x/npm/localhost_4260/pkg/1.0.0/client.js";
+    assert_eq!(
+      shared.deno_specifier_for(referrer, path).as_deref(),
+      Some(url)
+    );
+    assert_eq!(shared.deno_specifier_for("/tmp/f.ts", "/tmp/a.js"), None);
+    let mut value = serde_json::json!({
+      "labelDetails": { "description": path },
+      "detail": format!("Add import from \"{path}\""),
+      "additionalTextEdits": [
+        { "newText": format!("import {{ a }} from \"{path}\";\n") },
+      ],
+    });
+    shared.rewrite_virtual_specifiers(&mut value, referrer);
+    assert_eq!(
+      value,
+      serde_json::json!({
+        "labelDetails": { "description": url },
+        "detail": format!("Add import from \"{url}\""),
+        "additionalTextEdits": [
+          { "newText": format!("import {{ a }} from \"{url}\";\n") },
+        ],
       })
     );
   }
