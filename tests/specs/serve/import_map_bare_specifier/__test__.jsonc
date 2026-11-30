@@ -2,7 +2,7 @@
   "tempDir": true,
   "steps": [
     {
-      "args": "serve my-server",
+      "args": "serve --port 0 my-server",
       "output": "Listening\n"
     }
   ]
