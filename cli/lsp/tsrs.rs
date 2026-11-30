@@ -22,6 +22,7 @@ use deno_core::url::Url;
 use deno_path_util::url_from_file_path;
 use deno_path_util::url_to_file_path;
 use deno_resolver::deno_json::CompilerOptionsKey;
+use tokio::sync::oneshot;
 use tower_lsp_server::ls_types as lsp;
 use tsrs_core::ModuleKind;
 use tsrs_core::P;
@@ -39,10 +40,12 @@ use tsrs_module::ResolvedTypeReferenceDirective;
 use tsrs_module::Resolver;
 use tsrs_module::ResolverOptions;
 use tsrs_project::ModuleResolverFactory;
+use tsrs_project::session::AsyncWork;
 use tsrs_project::session::Session;
 use tsrs_project::session::SessionInit;
 use tsrs_project::session::SessionOptions;
 use tsrs_project::session::new_session;
+use tsrs_project::workerpool;
 use tsrs_vfs::Entries;
 use tsrs_vfs::FS;
 use tsrs_vfs::FileInfo;
@@ -1618,6 +1621,54 @@ impl tsrs_ls::CrossProjectOrchestrator for Orchestrator {
 
 type Job = Box<dyn FnOnce(&Arc<Session>, &Context) + Send>;
 
+type ReplySender<R> = oneshot::Sender<Result<R, AnyError>>;
+
+struct Reply<R>(Arc<std::sync::Mutex<Option<ReplySender<R>>>>);
+
+impl<R> Clone for Reply<R> {
+  fn clone(&self) -> Self {
+    Self(self.0.clone())
+  }
+}
+
+impl<R> Reply<R> {
+  fn send(&self, result: Result<R, AnyError>) {
+    if let Some(tx) = self.0.lock().unwrap().take() {
+      let _ = tx.send(result);
+    }
+  }
+}
+
+#[derive(Default)]
+struct Cancellation(std::sync::Mutex<(bool, Option<context::CancelFunc>)>);
+
+impl Cancellation {
+  fn attach(&self, cancel: context::CancelFunc) {
+    let mut state = self.0.lock().unwrap();
+    if state.0 {
+      cancel.call();
+    } else {
+      state.1 = Some(cancel);
+    }
+  }
+
+  fn cancel(&self) {
+    let mut state = self.0.lock().unwrap();
+    state.0 = true;
+    if let Some(cancel) = state.1.take() {
+      cancel.call();
+    }
+  }
+}
+
+struct CancelOnDrop(Arc<Cancellation>);
+
+impl Drop for CancelOnDrop {
+  fn drop(&mut self) {
+    self.0.cancel();
+  }
+}
+
 enum Message {
   Job(Job),
   Invalidate,
@@ -1774,14 +1825,57 @@ impl TsServer {
     &self,
     f: impl FnOnce(&Arc<Session>, &Context) -> R + Send + 'static,
   ) -> Result<R, AnyError> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    self
+      .run_split(true, move |session, ctx, reply| {
+        reply.send(Ok(f(session, ctx)));
+        Ok(None)
+      })
+      .await
+  }
+
+  async fn run_split<R: Send + 'static>(
+    &self,
+    inline: bool,
+    f: impl FnOnce(
+      &Arc<Session>,
+      &Context,
+      Reply<R>,
+    ) -> Result<Option<AsyncWork>, AnyError>
+    + Send
+    + 'static,
+  ) -> Result<R, AnyError> {
+    let (tx, rx) = oneshot::channel();
+    let reply = Reply(Arc::new(std::sync::Mutex::new(Some(tx))));
+    let cancellation = Arc::new(Cancellation::default());
+    let _cancel = CancelOnDrop(cancellation.clone());
     self
       .jobs
       .send(Message::Job(Box::new(move |session, ctx| {
-        let _ = tx.send(f(session, ctx));
+        let (ctx, cancel) = ctx.with_cancel();
+        cancellation.attach(cancel);
+        if ctx.err().is_some() {
+          return;
+        }
+        match f(session, &ctx, reply.clone()) {
+          Err(err) => reply.send(Err(err)),
+          Ok(None) => {}
+          Ok(Some(work)) if inline => {
+            if let Err(err) = work() {
+              reply.send(Err(ls_error(err)));
+            }
+          }
+          Ok(Some(work)) => workerpool::go(move || {
+            let lease = tsrs_project::enter_checker_data_lease(&ctx);
+            if let Err(err) = work() {
+              reply.send(Err(ls_error(err)));
+            }
+            drop(lease);
+          }),
+        }
       })))
       .map_err(|_| anyhow!("the tsrs worker has stopped"))?;
-    rx.await.map_err(|_| anyhow!("the tsrs worker has stopped"))
+    rx.await
+      .map_err(|_| anyhow!("the tsrs worker has stopped"))?
   }
 
   pub fn project_changed(
@@ -1946,53 +2040,103 @@ impl TsServer {
     let shared = self.shared.clone();
     let is_classic_script = module.notebook_uri.is_some();
     self
-      .run(move |session, ctx| {
+      .run_split(false, move |session, ctx, reply| {
         let language_service = match session.get_language_service(ctx, &uri) {
           Ok(language_service) => language_service,
-          Err(_) if uri.0.starts_with("untitled:") => return Ok(Vec::new()),
-          Err(e) => return Err(anyhow!("{}", e.message)),
+          Err(_) if uri.0.starts_with("untitled:") => {
+            reply.send(Ok(Vec::new()));
+            return Ok(None);
+          }
+          Err(e) => return Err(ls_error(e)),
         };
         let ctx = context::with_checker_lifetime(
           ctx,
           context::CheckerLifetime::Diagnostics,
         );
-        let response = language_service
-          .provide_diagnostics(&ctx, &uri)
-          .map_err(ls_error)?;
-        let Some(report) = response.full_document_diagnostic_report else {
-          return Ok(Vec::new());
-        };
-        report
-          .items
-          .iter()
-          .filter(|item| {
-            let code = item
-              .code
-              .as_ref()
-              .and_then(|code| code.integer)
-              .unwrap_or_default();
-            code != 6053
-              && !(is_classic_script && matches!(code, 1375 | 1431))
-              && !crate::tsc::IGNORED_DIAGNOSTIC_CODES
-                .contains(&(code.max(0) as u64))
-          })
-          .map(|item| {
-            let mut diagnostic: lsp::Diagnostic = convert(&shared, item)?;
-            diagnostic.source = Some(TS_SOURCE.to_string());
-            if diagnostic.message == "Cannot find name 'Deno'." {
-              diagnostic.message.push_str(
-                " Do you need to change your target library? Try changing the 'lib' compiler option to include 'deno.ns' or add a triple-slash directive to the top of your entrypoint (main file): /// <reference lib=\"deno.ns\" />",
-              );
-            }
-            Ok(diagnostic)
-          })
-          .collect()
+        Ok(Some(Box::new(move || {
+          let diagnostics = (|| {
+            let response = language_service
+              .provide_diagnostics(&ctx, &uri)
+              .map_err(ls_error)?;
+            let Some(report) = response.full_document_diagnostic_report else {
+              return Ok(Vec::new());
+            };
+            report
+              .items
+              .iter()
+              .filter(|item| {
+                let code = item
+                  .code
+                  .as_ref()
+                  .and_then(|code| code.integer)
+                  .unwrap_or_default();
+                code != 6053
+                  && !(is_classic_script && matches!(code, 1375 | 1431))
+                  && !crate::tsc::IGNORED_DIAGNOSTIC_CODES
+                    .contains(&(code.max(0) as u64))
+              })
+              .map(|item| {
+                let mut diagnostic: lsp::Diagnostic = convert(&shared, item)?;
+                diagnostic.source = Some(TS_SOURCE.to_string());
+                if diagnostic.message == "Cannot find name 'Deno'." {
+                  diagnostic.message.push_str(
+                    " Do you need to change your target library? Try changing the 'lib' compiler option to include 'deno.ns' or add a triple-slash directive to the top of your entrypoint (main file): /// <reference lib=\"deno.ns\" />",
+                  );
+                }
+                Ok(diagnostic)
+              })
+              .collect()
+          })();
+          reply.send(diagnostics);
+          Ok(())
+        })))
       })
-      .await?
+      .await
   }
 
   async fn call<J, R, F>(
     &self,
+    module: &DocumentModule,
+    f: F,
+  ) -> Result<R, AnyError>
+  where
+    J: Json + 'static,
+    R: DeserializeOwned + Default + Send + 'static,
+    F: Fn(
+        &Shared,
+        &tsrs_ls::LanguageService,
+        &Context,
+        &lsproto::DocumentUri,
+      ) -> Result<J, AnyError>
+      + Send
+      + 'static,
+  {
+    self.call_with(false, module, f).await
+  }
+
+  async fn call_on_dispatch<J, R, F>(
+    &self,
+    module: &DocumentModule,
+    f: F,
+  ) -> Result<R, AnyError>
+  where
+    J: Json + 'static,
+    R: DeserializeOwned + Default + Send + 'static,
+    F: Fn(
+        &Shared,
+        &tsrs_ls::LanguageService,
+        &Context,
+        &lsproto::DocumentUri,
+      ) -> Result<J, AnyError>
+      + Send
+      + 'static,
+  {
+    self.call_with(true, module, f).await
+  }
+
+  async fn call_with<J, R, F>(
+    &self,
+    inline: bool,
     module: &DocumentModule,
     f: F,
   ) -> Result<R, AnyError>
@@ -2013,29 +2157,86 @@ impl TsServer {
     };
     let shared = self.shared.clone();
     self
-      .run(move |session, ctx| {
-        let language_service =
-          session.get_language_service(ctx, &uri).map_err(ls_error)?;
-        let response = match f(&shared, &language_service, ctx, &uri) {
-          Err(err) if err.to_string() == NEEDS_AUTO_IMPORTS => {
-            let language_service = session
-              .get_language_service_with_auto_imports(
-                ctx,
-                &session.snapshot(),
-                &uri,
-              )
-              .map_err(ls_error)?;
-            f(&shared, &language_service, ctx, &uri)?
-          }
-          response => response?,
-        };
-        convert(&shared, &response)
+      .run_split(inline, move |session, ctx, reply| {
+        let work_session = session.clone();
+        let work_uri = uri.clone();
+        session
+          .with_language_service_and_snapshot(
+            ctx,
+            &uri,
+            |language_service, snapshot| {
+              let ctx = ctx.clone();
+              Ok(Some(Box::new(move || {
+                let response = (|| {
+                  let response =
+                    match f(&shared, &language_service, &ctx, &work_uri) {
+                      Err(err) if err.to_string() == NEEDS_AUTO_IMPORTS => {
+                        let language_service = work_session
+                          .get_language_service_with_auto_imports(
+                            &ctx, &snapshot, &work_uri,
+                          )
+                          .map_err(ls_error)?;
+                        f(&shared, &language_service, &ctx, &work_uri)?
+                      }
+                      response => response?,
+                    };
+                  convert(&shared, &response)
+                })();
+                reply.send(response);
+                Ok(())
+              }) as AsyncWork))
+            },
+          )
+          .map_err(ls_error)
       })
-      .await?
+      .await
   }
 
   async fn call_cross<J, R, F>(
     &self,
+    module: &DocumentModule,
+    f: F,
+  ) -> Result<R, AnyError>
+  where
+    J: Json + 'static,
+    R: DeserializeOwned + Default + Send + 'static,
+    F: FnOnce(
+        &Shared,
+        &tsrs_ls::LanguageService,
+        &Context,
+        &lsproto::DocumentUri,
+        &dyn tsrs_ls::CrossProjectOrchestrator,
+      ) -> Result<J, AnyError>
+      + Send
+      + 'static,
+  {
+    self.call_cross_with(false, module, f).await
+  }
+
+  async fn call_cross_on_dispatch<J, R, F>(
+    &self,
+    module: &DocumentModule,
+    f: F,
+  ) -> Result<R, AnyError>
+  where
+    J: Json + 'static,
+    R: DeserializeOwned + Default + Send + 'static,
+    F: FnOnce(
+        &Shared,
+        &tsrs_ls::LanguageService,
+        &Context,
+        &lsproto::DocumentUri,
+        &dyn tsrs_ls::CrossProjectOrchestrator,
+      ) -> Result<J, AnyError>
+      + Send
+      + 'static,
+  {
+    self.call_cross_with(true, module, f).await
+  }
+
+  async fn call_cross_with<J, R, F>(
+    &self,
+    inline: bool,
     module: &DocumentModule,
     f: F,
   ) -> Result<R, AnyError>
@@ -2057,7 +2258,7 @@ impl TsServer {
     };
     let shared = self.shared.clone();
     self
-      .run(move |session, ctx| {
+      .run_split(inline, move |session, ctx, reply| {
         shared.load_scope_projects(session, ctx);
         let (default_project, language_service, all_projects) = session
           .get_language_service_and_projects_for_file(ctx, &uri)
@@ -2070,10 +2271,16 @@ impl TsServer {
           all_projects,
           project_lookup_cache: Default::default(),
         };
-        let response = f(&shared, &language_service, ctx, &uri, &orchestrator)?;
-        convert(&shared, &response)
+        let ctx = ctx.clone();
+        Ok(Some(Box::new(move || {
+          let response =
+            f(&shared, &language_service, &ctx, &uri, &orchestrator)
+              .and_then(|response| convert(&shared, &response));
+          reply.send(response);
+          Ok(())
+        })))
       })
-      .await?
+      .await
   }
 
   pub async fn provide_hover(
@@ -2146,7 +2353,7 @@ impl TsServer {
     item.data = Some(data.data);
     let original = item.clone();
     let mut resolved: serde_json::Value = self
-      .call(module, move |shared, ls, ctx, _| {
+      .call_on_dispatch(module, move |shared, ls, ctx, _| {
         let item: lsproto::CompletionItem =
           shared.params(serde_json::to_value(&item)?)?;
         let data = item.data.clone();
@@ -2174,15 +2381,19 @@ impl TsServer {
       return Ok(Vec::new());
     };
     self
-      .run(move |session, ctx| {
+      .run_split(false, move |session, ctx, reply| {
         let language_service =
           session.get_language_service(ctx, &uri).map_err(ls_error)?;
-        Ok(crate::tsc::tsrs::ambient_module_names(
-          language_service.get_program(),
-          ctx,
-        ))
+        let ctx = ctx.clone();
+        Ok(Some(Box::new(move || {
+          reply.send(Ok(crate::tsc::tsrs::ambient_module_names(
+            language_service.get_program(),
+            &ctx,
+          )));
+          Ok(())
+        })))
       })
-      .await?
+      .await
   }
 
   pub async fn provide_code_lenses(
@@ -2666,11 +2877,18 @@ impl TsServer {
   ) -> Result<Option<Vec<lsp::CallHierarchyIncomingCall>>, AnyError> {
     let item = item.clone();
     self
-      .call_cross(module, move |shared, ls, ctx, _, orchestrator| {
-        let item = shared.params(serde_json::to_value(&item)?)?;
-        ls.provide_call_hierarchy_incoming_calls(ctx, &item, Some(orchestrator))
+      .call_cross_on_dispatch(
+        module,
+        move |shared, ls, ctx, _, orchestrator| {
+          let item = shared.params(serde_json::to_value(&item)?)?;
+          ls.provide_call_hierarchy_incoming_calls(
+            ctx,
+            &item,
+            Some(orchestrator),
+          )
           .map_err(ls_error)
-      })
+        },
+      )
       .await
   }
 
@@ -2681,7 +2899,7 @@ impl TsServer {
   ) -> Result<Option<Vec<lsp::CallHierarchyOutgoingCall>>, AnyError> {
     let item = item.clone();
     self
-      .call(module, move |shared, ls, ctx, _| {
+      .call_on_dispatch(module, move |shared, ls, ctx, _| {
         let item = shared.params(serde_json::to_value(&item)?)?;
         ls.provide_call_hierarchy_outgoing_calls(ctx, &item)
           .map_err(ls_error)
@@ -2732,6 +2950,25 @@ mod tests {
       path_for_url(&Url::parse("http://localhost:4545/mod.ts").unwrap()),
       None
     );
+  }
+
+  #[test]
+  fn dropping_request_cancels_attached_context() {
+    let cancellation = Arc::new(Cancellation::default());
+    let (ctx, cancel) = Context::background().with_cancel();
+    cancellation.attach(cancel);
+    assert!(ctx.err().is_none());
+    drop(CancelOnDrop(cancellation));
+    assert!(ctx.err().is_some());
+  }
+
+  #[test]
+  fn dropped_request_cancels_context_attached_later() {
+    let cancellation = Arc::new(Cancellation::default());
+    drop(CancelOnDrop(cancellation.clone()));
+    let (ctx, cancel) = Context::background().with_cancel();
+    cancellation.attach(cancel);
+    assert!(ctx.err().is_some());
   }
 
   #[test]
