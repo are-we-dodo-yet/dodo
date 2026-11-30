@@ -778,6 +778,15 @@ declare namespace Deno {
   /** App-level dock / taskbar singleton. */
   export const dock: Dock;
 
+  /** Whether the app quits when its last window closes. Defaults to `true`.
+   *
+   * Pass `false` to keep running with no windows, for example behind a
+   * {@linkcode Tray} icon: new {@linkcode BrowserWindow}s can be opened later,
+   * and {@linkcode Deno.exit} ends the app.
+   *
+   * Only available in apps compiled with `deno desktop`. */
+  export function setQuitOnLastWindowClosed(quit: boolean): void;
+
   /** The tray icon's bounding rectangle in screen coordinates, in the same
    * top-left-origin space as {@linkcode BrowserWindow.setPosition}. Use it to
    * anchor a popover window under the icon. */
