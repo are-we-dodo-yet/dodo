@@ -417,14 +417,23 @@ Deno.test(
   },
 );
 
-/** Runs `code` in a child Deno with `flags`; resolves to its stdout. */
+/**
+ * Runs `code` as a module in a child Deno under exactly `flags` (`deno run`:
+ * `deno eval` would grant every permission); resolves to its stdout.
+ */
 async function child(flags: string[], code: string): Promise<string> {
-  const out = await new Deno.Command(Deno.execPath(), {
-    args: ["eval", ...flags, code],
-    stdout: "piped",
-    stderr: "piped",
-  }).output();
-  return new TextDecoder().decode(out.stdout).trim();
+  const file = Deno.makeTempFileSync({ suffix: ".js" });
+  try {
+    Deno.writeTextFileSync(file, code);
+    const out = await new Deno.Command(Deno.execPath(), {
+      args: ["run", "--no-prompt", ...flags, file],
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    return new TextDecoder().decode(out.stdout).trim();
+  } finally {
+    Deno.removeSync(file);
+  }
 }
 
 Deno.test(
@@ -500,15 +509,13 @@ Deno.test(
     using root = Deno.openRootSync(b.root);
     // the directory moves; its old path is free again
     Deno.renameSync(b.root, join(b.tmp, "moved"));
-    for (
-      const op of [
-        () => root.mkdirSync("."),
-        () => root.mkdirSync(".", { recursive: true }),
-        () => root.removeSync("."),
-      ]
-    ) {
+    // a name operation on the root itself is refused: its parent is never
+    // reopened by its old path
+    for (const op of [() => root.mkdirSync("."), () => root.removeSync(".")]) {
       assertThrows(op);
     }
+    // a recursive mkdir of the root names no level beneath it: nothing to do
+    root.mkdirSync(".", { recursive: true });
     // nothing was made at the old location
     assertThrows(() => Deno.statSync(b.root), Deno.errors.NotFound);
     // the root still reads from where the directory is now

@@ -255,6 +255,10 @@ pub fn lstat(scope: &OpenScope, path: &Path) -> FsResult<FsStat> {
 /// An `FsStat` from a `stat(2)` record (what `fstatat` on a held folder
 /// gives), as `FsStat::from_std` builds one from `std::fs::Metadata`.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[allow(
+  clippy::unnecessary_cast,
+  reason = "the stat fields' types differ across macOS and the BSDs"
+)]
 fn stat_from_libc(st: &libc::stat) -> FsStat {
   fn msec(sec: i64, nsec: i64) -> Option<i64> {
     Some(sec * 1000 + nsec / 1_000_000)
