@@ -470,7 +470,8 @@ Deno.test(
 Deno.test(
   {
     ignore: Deno.build.os !== "linux",
-    permissions: { read: true, run: true },
+    // write: the child's script is a temporary file
+    permissions: { read: true, write: true, run: true },
   },
   async function rootSpecialFilesKeepTheirChecks() {
     // a root at "/" with read access only: /proc/<pid>/environ needs env
