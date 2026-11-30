@@ -125,7 +125,7 @@ Deno.test("library: the pinned digests refuse a library that isn't the release's
         read,
       ),
     LibraryError,
-    "is not rtci-ffi v0.1.1's",
+    "is not rtci-ffi v0.2.0's",
   );
   await assertRejects(
     () =>

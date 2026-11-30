@@ -9,7 +9,7 @@
 // `SHA256SUMS`).
 
 /** The rtci-ffi release (https://github.com/Brainwires/rtci-ffi). */
-export const RTCI_FFI_VERSION = "0.1.1";
+export const RTCI_FFI_VERSION = "0.2.0";
 
 /** What the library's `buildId()` must return. */
 export const EXPECTED_BUILD_ID = `rtci-ffi/${RTCI_FFI_VERSION}`;
@@ -23,7 +23,7 @@ export const RELEASE_BASE_URL =
 export const BINDINGS_FILE = "rtci_ffi.ts";
 export const RUST_TYPE_FILE = "rust_type.ts";
 
-/** SHA-256 (hex) of every file of rtci-ffi v0.1.1 the shim uses, from the
+/** SHA-256 (hex) of every file of rtci-ffi v0.2.0 the shim uses, from the
  * release's `.sha256` assets and `SHA256SUMS`. */
 export const PINNED_SHA256: Readonly<Record<string, string>> = Object.freeze({
   "rtci_ffi.ts":
@@ -31,15 +31,15 @@ export const PINNED_SHA256: Readonly<Record<string, string>> = Object.freeze({
   "rust_type.ts":
     "3390361cef33d6484bba1d08bb23429bd819eba1b67a122882badce3a74c9a8a",
   "rtci_ffi.aarch64-apple-darwin.dylib":
-    "3f2ae823c703f0891dab255da3c356b793f2e1b5725666fc6d99f56d89c3235a",
+    "b02cda96c137686ee28a7a048fa6f468651fa8b12087d6df5e3b3f7414e834e7",
   "rtci_ffi.x86_64-apple-darwin.dylib":
-    "b55ed909b12a120f3e6b0bb3a373e4d8e62ccf35fbf3d4b68d606a4a3efbc32e",
+    "4bbb58817e49020dcc27645aa9a3a2985bdcb537a97f75f2d0419a55752b5925",
   "rtci_ffi.aarch64-unknown-linux-gnu.so":
-    "0a31341bfc47e8ffbda948cf50c9072b05979322cccad81ecdce744ebef32c54",
+    "b9a644cc4f89aa45b87b0def289a84e4c34d06cdd2e25c31811cee91c10e2509",
   "rtci_ffi.x86_64-unknown-linux-gnu.so":
-    "44d2128f2e77a684da160379baf5f849afbcb72ea9e1ec35f136a8672456e218",
+    "3bd210bb7f7219634e9f99c0cc774c0fad5f91073cf6e2f01d68f0b706b4cb33",
   "rtci_ffi.x86_64-pc-windows-msvc.dll":
-    "2478e4cdccdfe391c7d70c14772d4b1ccc672129c23f61c3e87905b2ce74b2d9",
+    "85c3e906c679043562d46a8e5513aaf95f91912d5ef8f588ec1242462a16df51",
 });
 
 /** The library's file name for a target (`Deno.build.target`), as the

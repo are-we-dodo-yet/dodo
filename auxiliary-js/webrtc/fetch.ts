@@ -1,7 +1,7 @@
 // Copyright 2026 Brainwires. MIT OR Apache-2.0.
 
 /**
- * Downloads rtci-ffi v0.1.1 (the library for one or more targets, and its
+ * Downloads rtci-ffi v0.2.0 (the library for one or more targets, and its
  * generated bindings) from the GitHub release into a directory, checking
  * every file against the SHA-256 pinned in release.ts before it is written.
  * Nothing downloaded is imported, opened or run here; nothing is downloaded
@@ -63,7 +63,7 @@ async function readIfPresent(
   }
 }
 
-/** Downloads the files of rtci-ffi v0.1.1 that `dir` lacks (or holds with
+/** Downloads the files of rtci-ffi v0.2.0 that `dir` lacks (or holds with
  * other bytes), verifies each against its pinned SHA-256, then writes them.
  * A download that doesn't match its pin throws a `LibraryError`, and then
  * no file is written. */

@@ -4,9 +4,9 @@
 // generated bindings (`rtci_ffi.ts`, `rust_type.ts`) sit together in one
 // directory, as the release publishes them. Before anything is imported or
 // opened, each of the three files is read and its SHA-256 compared with the
-// digest pinned in release.ts for rtci-ffi v0.1.1; one mismatch refuses the
+// digest pinned in release.ts for rtci-ffi v0.2.0; one mismatch refuses the
 // load. After the bindings open the library, its `buildId()` must be
-// `rtci-ffi/0.1.1`.
+// `rtci-ffi/0.2.0`.
 //
 // Neither check makes the library a sandbox: `--allow-ffi` gives it full
 // native rights. The digests guard against a corrupt, mismatched or swapped
@@ -31,7 +31,7 @@ export const LIBRARY_DIR_ENV = "RTCI_FFI_DIR";
 
 export interface LibraryOptions {
   /** The directory holding `rtci_ffi.<target>.<ext>`, `rtci_ffi.ts` and
-   * `rust_type.ts` of rtci-ffi v0.1.1 (a path or a `file:` URL). Default:
+   * `rust_type.ts` of rtci-ffi v0.2.0 (a path or a `file:` URL). Default:
    * the `RTCI_FFI_DIR` environment variable, read only when
    * `--allow-env=RTCI_FFI_DIR` (or a wider grant) allows it without a
    * prompt. */
