@@ -26,8 +26,12 @@ const {
 const {
   FunctionPrototypeCall,
   ObjectAssign,
+  ObjectCreate,
   ObjectDefineProperty,
+  ObjectGetOwnPropertyDescriptor,
   ObjectPrototypeIsPrototypeOf,
+  ReflectApply,
+  ReflectOwnKeys,
   SafeArrayIterator,
   StringPrototypeSlice,
   SymbolFor,
@@ -330,9 +334,54 @@ function importCryptoKeySync(format, keyData, algorithm, extractable, usages) {
   return CryptoKey.importSync(format, keyData, algorithm, extractable, usages);
 }
 
+function defineForwardingMethods(prototype, target, getTarget) {
+  const keys = ReflectOwnKeys(prototype);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (key === "constructor") {
+      continue;
+    }
+    const descriptor = ObjectGetOwnPropertyDescriptor(prototype, key);
+    if (typeof descriptor.value !== "function") {
+      continue;
+    }
+    ObjectDefineProperty(target, key, {
+      __proto__: null,
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: function (...args) {
+        const real = getTarget();
+        return ReflectApply(real[key], real, args);
+      },
+    });
+  }
+}
+
+let snapshotCryptoFacade;
+function getSnapshotCryptoFacade() {
+  if (snapshotCryptoFacade === undefined) {
+    const subtle = ObjectCreate(SubtleCryptoPrototype);
+    defineForwardingMethods(SubtleCryptoPrototype, subtle, getSubtleSingleton);
+    const facade = ObjectCreate(CryptoPrototype);
+    defineForwardingMethods(CryptoPrototype, facade, getCryptoSingleton);
+    ObjectDefineProperty(facade, "subtle", {
+      __proto__: null,
+      configurable: true,
+      enumerable: true,
+      value: subtle,
+    });
+    snapshotCryptoFacade = facade;
+  }
+  return snapshotCryptoFacade;
+}
+
 return {
   Crypto,
   get crypto() {
+    if (core.snapshotMeta.snapshotting) {
+      return getSnapshotCryptoFacade();
+    }
     return getCryptoSingleton();
   },
   CryptoKey,
