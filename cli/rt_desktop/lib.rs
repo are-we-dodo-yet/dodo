@@ -508,6 +508,10 @@ impl denort::desktop::DesktopApi for WefDesktopApi {
     laufey::quit();
   }
 
+  fn set_quit_on_last_window_closed(&self, quit: bool) {
+    laufey::set_quit_on_last_window_closed(quit);
+  }
+
   fn set_application_menu(
     &self,
     window_id: u32,

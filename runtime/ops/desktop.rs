@@ -564,6 +564,7 @@ pub trait DesktopApi: Send + Sync + 'static {
 
   fn navigate(&self, window_id: u32, url: &str);
   fn quit(&self);
+  fn set_quit_on_last_window_closed(&self, quit: bool);
   fn set_application_menu(&self, window_id: u32, menu: Vec<MenuItem>);
   fn show_context_menu(
     &self,
@@ -1374,6 +1375,13 @@ pub fn op_desktop_init(
 }
 
 #[op2(fast)]
+fn op_desktop_set_quit_on_last_window_closed(state: &mut OpState, quit: bool) {
+  if let Some(api) = state.try_borrow::<Arc<dyn DesktopApi>>() {
+    api.set_quit_on_last_window_closed(quit);
+  }
+}
+
+#[op2(fast)]
 fn op_desktop_alert(
   state: &mut OpState,
   #[string] title: &str,
@@ -2149,6 +2157,7 @@ deno_core::extension!(
     op_desktop_recv_event,
     op_desktop_resolve_bind_call,
     op_desktop_reject_bind_call,
+    op_desktop_set_quit_on_last_window_closed,
     op_desktop_alert,
     op_desktop_alert_async,
     op_desktop_confirm,
