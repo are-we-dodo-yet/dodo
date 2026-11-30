@@ -1083,6 +1083,7 @@ impl LibMainWorker {
     self.execute_preload_modules().await?;
     let id = self.worker.preload_side_module(&self.main_module).await?;
     self.worker.evaluate_module(id).await?;
+    self.worker.check_snapshot_evaluation()?;
     self
       .worker
       .prepare_snapshot(Some(id))

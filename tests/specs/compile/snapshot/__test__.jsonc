@@ -98,6 +98,66 @@
       "output": "intl_object.out",
       "exitCode": 1
     },
+    "top_level_throw": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app top_level_throw.ts",
+      "output": "top_level_throw.out",
+      "exitCode": 1
+    },
+    "pending_details": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app pending_details.ts",
+      "output": "pending_details.out",
+      "exitCode": 1
+    },
+    "snapshot_hooks": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app snapshot_hooks.ts",
+        "output": "[WILDCARD]building true true[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "[\"serialized\",\"deserialized\",\"node 1\"] false false\n"
+      }]
+    },
+    "wasm_esm": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app wasm_esm.js",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "5 65536 7\n"
+      }]
+    },
+    "wasm_shim": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --include add.wasm --output app wasm_shim.js",
+        "output": "[WILDCARD]exports memory:memory,add:function,__wbindgen_start:function[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "5 9 7 function\n"
+      }]
+    },
+    "crypto_capture": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app crypto_capture.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "45 4 string true\n"
+      }]
+    },
     "cross_target": {
       "args": "compile -A --snapshot --target x86_64-pc-windows-msvc --output app main.ts",
       "output": "cross_target.out",

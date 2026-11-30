@@ -3,7 +3,9 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::future::Future;
@@ -73,7 +75,9 @@ use super::jsrealm::JsRealmInner;
 use super::op_driver::OpDriver;
 use super::setup;
 use super::snapshot;
+use super::stats::RuntimeActivity;
 use super::stats::RuntimeActivityStatsFactory;
+use super::stats::RuntimeActivityStatsFilter;
 use super::v8_static_strings::*;
 use crate::Extension;
 use crate::ExtensionArguments;
@@ -1487,34 +1491,117 @@ impl JsRuntime {
     crate::cppgc::live_objects()
   }
 
-  pub fn pending_work_for_snapshot(&mut self) -> Vec<&'static str> {
+  pub fn pending_rejections_for_snapshot(&mut self) -> Vec<Box<JsError>> {
+    scope!(scope, self);
+    let context_state = JsRealm::state_from_scope(scope);
+    let reasons = context_state
+      .exception_state
+      .pending_promise_rejections
+      .borrow()
+      .iter()
+      .map(|(_, reason, _)| reason.clone())
+      .collect::<Vec<_>>();
+    let mut seen = HashSet::new();
+    let mut errors = Vec::with_capacity(reasons.len());
+    for reason in reasons {
+      let reason = v8::Local::new(scope, reason);
+      let error = JsError::from_v8_exception(scope, reason);
+      if seen.insert(error.to_string()) {
+        errors.push(error);
+      }
+    }
+    errors
+  }
+
+  pub fn pending_work_for_snapshot(&mut self) -> Vec<String> {
+    let activity = self
+      .runtime_activity_stats_factory()
+      .capture(&RuntimeActivityStatsFilter::all())
+      .dump();
+    let mut op_counts = BTreeMap::<&'static str, usize>::new();
+    let mut user_timers = 0;
+    for entry in &activity.active {
+      match entry {
+        RuntimeActivity::AsyncOp(_, _, name) => {
+          *op_counts.entry(*name).or_default() += 1
+        }
+        RuntimeActivity::Timer(..) | RuntimeActivity::Interval(..) => {
+          user_timers += 1
+        }
+        RuntimeActivity::Resource(..) => {}
+      }
+    }
     scope!(scope, self);
     let state = EventLoopPendingState::new_from_scope(scope);
+    let context_state = JsRealm::state_from_scope(scope);
+    let module_map = JsRealm::module_map_from(scope);
+    let counted = |name: &str, count: usize| {
+      if count > 1 {
+        format!("{name} x{count}")
+      } else {
+        name.to_string()
+      }
+    };
     let mut kinds = vec![];
-    if state.has_pending_ops || state.has_pending_external_ops {
-      kinds.push("pending async operations");
+    if state.has_pending_ops {
+      let mut parts = op_counts
+        .iter()
+        .map(|(name, count)| counted(name, *count))
+        .collect::<Vec<_>>();
+      if context_state.task_spawner_factory.has_pending_tasks() {
+        parts.push("spawned tasks".to_string());
+      }
+      if parts.is_empty() {
+        kinds.push("pending async operations".to_string());
+      } else {
+        kinds.push(format!("pending async operations ({})", parts.join(", ")));
+      }
+    }
+    if state.has_pending_external_ops {
+      kinds.push("N-API async work".to_string());
     }
     if state.has_pending_timers {
-      kinds.push("timers");
+      let total = context_state.active_timers.borrow().len();
+      let system = total.saturating_sub(user_timers);
+      let mut parts = vec![];
+      if user_timers > 0 {
+        parts.push(counted("user", user_timers));
+      }
+      if system > 0 {
+        parts.push(counted("system", system));
+      }
+      kinds.push(format!("timers ({})", parts.join(", ")));
     }
-    if state.has_outstanding_immediates {
-      kinds.push("immediates");
+    let immediates = context_state.immediate_info[IMM_IDX_COUNT];
+    if state.has_outstanding_immediates || immediates > 0 {
+      kinds.push(format!("immediates ({immediates})"));
     }
     if state.has_uv_alive_handles {
-      kinds.push("libuv handles");
+      let handle_kinds = context_state
+        .uv_loop_inner
+        .get()
+        // SAFETY: the uv loop outlives the context state that points at it.
+        .map(|uv_inner_ptr| unsafe { (*uv_inner_ptr).alive_handle_kinds() })
+        .unwrap_or_default();
+      kinds.push(format!("libuv handles ({})", handle_kinds.join(", ")));
     }
     if state.has_pending_dyn_imports || state.has_pending_dyn_module_evaluation
     {
-      kinds.push("dynamic imports");
+      let specifiers = module_map.pending_dynamic_import_specifiers();
+      if specifiers.is_empty() {
+        kinds.push("dynamic imports".to_string());
+      } else {
+        kinds.push(format!("dynamic imports ({})", specifiers.join(", ")));
+      }
     }
     if state.has_pending_module_evaluation {
-      kinds.push("module evaluation");
+      kinds.push("module evaluation".to_string());
     }
     if state.has_tick_scheduled {
-      kinds.push("next ticks");
+      kinds.push("next ticks".to_string());
     }
     if state.has_pending_promise_events {
-      kinds.push("unhandled promise rejections");
+      kinds.push("unhandled promise rejections".to_string());
     }
     kinds
   }
