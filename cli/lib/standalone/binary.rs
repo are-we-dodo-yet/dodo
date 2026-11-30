@@ -22,6 +22,12 @@ pub const MAGIC_BYTES: &[u8; 8] = b"d3n0l4nd";
 pub const STARTUP_SNAPSHOT_OUT_ENV_VAR: &str =
   "DENO_INTERNAL_COMPILE_SNAPSHOT_OUT";
 
+pub const DESKTOP_SNAPSHOT_RUNTIME_ENV_VAR: &str =
+  "DENO_INTERNAL_DESKTOP_SNAPSHOT_RUNTIME";
+
+pub const DESKTOP_SNAPSHOT_ENTRY_SYMBOL: &[u8] =
+  b"deno_desktop_build_snapshot\0";
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct StrippedSource {
   pub slot: u32,

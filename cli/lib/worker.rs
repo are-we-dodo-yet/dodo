@@ -1031,10 +1031,14 @@ impl LibMainWorker {
   /// runtime tags them as a `DesktopStartupError`) can wrap just this call
   /// without hand-copying the rest of `run`.
   pub async fn execute_load_phase(&mut self) -> Result<(), CoreError> {
-    // Run preload modules first if they were defined
-    self.execute_preload_modules().await?;
+    if self.worker.has_snapshotted_main_module() {
+      self.worker.call_snapshotted_main_module()?;
+    } else {
+      // Run preload modules first if they were defined
+      self.execute_preload_modules().await?;
 
-    self.execute_main_module().await?;
+      self.execute_main_module().await?;
+    }
     self.worker.dispatch_load_event()?;
 
     Ok(())
@@ -1071,12 +1075,7 @@ impl LibMainWorker {
   pub async fn run(&mut self) -> Result<i32, CoreError> {
     log::debug!("main_module {}", self.main_module);
 
-    if self.worker.has_snapshotted_main_module() {
-      self.worker.call_snapshotted_main_module()?;
-      self.worker.dispatch_load_event()?;
-    } else {
-      self.execute_load_phase().await?;
-    }
+    self.execute_load_phase().await?;
     self.run_event_loop_to_completion().await
   }
 

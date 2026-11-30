@@ -2723,6 +2723,8 @@ fn desktop_parse(
       .get_one("engine")
       .map(|value| value.parse().expect("engine is validated by the parser"))
       .unwrap_or_default(),
+    snapshot: result.get_bool("snapshot"),
+    strip_sources: result.get_bool("strip-sources"),
   });
   Ok(())
 }

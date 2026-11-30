@@ -744,11 +744,13 @@ pub async fn compile_binary(
     .unwrap()
     .to_string_lossy()
     .into_owned();
-  let source_maps_dir = {
+  let source_maps_dir = cli_options.initial_cwd().join(if is_desktop {
+    output_path.with_extension("sourcemaps")
+  } else {
     let mut dir = output_path.as_os_str().to_owned();
     dir.push(".sourcemaps");
-    cli_options.initial_cwd().join(PathBuf::from(dir))
-  };
+    PathBuf::from(dir)
+  });
   let exclude_paths = effective_exclude
     .iter()
     .map(|p| cli_options.initial_cwd().join(p))
@@ -787,7 +789,7 @@ pub async fn compile_binary(
     set_executable(&temp_path)?;
 
     if compile_flags.snapshot {
-      let built = build_startup_snapshot(&temp_path)?;
+      let built = build_startup_snapshot(&temp_path, is_desktop)?;
       let mut stripped_artifacts = Vec::new();
       let stripped_modules = match &built.stripped_sources {
         Some(table) => {
@@ -881,7 +883,7 @@ pub async fn compile_binary(
   Ok(output_path)
 }
 
-fn validate_snapshot_flags(
+pub fn validate_snapshot_flags(
   compile_flags: &CompileFlags,
 ) -> Result<(), AnyError> {
   let target = crate::args::resolve_compile_target(compile_flags);
@@ -911,6 +913,7 @@ struct BuiltStartupSnapshot {
 
 fn build_startup_snapshot(
   binary_path: &Path,
+  is_desktop: bool,
 ) -> Result<BuiltStartupSnapshot, AnyError> {
   let binary_path = &std::path::absolute(binary_path)?;
   let mut snapshot_path = binary_path.as_os_str().to_owned();
@@ -920,7 +923,17 @@ fn build_startup_snapshot(
   table_path.push(".stripped");
   let table_path = PathBuf::from(table_path);
   log::info!("{} startup snapshot", colors::green("Creating"));
-  let status = std::process::Command::new(binary_path)
+  let mut command = if is_desktop {
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command.env(
+      deno_lib::standalone::binary::DESKTOP_SNAPSHOT_RUNTIME_ENV_VAR,
+      binary_path,
+    );
+    command
+  } else {
+    std::process::Command::new(binary_path)
+  };
+  let status = command
     .env(
       deno_lib::standalone::binary::STARTUP_SNAPSHOT_OUT_ENV_VAR,
       &snapshot_path,
