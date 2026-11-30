@@ -1298,6 +1298,8 @@ laufey::main!(|| {
   // loader thread — see the setenv comment. The runtime itself moves to a
   // dedicated thread with a real stack; the loader thread just parks in
   // `join` (inside `run_on_runtime_thread`) until the app exits.
+  #[cfg(unix)]
+  take_over_shutdown_signals();
   run_on_runtime_thread(move || {
     let rt = deno_runtime::tokio_util::create_basic_runtime();
 
@@ -1359,6 +1361,27 @@ fn should_show_native_error_dialog(
 /// dev server's graph) and kills the process with SIGBUS. 8MB matches the
 /// headroom the CLI gets from the OS main thread.
 const RUNTIME_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024;
+
+#[cfg(unix)]
+fn take_over_shutdown_signals() {
+  for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+    let _ = deno_signals::register(signal, false, Box::new(|| {}));
+  }
+  deno_signals::on_unhandled(quit_on_first_signal);
+}
+
+#[cfg(unix)]
+fn quit_on_first_signal(_signal: i32) -> bool {
+  static QUITTING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+  if QUITTING.swap(true, Ordering::Relaxed) {
+    return false;
+  }
+  laufey::quit();
+  true
+}
+
+const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Run `f` to completion on a dedicated thread with a stack large enough
 /// for the Deno runtime (see `RUNTIME_THREAD_STACK_SIZE`), keeping the
@@ -1952,8 +1975,9 @@ async fn run_desktop(
   // already be torn down.
   let navigate_handle = tokio::spawn(navigate_fut);
 
+  tokio::pin!(run_fut);
   tokio::select! {
-    result = run_fut => {
+    result = &mut run_fut => {
       match result {
         Ok(exit_code) => {
           log::debug!("[desktop] Deno runtime exited with code {}", exit_code);
@@ -1967,6 +1991,9 @@ async fn run_desktop(
     }
     _ = laufey_fut => {
       log::debug!("[desktop] Laufey event loop ended (window closed)");
+      if deno_signals::raise(deno_signals::SIGTERM) {
+        let _ = tokio::time::timeout(QUIT_GRACE, &mut run_fut).await;
+      }
     }
   }
   navigate_handle.abort();
