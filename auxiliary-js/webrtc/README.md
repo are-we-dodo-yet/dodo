@@ -16,7 +16,7 @@ Denext-Deno fork; _front end B_ is this shim. Both drive the same W3C factories
 
 ## Quick start
 
-1. Download rtci-ffi v0.1.0 for this machine into a directory. Each file is
+1. Download rtci-ffi v0.1.1 for this machine into a directory. Each file is
    checked against the SHA-256 pinned in `release.ts` before it is written:
 
    ```sh
@@ -29,7 +29,7 @@ Denext-Deno fork; _front end B_ is this shim. Both drive the same W3C factories
 
    Or download `rtci_ffi.<target>.<so|dylib|dll>`, `rtci_ffi.ts` and
    `rust_type.ts` from the
-   [release](https://github.com/Brainwires/rtci-ffi/releases/tag/v0.1.0)
+   [release](https://github.com/Brainwires/rtci-ffi/releases/tag/v0.1.1)
    yourself. Either way the shim checks them again at every load.
 
 2. Import the shim, then use the W3C API:
@@ -63,7 +63,7 @@ Denext-Deno fork; _front end B_ is this shim. Both drive the same W3C factories
 
 `install(options)`:
 
-- `dir`: the directory holding rtci-ffi v0.1.0's library and bindings (a path or
+- `dir`: the directory holding rtci-ffi v0.1.1's library and bindings (a path or
   a `file:` URL). Default: `RTCI_FFI_DIR`, read only when
   `--allow-env=RTCI_FFI_DIR` allows it without a prompt.
 - `replace` (default `false`): replace globals that already exist (the
@@ -94,9 +94,9 @@ Denext-Deno fork; _front end B_ is this shim. Both drive the same W3C factories
   check and the bindings' import.
 - **Pinned digests and the build id.** Before anything is imported or opened,
   `rtci_ffi.<target>.<ext>`, `rtci_ffi.ts` and `rust_type.ts` are read and
-  compared with the SHA-256 pinned in `release.ts` for rtci-ffi v0.1.0. One
+  compared with the SHA-256 pinned in `release.ts` for rtci-ffi v0.1.1. One
   differing byte refuses the load (`LibraryError`). After the bindings open the
-  library, `buildId()` must return `rtci-ffi/0.1.0`. The check guards against a
+  library, `buildId()` must return `rtci-ffi/0.1.1`. The check guards against a
   corrupt, mismatched or substituted download. It can't guard against someone
   who can write the directory between the check and the `dlopen`, so keep the
   directory writable only by you. Nothing is downloaded when you import the
@@ -172,7 +172,7 @@ differences (`api.deltas` at run time):
 | ------------------ | ------------------------------------------------------------------------------- |
 | `mod.ts`           | `install()` / `load()`: opens the library, builds the API, defines the globals  |
 | `auto.ts`          | `import ".../auto.ts"`: `install()` in one line, in the main module or a worker |
-| `release.ts`       | the rtci-ffi release (v0.1.0) and the SHA-256 pinned for each of its files      |
+| `release.ts`       | the rtci-ffi release (v0.1.1) and the SHA-256 pinned for each of its files      |
 | `library.ts`       | the library directory, the digest check before import, `buildId()` after        |
 | `fetch.ts`         | `fetchLibrary({ dir, targets })`: download + verify (opt-in, never implicit)    |
 | `clone.ts`         | postMessage: transferred `RTCDataChannel`s, serialized frames and certificates  |
@@ -309,7 +309,7 @@ deno task test    # no library, no network: fake engine, gate, drain, errors,
 deno task vendor:check /path/to/denext-deno-fork   # vendor/ matches the fork
 ```
 
-Over the real library, with rtci-ffi v0.1.0 in `RTCI_FFI_DIR` (each real-library
+Over the real library, with rtci-ffi v0.1.1 in `RTCI_FFI_DIR` (each real-library
 test is skipped, with a note, when it is unset):
 
 ```sh

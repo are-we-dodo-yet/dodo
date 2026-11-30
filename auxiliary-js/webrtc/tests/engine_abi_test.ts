@@ -168,13 +168,13 @@ Deno.test("engine_abi: a drain whose oldest event outgrew its size retries", () 
 });
 
 Deno.test("engine_abi: buildId through a buffer", () => {
-  const id = encoder.encode("rtci-ffi/0.1.0");
+  const id = encoder.encode("rtci-ffi/0.1.1");
   assertEquals(
     readBuildId((out) => {
       out.set(id);
       return id.byteLength;
     }),
-    "rtci-ffi/0.1.0",
+    "rtci-ffi/0.1.1",
   );
   assertEquals(readBuildId(() => -11), "");
 });
