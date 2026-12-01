@@ -268,8 +268,11 @@ impl IpcPipe {
 
     let mut byte = [0u8; 1];
     loop {
-      return match recv(&self.0, &mut byte, RecvFlags::PEEK | RecvFlags::DONTWAIT)
-      {
+      return match recv(
+        &self.0,
+        &mut byte,
+        RecvFlags::PEEK | RecvFlags::DONTWAIT,
+      ) {
         Ok((_, n)) => Ok(n > 0),
         Err(Errno::INTR) => continue,
         Err(Errno::AGAIN) => Ok(false),
