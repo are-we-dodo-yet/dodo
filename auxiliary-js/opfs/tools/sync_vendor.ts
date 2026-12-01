@@ -42,7 +42,7 @@
 export const FORK_REPO = "Brainwires/deno";
 
 /** The fork commit vendor/ is synced from (branch `feat/opfs`). */
-export const FORK_COMMIT = "a36e5d072d78bffe8571508c555e453892b19e41";
+export const FORK_COMMIT = "79e11c3e129a229008b27e7ba47feef692de18b9";
 
 /** The environment variable naming a local fork checkout. */
 export const FORK_DIR_ENV = "OPFS_FORK_DIR";

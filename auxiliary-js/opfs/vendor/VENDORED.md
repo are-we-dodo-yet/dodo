@@ -10,7 +10,7 @@ The files here are copies of the Denext-Deno fork's, made by
 | `00_primordials.js` | `libs/core/00_primordials.js` |
 
 - Source: the Denext-Deno fork (`Brainwires/deno`), branch `feat/opfs`, commit
-  `a36e5d072d78bffe8571508c555e453892b19e41` (`a36e5d072d`). The same commit is
+  `79e11c3e129a229008b27e7ba47feef692de18b9` (`79e11c3e12`). The same commit is
   `FORK_COMMIT` in `tools/sync_vendor.ts`; `tests/vendor_test.ts` checks that
   the two agree.
 - Licenses: each file keeps its own header (`01_opfs.js`: the Denext authors,

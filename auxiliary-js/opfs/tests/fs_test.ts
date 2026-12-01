@@ -227,7 +227,8 @@ function assertGrantError(err: unknown, folder: string): void {
   assert(err instanceof DOMException, `expected a DOMException, got ${err}`);
   assertStringIncludes(err.message, "--allow-read=" + folder);
   assert(!err.message.includes("is locked"), err.message);
-  assert(err.name !== "NotFoundError", err.message);
+  // the spec's permission refusal, never a lock conflict's or a missing entry's
+  assertEquals(err.name, "NotAllowedError", err.message);
 }
 
 Deno.test({
@@ -274,6 +275,7 @@ Deno.test({
     assert(err instanceof DOMException, String(err));
     assertStringIncludes(err.message, "--allow-write=" + folderForGrants);
     assert(!err.message.includes("is locked"), err.message);
+    assertEquals(err.name, "NotAllowedError", err.message);
   },
 });
 

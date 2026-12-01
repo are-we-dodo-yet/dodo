@@ -81,6 +81,10 @@ function createOpfs(fs, env) {
     DataViewPrototypeGetByteOffset,
     DateNow,
     DatePrototypeGetTime,
+    MapPrototypeDelete,
+    MapPrototypeForEach,
+    MapPrototypeGet,
+    MapPrototypeSet,
     MathMin,
     ObjectCreate,
     ObjectDefineProperty,
@@ -89,6 +93,7 @@ function createOpfs(fs, env) {
     PromisePrototypeThen,
     PromiseReject,
     PromiseResolve,
+    SafeMap,
     SafeSet,
     SafeWeakMap,
     SetPrototypeHas,
@@ -98,6 +103,7 @@ function createOpfs(fs, env) {
     StringPrototypeIncludes,
     StringPrototypeIndexOf,
     StringPrototypeSlice,
+    StringPrototypeStartsWith,
     Symbol,
     SymbolAsyncIterator,
     SymbolFor,
@@ -305,8 +311,12 @@ function createOpfs(fs, env) {
           `${what}: ${detail}`,
           "InvalidModificationError",
         );
-      case "PermissionDenied":
+      // a refused Deno permission (only a front end over the public Deno.*
+      // APIs can meet one) is the spec's permission refusal, never a lock
+      // conflict
       case "NotCapable":
+        return new DOMException(`${what}: ${detail}`, "NotAllowedError");
+      case "PermissionDenied":
       case "Busy":
         return new DOMException(
           `${what}: ${detail}`,
@@ -492,18 +502,49 @@ function createOpfs(fs, env) {
     );
   }
 
-  // The operations that take locks (createWritable(), remove(),
-  // removeEntry(), move()) run one at a time in a realm, in the order they
-  // were called, as a browser orders a file's lock requests: two calls made
-  // in a row take their locks in that order.
-  let lockQueue = PromiseResolve();
-  function inLockOrder(operation) {
-    const result = PromisePrototypeThen(lockQueue, () => operation());
-    lockQueue = PromisePrototypeThen(result, noop, noop);
-    return result;
+  // The locks this realm holds or is taking, by encoded path. A call that
+  // takes locks (createWritable(), remove(), removeEntry(), move()) enters
+  // its own here synchronously, when it is made, before any I/O, so a
+  // conflicting call made while it is in flight fails at once with
+  // NoModificationAllowedError (an ongoing move or remove holds its entry's
+  // lock), and two calls made in a row are decided in that order. The OS
+  // locks (`takeLock`) then cover the other workers and processes. A lock on
+  // a path also covers what is beneath it: an exclusive one conflicts with
+  // any lock on the same path, an ancestor or a descendant (removing or
+  // moving a directory with an open writable in it), a shared one only with
+  // an exclusive one there.
+  const heldLocks = new SafeMap();
+
+  function relatedPaths(a, b) {
+    return a === b || StringPrototypeStartsWith(b, a + "/") ||
+      StringPrototypeStartsWith(a, b + "/");
   }
 
-  function noop() {}
+  function holdLock(path, exclusive, what) {
+    MapPrototypeForEach(heldLocks, (state, held) => {
+      if (relatedPaths(held, path) && (exclusive || state.exclusive)) {
+        throw lockConflict(what);
+      }
+    });
+    let state = MapPrototypeGet(heldLocks, path);
+    if (state === undefined) {
+      state = { __proto__: null, count: 0, exclusive: false };
+      MapPrototypeSet(heldLocks, path, state);
+    }
+    state.count++;
+    if (exclusive) state.exclusive = true;
+    let released = false;
+    return {
+      __proto__: null,
+      release() {
+        if (released) return;
+        released = true;
+        state.count--;
+        if (exclusive) state.exclusive = false;
+        if (state.count === 0) MapPrototypeDelete(heldLocks, path);
+      },
+    };
+  }
 
   async function releaseAll(locks) {
     for (let i = 0; i < locks.length; i++) await locks[i].release();
@@ -545,38 +586,58 @@ function createOpfs(fs, env) {
 
   // --- entries -----------------------------------------------------------------
 
-  // Removes the entry at `path` (the `removeEntry()` and `remove()` steps).
-  // `expectedKind` is the handle's kind, or `null` for `removeEntry()`.
-  async function removeAt(path, expectedKind, recursive, what) {
-    const kind = await kindAt(path, what);
-    if (kind === null || (expectedKind !== null && kind !== expectedKind)) {
-      throw notFound(what);
-    }
-    if (kind === "directory" && !recursive) {
-      const entries = await guard(what, () => fs.readDir(path));
-      if (entries.length !== 0) {
-        throw new DOMException(
-          `${what}: the directory is not empty`,
-          "InvalidModificationError",
-        );
-      }
-    }
-    const locks = [];
-    await lockEntry(path, kind, what, locks);
+  // Runs `operation` while `held` (from `holdLock`) is held.
+  async function whileHeld(held, operation) {
     try {
-      await guard(
-        what,
-        () => fs.remove(path, { recursive: kind === "directory" && recursive }),
-      );
-    } catch (err) {
-      await releaseAll(locks);
-      throw err;
+      return await operation();
+    } finally {
+      held.release();
     }
-    await dropAll(locks);
+  }
+
+  // Removes the entry at `path` (the `removeEntry()` and `remove()` steps).
+  // `expectedKind` is the handle's kind, or `null` for `removeEntry()`. Its
+  // lock is entered when this is called; a lock is checked before whether a
+  // directory is empty, as the spec orders them.
+  function removeAt(path, expectedKind, recursive, what) {
+    const held = holdLock(path, true, what);
+    return whileHeld(held, async () => {
+      const kind = await kindAt(path, what);
+      if (kind === null || (expectedKind !== null && kind !== expectedKind)) {
+        throw notFound(what);
+      }
+      const locks = [];
+      await lockEntry(path, kind, what, locks);
+      try {
+        if (kind === "directory" && !recursive) {
+          const entries = await guard(what, () => fs.readDir(path));
+          if (entries.length !== 0) {
+            throw new DOMException(
+              `${what}: the directory is not empty`,
+              "InvalidModificationError",
+            );
+          }
+        }
+        await guard(
+          what,
+          () =>
+            fs.remove(path, { recursive: kind === "directory" && recursive }),
+        );
+      } catch (err) {
+        await releaseAll(locks);
+        throw err;
+      }
+      await dropAll(locks);
+    });
   }
 
   // Removing the root removes everything in it; the root stays.
-  async function clearRoot(what) {
+  function clearRoot(what) {
+    const held = holdLock(ROOT, true, what);
+    return whileHeld(held, () => clearRootLocked(what));
+  }
+
+  async function clearRootLocked(what) {
     const entries = await guard(what, () => fs.readDir(ROOT));
     const locks = [];
     await lockEntry(ROOT, "directory", what, locks);
@@ -1130,11 +1191,9 @@ function createOpfs(fs, env) {
       const what = "remove()";
       const encoded = this.#encoded;
       const kind = this.#kind;
-      await inLockOrder(() =>
-        encoded.length === 0
-          ? clearRoot(what)
-          : removeAt(pathOf(encoded), kind, options.recursive, what)
-      );
+      await (encoded.length === 0
+        ? clearRoot(what)
+        : removeAt(pathOf(encoded), kind, options.recursive, what));
     }
 
     // Chrome's `move()` (WPT FileSystemFileHandle-move): `move(name)`,
@@ -1185,7 +1244,18 @@ function createOpfs(fs, env) {
       const toEncoded = appended(destEncoded, encodedName);
       const from = pathOf(fromEncoded);
       const to = pathOf(toEncoded);
-      await inLockOrder(async () => {
+      // the entry and its destination, entered now (see holdLock); a
+      // destination beneath the entry, or above it, is covered by the
+      // entry's own
+      const heldFrom = holdLock(from, true, what);
+      let heldTo = null;
+      try {
+        if (!relatedPaths(from, to)) heldTo = holdLock(to, true, what);
+      } catch (err) {
+        heldFrom.release();
+        throw err;
+      }
+      try {
         const kind = await kindAt(from, what);
         if (kind !== this.#kind) throw notFound(what);
         if (from === to) return;
@@ -1224,7 +1294,10 @@ function createOpfs(fs, env) {
         await releaseAll(toLocks);
         this.#names = appended(destNames, name);
         this.#encoded = toEncoded;
-      });
+      } finally {
+        heldTo?.release();
+        heldFrom.release();
+      }
     }
 
     [SymbolFor("Deno.privateCustomInspect")](inspect, inspectOptions) {
@@ -1293,24 +1366,37 @@ function createOpfs(fs, env) {
       options = convertCreateWritableOptions(options, prefix, "Argument 1");
       const what = "createWritable()";
       const path = pathOf(handleEncoded(this));
-      return await inLockOrder(async () => {
+      const exclusive = options.mode === "exclusive";
+      // entered now (see holdLock); released when the stream is done
+      const held = holdLock(path, exclusive, what);
+      try {
         const kind = await kindAt(path, what);
         if (kind === null) throw notFound(what);
         if (kind !== "file") throw typeMismatch(what, "file");
-        const lock = await takeLock(path, options.mode === "exclusive", what);
+        const osLock = await takeLock(path, exclusive, what);
         let swap;
         try {
           swap = await openSwap(path, options.keepExistingData, what);
         } catch (err) {
-          await lock.release();
+          await osLock.release();
           throw err;
         }
+        const lock = {
+          __proto__: null,
+          async release() {
+            await osLock.release();
+            held.release();
+          },
+        };
         return new FileSystemWritableFileStream(
           illegalConstructorKey,
           createSink(path, lock, swap),
           options.mode,
         );
-      });
+      } catch (err) {
+        held.release();
+        throw err;
+      }
     }
   }
   webidl.configureInterface(FileSystemFileHandle);
@@ -1481,9 +1567,7 @@ function createOpfs(fs, env) {
       options = convertRemoveOptions(options, prefix, "Argument 2");
       const what = "removeEntry()";
       const encoded = appended(handleEncoded(this), encodeName(name));
-      await inLockOrder(() =>
-        removeAt(pathOf(encoded), null, options.recursive, what)
-      );
+      await removeAt(pathOf(encoded), null, options.recursive, what);
     }
 
     resolve(possibleDescendant) {
