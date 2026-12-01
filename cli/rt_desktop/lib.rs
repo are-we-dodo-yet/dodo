@@ -1040,36 +1040,6 @@ fn v8_to_laufey_value<'a>(
   }
 }
 
-/// Get the filesystem path of this dylib using `dladdr`.
-#[cfg(unix)]
-fn get_dylib_path() -> Option<PathBuf> {
-  #[repr(C)]
-  struct DlInfo {
-    dli_fname: *const std::ffi::c_char,
-    dli_fbase: *mut std::ffi::c_void,
-    dli_sname: *const std::ffi::c_char,
-    dli_saddr: *mut std::ffi::c_void,
-  }
-  unsafe extern "C" {
-    fn dladdr(
-      addr: *const std::ffi::c_void,
-      info: *mut DlInfo,
-    ) -> std::ffi::c_int;
-  }
-  // SAFETY: `dladdr` is given a valid function pointer and a stack-allocated
-  // `DlInfo`; on success we only read `dli_fname` after null-checking it.
-  unsafe {
-    let mut info: DlInfo = std::mem::zeroed();
-    let addr = get_dylib_path as *const std::ffi::c_void;
-    if dladdr(addr, &mut info) != 0 && !info.dli_fname.is_null() {
-      let c_str = std::ffi::CStr::from_ptr(info.dli_fname);
-      Some(PathBuf::from(c_str.to_string_lossy().into_owned()))
-    } else {
-      None
-    }
-  }
-}
-
 /// Manages pending updates and rollback on startup.
 ///
 /// Uses a sentinel file (`.update-ok`) to detect if the last update
@@ -1157,7 +1127,7 @@ laufey::main!(|| {
   #[allow(clippy::print_stderr, reason = "runs before logging is initialized")]
   let update_rolled_back = {
     match std::panic::catch_unwind(|| {
-      if let Some(ref dylib_path) = get_dylib_path() {
+      if let Some(ref dylib_path) = laufey::runtime_path() {
         eprintln!("[desktop] dylib path: {:?}", dylib_path);
         apply_pending_update(dylib_path)
       } else {
@@ -1775,7 +1745,7 @@ async fn run_desktop(
 
   // Desktop extension: provides Deno.desktop.* APIs + auto-update
   #[cfg(unix)]
-  let auto_update_state = get_dylib_path().map(|p| {
+  let auto_update_state = laufey::runtime_path().map(|p| {
     denort::desktop::AutoUpdateState {
       dylib_path: p,
       app_version: data.metadata.app_version.clone(),
