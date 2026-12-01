@@ -26,6 +26,7 @@
   "excludes": [
     ".cargo_home",
     ".git",
+    "auxiliary-js/opfs/vendor/*.js",
     "cli/tsc/*typescript.js",
     "cli/tsc/dts/lib.d.ts",
     "cli/tsc/dts/lib.decorators*.d.ts",
