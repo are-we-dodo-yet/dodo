@@ -57,7 +57,12 @@
 //! append); and its path (`/proc/self/fd/N` on Linux, `F_GETPATH` on macOS;
 //! other systems can't tell, so they refuse) is the requested path, its
 //! parent directory resolved. A file renamed or unlinked after the broker
-//! opened it no longer matches and is refused.
+//! opened it no longer matches and is refused, and so does a descriptor the
+//! broker opened through a symlink as the path's last component: for one,
+//! the broker answers without a descriptor (Deno then opens the path itself)
+//! or refuses. Deno then sets `O_NONBLOCK` when the custom flags ask for it
+//! and empties a regular file opened with `truncate`, so neither is left to
+//! the broker; `mode` (a created file's) is the broker's.
 //!
 //! ## Framing rules (both versions)
 //!
@@ -365,6 +370,7 @@ impl PermissionBroker {
         let fd = frame.fds.pop().unwrap();
         Ok(
           validate_fd(&fd, path, options)
+            .and_then(|()| apply_requested(&fd, path, options))
             .map(|()| BrokerOpenOutcome::File(std::fs::File::from(fd))),
         )
       }
@@ -411,10 +417,13 @@ impl PermissionBroker {
 /// `task/<tid>/`, and `map_files/*`. A path that goes *through* one of them
 /// reaches whatever directory lies behind it at the time of the open, where a
 /// link below can be swapped, so it goes to the broker too. The link itself
-/// (`/proc/self/cwd`, `/proc/self/fd/3`, `/dev/fd/3`) stays local: it is this
-/// process's own directory or descriptor, which nobody else can repoint, and
-/// a broker would open its own instead (v1 code such as `Deno.open
-/// ("/dev/fd/0")` relies on it). Plain procfs files (`status`, `maps`,
+/// stays local when it is this process's (`/proc/self/cwd`, `/proc/self/fd/3`,
+/// `/proc/<own pid>/root`, `/dev/fd/3`): its own directory or descriptor,
+/// which nobody else can repoint, and a broker would open its own instead (v1
+/// code such as `Deno.open("/dev/fd/0")` relies on it). Another process's
+/// (`/proc/<pid>/cwd`, `root`, `fd/N`) goes to the broker: that process can
+/// repoint it between the check and the open. A descriptor for it never
+/// matches its path, so the broker answers it without one (or refuses). Plain procfs files (`status`, `maps`,
 /// `cmdline`, `/proc/meminfo`, ...) stay local for the same reason. The
 /// path here is already normalized (no `.` or `..`, as is the path Deno opens
 /// itself), so its components are what the kernel walks.
@@ -448,21 +457,30 @@ fn proc_opens_locally(parts: &[&std::ffi::OsStr]) -> bool {
   fn is_id(part: &std::ffi::OsStr) -> bool {
     !part.is_empty() && part.as_encoded_bytes().iter().all(u8::is_ascii_digit)
   }
-  /// The entries of one process or thread directory.
-  fn task_dir(parts: &[&std::ffi::OsStr]) -> bool {
+  /// The entries of one process or thread directory; `own` when it is this
+  /// process's.
+  fn task_dir(parts: &[&std::ffi::OsStr], own: bool) -> bool {
     match parts {
-      [task, tid, rest @ ..] if *task == "task" && is_id(tid) => task_dir(rest),
+      [task, tid, rest @ ..] if *task == "task" && is_id(tid) => {
+        task_dir(rest, own)
+      }
       [link, _, ..] if *link == "cwd" || *link == "root" => false,
       [fd, _, _, ..] if *fd == "fd" => false,
       [map_files, _, ..] if *map_files == "map_files" => false,
+      // Another process's own links: it can repoint them (`chdir`, `dup2`)
+      // between the check and the open.
+      [link] if !own && (*link == "cwd" || *link == "root") => false,
+      [fd, _] if !own && *fd == "fd" => false,
       _ => true,
     }
   }
   match parts {
-    [process, rest @ ..]
-      if *process == "self" || *process == "thread-self" || is_id(process) =>
-    {
-      task_dir(rest)
+    [process, rest @ ..] if *process == "self" || *process == "thread-self" => {
+      task_dir(rest, true)
+    }
+    [process, rest @ ..] if is_id(process) => {
+      let own = process.to_str() == Some(current_pid().to_string().as_str());
+      task_dir(rest, own)
     }
     // `/proc` itself and system-wide entries (`meminfo`, `sys/...`, ...).
     _ => true,
@@ -551,6 +569,59 @@ fn validate_fd(
       actual.display()
     );
     return Err(refuse("it is open on another file"));
+  }
+  Ok(())
+}
+
+/// Makes a validated descriptor what the request asked for where the process
+/// can do it itself, so neither is left to the broker: `O_NONBLOCK` from the
+/// custom flags (`F_SETFL`), and an empty regular file for a truncating write
+/// (`ftruncate`). `mode` only applies to a file the broker creates and stays
+/// the broker's.
+#[cfg(unix)]
+fn apply_requested(
+  fd: &std::os::fd::OwnedFd,
+  path: &Path,
+  options: &BrokerOpenOptions,
+) -> std::io::Result<()> {
+  use std::os::fd::AsRawFd;
+
+  let raw = fd.as_raw_fd();
+  let fail = |what: &str| {
+    std::io::Error::new(
+      std::io::ErrorKind::PermissionDenied,
+      format!(
+        "The permission broker's descriptor for {} can't be {what}: {}",
+        path.display(),
+        std::io::Error::last_os_error()
+      ),
+    )
+  };
+  if options
+    .custom_flags
+    .is_some_and(|flags| flags & libc::O_NONBLOCK != 0)
+  {
+    // SAFETY: F_GETFL / F_SETFL on a descriptor we own
+    unsafe {
+      let flags = libc::fcntl(raw, libc::F_GETFL);
+      if flags < 0
+        || (flags & libc::O_NONBLOCK == 0
+          && libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0)
+      {
+        return Err(fail("made non-blocking"));
+      }
+    }
+  }
+  if options.truncate && (options.write || options.append) {
+    // SAFETY: fstat into a zeroed stat on a descriptor we own
+    let regular = unsafe {
+      let mut st: libc::stat = std::mem::zeroed();
+      libc::fstat(raw, &mut st) == 0 && st.st_mode & libc::S_IFMT == libc::S_IFREG
+    };
+    // SAFETY: ftruncate on a descriptor we own, open for writing (validated)
+    if regular && unsafe { libc::ftruncate(raw, 0) } != 0 {
+      return Err(fail("truncated"));
+    }
   }
   Ok(())
 }
@@ -954,6 +1025,8 @@ mod tests {
         PathBuf::from("/proc/thread-self/stat"),
         PathBuf::from("/proc/self/fd/1"),
         PathBuf::from(format!("/proc/{}/cmdline", std::process::id())),
+        PathBuf::from(format!("/proc/{}/cwd", std::process::id())),
+        PathBuf::from(format!("/proc/{}/fd/1", std::process::id())),
         // The magic links themselves are this process's own objects.
         PathBuf::from("/proc/self/cwd"),
         PathBuf::from("/proc/self/root"),
@@ -1037,6 +1110,12 @@ mod tests {
       ]
       .map(PathBuf::from),
     );
+    // Another process's own links: it can repoint them.
+    let other = if std::process::id() == 1 { 2 } else { 1 };
+    paths.extend(
+      ["cwd", "root", "fd/0", "task/1/cwd", "task/1/fd/0"]
+        .map(|rest| PathBuf::from(format!("/proc/{other}/{rest}"))),
+    );
     let opened = |path: &Path| {
       let outcome = broker.open(path, &read_only()).unwrap();
       assert!(
@@ -1059,6 +1138,58 @@ mod tests {
       .map(|p| p.to_str().unwrap().to_string())
       .collect();
     assert_eq!(*sent, expected);
+  }
+
+  /// `O_NONBLOCK` and `truncate` are applied to the broker's descriptor, not
+  /// left to it.
+  #[test]
+  fn v2_applies_nonblock_and_truncate_itself() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("data.txt");
+    std::fs::write(&file, "public").unwrap();
+    let broker = v2_broker(move |req| {
+      let id = req["id"].as_u64().unwrap();
+      let path = PathBuf::from(req["value"].as_str().unwrap());
+      // Neither O_TRUNC nor O_NONBLOCK.
+      let f = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .unwrap();
+      (format!(r#"{{"id":{id},"result":"allow","fd":true}}"#), vec![f])
+    });
+    let options = BrokerOpenOptions {
+      write: true,
+      truncate: true,
+      custom_flags: Some(libc::O_NONBLOCK),
+      ..Default::default()
+    };
+    let BrokerOpenOutcome::File(f) = broker.open(&file, &options).unwrap().unwrap()
+    else {
+      panic!("no descriptor");
+    };
+    // SAFETY: F_GETFL on an open descriptor
+    let flags = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETFL) };
+    assert_ne!(flags & libc::O_NONBLOCK, 0);
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 0);
+    drop(f);
+    // Without them asked for, neither happens.
+    std::fs::write(&file, "public").unwrap();
+    let options = BrokerOpenOptions {
+      write: true,
+      ..Default::default()
+    };
+    let BrokerOpenOutcome::File(f) = broker.open(&file, &options).unwrap().unwrap()
+    else {
+      panic!("no descriptor");
+    };
+    // SAFETY: F_GETFL on an open descriptor
+    let flags = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETFL) };
+    assert_eq!(flags & libc::O_NONBLOCK, 0);
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 6);
   }
 
   #[test]
