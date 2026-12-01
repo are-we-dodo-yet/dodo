@@ -1040,66 +1040,6 @@ fn v8_to_laufey_value<'a>(
   }
 }
 
-/// Promote this dylib's symbols to the global symbol scope so that
-/// native addons loaded via `dlopen` (e.g. next-swc.node) can resolve
-/// NAPI function symbols from our library.
-///
-/// By default, Laufey loads this dylib without `RTLD_GLOBAL`, so its symbols
-/// are only visible within the dylib itself. NAPI addons use
-/// `-undefined dynamic_lookup` (macOS) and expect NAPI symbols to be
-/// in the global symbol table. Re-opening ourselves with `RTLD_GLOBAL`
-/// promotes our exports to global scope.
-#[cfg(unix)]
-fn promote_dylib_symbols_to_global() {
-  #[repr(C)]
-  struct DlInfo {
-    dli_fname: *const std::ffi::c_char,
-    dli_fbase: *mut std::ffi::c_void,
-    dli_sname: *const std::ffi::c_char,
-    dli_saddr: *mut std::ffi::c_void,
-  }
-  unsafe extern "C" {
-    fn dladdr(
-      addr: *const std::ffi::c_void,
-      info: *mut DlInfo,
-    ) -> std::ffi::c_int;
-    fn dlopen(
-      path: *const std::ffi::c_char,
-      flags: std::ffi::c_int,
-    ) -> *mut std::ffi::c_void;
-  }
-  use libc::RTLD_GLOBAL;
-  use libc::RTLD_LAZY;
-  use libc::RTLD_NOLOAD;
-
-  // SAFETY:
-  // - `dladdr` reads the metadata of the function passed in; a known
-  //   function pointer in this dylib is always a valid argument.
-  // - `dlopen` with RTLD_NOLOAD doesn't load anything new — it only
-  //   bumps the refcount of an already-loaded image, then sets
-  //   RTLD_GLOBAL on its symbols. We pass the path returned by
-  //   `dladdr` (our own dylib) which is guaranteed loaded since
-  //   we're executing in it. On NULL return there's nothing for us
-  //   to clean up — the global-symbol-promotion just didn't happen
-  //   and any NAPI addon needing those symbols will fail with a
-  //   clear "symbol not found" later.
-  unsafe {
-    let mut info: DlInfo = std::mem::zeroed();
-    let addr = promote_dylib_symbols_to_global as *const std::ffi::c_void;
-    if dladdr(addr, &mut info) != 0 && !info.dli_fname.is_null() {
-      let handle =
-        dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_GLOBAL);
-      if handle.is_null() {
-        log::warn!(
-          "[desktop] dlopen(self, RTLD_NOLOAD|RTLD_GLOBAL) returned NULL; \
-           NAPI symbols will not be globally visible and native Node-API \
-           addons will fail to load"
-        );
-      }
-    }
-  }
-}
-
 /// Get the filesystem path of this dylib using `dladdr`.
 #[cfg(unix)]
 fn get_dylib_path() -> Option<PathBuf> {
@@ -1234,10 +1174,6 @@ laufey::main!(|| {
   };
   #[cfg(not(unix))]
   let update_rolled_back = false;
-
-  // Make NAPI symbols visible to native addons (e.g. next-swc).
-  #[cfg(unix)]
-  promote_dylib_symbols_to_global();
 
   // Guard against re-entry: when a framework dev server (e.g. Next.js)
   // forks child/worker processes, they re-execute this dylib. Detect
