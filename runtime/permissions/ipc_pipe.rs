@@ -257,6 +257,68 @@ impl IpcPipe {
   }
 }
 
+#[cfg(unix)]
+impl IpcPipe {
+  /// Whether bytes are waiting to be read (a peek; nothing is consumed).
+  /// A closed connection has none: the next read or write reports it.
+  pub fn has_pending_input(&self) -> io::Result<bool> {
+    use rustix::io::Errno;
+    use rustix::net::RecvFlags;
+    use rustix::net::recv;
+
+    let mut byte = [0u8; 1];
+    loop {
+      return match recv(&self.0, &mut byte, RecvFlags::PEEK | RecvFlags::DONTWAIT)
+      {
+        Ok((_, n)) => Ok(n > 0),
+        Err(Errno::INTR) => continue,
+        Err(Errno::AGAIN) => Ok(false),
+        Err(err) => Err(err.into()),
+      };
+    }
+  }
+}
+
+#[cfg(windows)]
+impl IpcPipe {
+  /// Whether bytes are waiting to be read (`PeekNamedPipe`; nothing is
+  /// consumed). A broken pipe has none: the next read or write reports it.
+  pub fn has_pending_input(&self) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Foundation::ERROR_BROKEN_PIPE;
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+    let mut available: u32 = 0;
+    // SAFETY: a valid pipe handle; no buffer, only the count is written
+    let ok = unsafe {
+      PeekNamedPipe(
+        self.0.as_raw_handle() as _,
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        &mut available,
+        std::ptr::null_mut(),
+      )
+    };
+    if ok == 0 {
+      let err = io::Error::last_os_error();
+      if err.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) {
+        return Ok(false);
+      }
+      return Err(err);
+    }
+    Ok(available > 0)
+  }
+}
+
+#[cfg(not(any(unix, windows)))]
+impl IpcPipe {
+  pub fn has_pending_input(&self) -> io::Result<bool> {
+    Ok(false)
+  }
+}
+
 #[cfg(not(unix))]
 impl IpcPipe {
   /// Reads one `\n`-terminated line (no descriptors on this platform).

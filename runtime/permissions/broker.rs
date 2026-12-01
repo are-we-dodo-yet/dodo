@@ -64,6 +64,13 @@
 //! and empties a regular file opened with `truncate`, so neither is left to
 //! the broker; `mode` (a created file's) is the broker's.
 //!
+//! A broker must not block in an open (a FIFO with no writer yet, a
+//! terminal, ...): one request is outstanding at a time, so a broker that
+//! waits holds up every other permission check, including the one that would
+//! unblock it. For such a file it answers `allow` without a descriptor (after
+//! its own `lstat`) and Deno opens the path itself, or opens it with
+//! `O_NONBLOCK`.
+//!
 //! ## Framing rules (both versions)
 //!
 //! A response line is at most [`MAX_RESPONSE_BYTES`]; it must be the only
@@ -247,6 +254,11 @@ impl PermissionBroker {
     request_line: &str,
   ) -> std::io::Result<(PermissionBrokerResponse, Frame)> {
     log::trace!("-> broker req   {}", request_line);
+    // One response per request: anything queued now was sent before this
+    // request was (a response to a request not yet made).
+    if stream.has_pending_input()? {
+      return Err(malformed("bytes sent before the request"));
+    }
     stream.write_all(request_line.as_bytes())?;
     #[cfg(unix)]
     let frame = {
@@ -257,6 +269,11 @@ impl PermissionBroker {
     let frame = Frame {
       line: stream.recv_line(MAX_RESPONSE_BYTES)?,
     };
+    // `recv_line` refuses bytes after the `\n` in the chunk it ends in; bytes
+    // already queued behind that chunk are the same error.
+    if stream.has_pending_input()? {
+      return Err(malformed("bytes after the end of the response line"));
+    }
     let response = serde_json::from_slice::<PermissionBrokerResponse>(
       trim_ascii_end(&frame.line),
     )
@@ -553,15 +570,17 @@ fn validate_fd(
   if flags & libc::O_ACCMODE != expected_mode {
     return Err(refuse("its access mode is not the requested one"));
   }
-  if options.append && flags & libc::O_APPEND == 0 {
-    return Err(refuse("it is not open for appending"));
+  // Both ways: an append descriptor for a plain write would turn every
+  // write (on Linux even a positioned one) into an append.
+  if options.append != (flags & libc::O_APPEND != 0) {
+    return Err(refuse("its append mode is not the requested one"));
   }
 
   let actual = fd_path(raw)
     .map_err(|err| refuse(&format!("its path can't be read back ({err})")))?;
   let expected = expected_fd_path(path)
     .map_err(|err| refuse(&format!("the requested path ({err})")))?;
-  if !same_path(&actual, &expected) {
+  if !same_path(&actual, &expected, raw) {
     // The broker's file name stays out of the error, which the program sees.
     log::debug!(
       "permission broker descriptor for {} is open on {}",
@@ -678,26 +697,46 @@ fn expected_fd_path(path: &Path) -> std::io::Result<PathBuf> {
   }
 }
 
+/// Whether the descriptor `raw`, which the kernel reports as open on
+/// `actual`, is the file `expected` names. A different spelling is accepted
+/// only for the same file: a case-insensitive volume (most macOS ones;
+/// `F_GETPATH` reports the name as stored) or a Unicode normalization of it,
+/// never on the strength of the names alone, since a case-sensitive volume
+/// can hold `data` and `DATA` as two files.
 #[cfg(unix)]
-fn same_path(actual: &Path, expected: &Path) -> bool {
-  if actual == expected {
-    return true;
+fn same_path(actual: &Path, expected: &Path, raw: std::os::fd::RawFd) -> bool {
+  actual == expected || same_file(raw, expected)
+}
+
+/// Whether `expected`, its last component not followed, is the file `raw` is
+/// open on (device and inode). A symlink there never is.
+#[cfg(unix)]
+#[allow(
+  clippy::disallowed_methods,
+  reason = "checks a descriptor against the real file system, which sys_traits doesn't abstract"
+)]
+#[allow(
+  clippy::unnecessary_cast,
+  reason = "st_dev is u64 on Linux but i32 on macOS"
+)]
+fn same_file(raw: std::os::fd::RawFd, expected: &Path) -> bool {
+  use std::os::unix::fs::MetadataExt;
+
+  let Ok(meta) = std::fs::symlink_metadata(expected) else {
+    return false;
+  };
+  if meta.file_type().is_symlink() {
+    return false;
   }
-  // macOS file systems are usually case-insensitive, and F_GETPATH reports
-  // the name as stored: compare the last component without case there, the
-  // directories (resolved on both sides) exactly.
-  #[cfg(target_os = "macos")]
-  {
-    if let (Some(a_parent), Some(e_parent), Some(a_name), Some(e_name)) = (
-      actual.parent(),
-      expected.parent(),
-      actual.file_name().and_then(|n| n.to_str()),
-      expected.file_name().and_then(|n| n.to_str()),
-    ) {
-      return a_parent == e_parent && a_name.eq_ignore_ascii_case(e_name);
+  // SAFETY: fstat into a zeroed stat on an open descriptor
+  let st = unsafe {
+    let mut st: libc::stat = std::mem::zeroed();
+    if libc::fstat(raw, &mut st) != 0 {
+      return false;
     }
-  }
-  false
+    st
+  };
+  st.st_dev as u64 == meta.dev() && st.st_ino as u64 == meta.ino()
 }
 
 pub fn maybe_check_with_broker(
@@ -1224,6 +1263,91 @@ mod tests {
     assert!(broker.open(&file, &read_only()).unwrap().is_err());
   }
 
+  /// An append descriptor is refused for a plain write, and a plain one for
+  /// an append.
+  #[test]
+  fn v2_refuses_the_wrong_append_mode() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("data.txt");
+    std::fs::write(&file, "public").unwrap();
+    let broker = v2_broker(move |req| {
+      let id = req["id"].as_u64().unwrap();
+      let path = PathBuf::from(req["value"].as_str().unwrap());
+      // The opposite of what was asked.
+      let f = std::fs::OpenOptions::new()
+        .write(true)
+        .append(req["open"]["append"] != true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .unwrap();
+      (format!(r#"{{"id":{id},"result":"allow","fd":true}}"#), vec![f])
+    });
+    for append in [false, true] {
+      let options = BrokerOpenOptions {
+        write: true,
+        append,
+        ..Default::default()
+      };
+      let err = broker.open(&file, &options).unwrap().unwrap_err();
+      assert!(err.to_string().contains("append mode"), "{err}");
+    }
+  }
+
+  /// A spelling other than the requested one is accepted only for the same
+  /// file: on a case-sensitive volume `DATA.txt` is another file.
+  #[test]
+  fn v2_accepts_another_spelling_only_for_the_same_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let lower = dir.path().join("data.txt");
+    std::fs::write(&lower, "public").unwrap();
+    let upper = dir.path().join("DATA.txt");
+    let case_sensitive = std::fs::write(&upper, "secret").is_ok()
+      && std::fs::read_to_string(&lower).unwrap() == "public";
+    let f = open_nofollow(&lower);
+    let raw = f.as_raw_fd();
+    assert!(same_path(&lower, &lower, raw));
+    if case_sensitive {
+      // `DATA.txt` names another file: a descriptor for it is not `data.txt`.
+      let g = open_nofollow(&upper);
+      assert!(!same_path(&upper, &lower, g.as_raw_fd()));
+      assert!(!same_path(&lower, &upper, raw));
+    } else {
+      // One file, two spellings (a case-insensitive volume).
+      assert!(same_path(&lower, &upper, raw));
+    }
+    // A symlink with the expected name is never the file it points to.
+    let link = dir.path().join("link.txt");
+    std::os::unix::fs::symlink(&lower, &link).unwrap();
+    assert!(!same_path(&lower, &link, raw));
+  }
+
+  /// A broker that doesn't block on a FIFO answers without a descriptor and
+  /// the open falls back to Deno, as the module documentation asks.
+  #[test]
+  fn v2_a_fifo_is_answered_without_a_descriptor() {
+    use std::os::unix::fs::FileTypeExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("fifo");
+    let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a valid C string
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let broker = v2_broker(move |req| {
+      let id = req["id"].as_u64().unwrap();
+      let path = PathBuf::from(req["value"].as_str().unwrap());
+      assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_fifo());
+      (format!(r#"{{"id":{id},"result":"allow"}}"#), vec![])
+    });
+    assert!(matches!(
+      broker.open(&fifo, &read_only()).unwrap(),
+      Ok(BrokerOpenOutcome::OpenItself)
+    ));
+    // The connection is still usable for the next check.
+    broker.check("read", Some("/".into())).unwrap();
+  }
+
   #[test]
   fn v2_refuses_a_directory_for_writing_and_a_socket() {
     let dir = tempfile::tempdir().unwrap();
@@ -1357,6 +1481,25 @@ mod tests {
       )
     });
     assert!(broker.check("read", None).is_err());
+
+    // The response's `\n` the last byte of a receive (4096 bytes), and a
+    // second response queued behind it: refused, not left for the next
+    // request.
+    let (broker, _rx) = fake_broker(|req| {
+      let id = req["id"].as_u64().unwrap();
+      let head = format!(r#"{{"id":{id},"result":"allow","reason":""#);
+      let tail = r#""}"#;
+      let pad = "x".repeat(4096 - 1 - head.len() - tail.len());
+      let next = id + 1;
+      (
+        format!(
+          "{head}{pad}{tail}\n{{\"id\":{next},\"result\":\"allow\"}}"
+        ),
+        vec![],
+      )
+    });
+    let err = broker.check("read", None).unwrap_err();
+    assert!(err.to_string().contains("after the end"), "{err}");
 
     // An oversized line.
     let (broker, _rx) = fake_broker(|req| {
