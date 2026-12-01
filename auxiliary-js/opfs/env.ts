@@ -18,7 +18,7 @@ export const DELTAS: readonly string[] = Object.freeze([
   "Workers: a worker's Deno.mainModule and location are its own, so a worker has no storage key of its own; give it dir or storageKey (or OPFS_DIR), else getDirectory() rejects with SecurityError.",
   "Handles can't go through postMessage or structuredClone: a shim can't extend structured clone. Each worker calls getDirectory() itself.",
   "Symlink checks are lstat-then-act over the public file APIs (no O_NOFOLLOW): a program that can write the folder can race them.",
-  "fetch, File, Blob, DOMException, streams and crypto are the globals as they were when the shim was loaded (the built-in OPFS uses the runtime's internal ones, which an app can't replace).",
+  "File, Blob, DOMException, streams and crypto are the globals as they were when the shim was loaded (the built-in OPFS uses the runtime's internal ones, which an app can't replace).",
   "primordials are captured when the shim is loaded: built-ins an app changed before that are seen changed.",
   "core.decode is TextDecoder with ignoreBOM (a leading U+FEFF is kept, as the runtime's decode keeps it).",
   "webidl's isProxy and the ArrayBuffer checks come from node:util/types.",
