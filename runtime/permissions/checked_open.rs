@@ -851,8 +851,10 @@ pub fn open_checked(
           }
           return Err(CheckedOpenError::NotCapable(path));
         }
-        if truncate {
-          // only now that the file is known to be allowed
+        // only now that the file is known to be allowed, and only a regular
+        // file: `O_TRUNC` does nothing to a FIFO or a device (the kernel
+        // ignores it there), where `ftruncate` would fail with EINVAL
+        if truncate && fstat_is_regular(fd.as_fd()) {
           // SAFETY: a valid descriptor
           if unsafe { libc::ftruncate(fd.as_raw_fd(), 0) } != 0 {
             return Err(io_err(&display)(io::Error::last_os_error()));
@@ -1033,6 +1035,18 @@ fn relative(path: &Path) -> CheckedOpenError {
 /// is read and checked by the caller instead).
 fn final_flags(opts: &CheckedOpenOptions) -> libc::c_int {
   opts.flags() | libc::O_NOFOLLOW
+}
+
+/// Whether `fd` is a regular file (`fstat`); `false` when that can't be told.
+fn fstat_is_regular(fd: BorrowedFd<'_>) -> bool {
+  let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+  // SAFETY: a valid descriptor and a buffer of the right size
+  if unsafe { libc::fstat(fd.as_raw_fd(), st.as_mut_ptr()) } != 0 {
+    return false;
+  }
+  // SAFETY: fstat succeeded, so it filled `st`
+  let st = unsafe { st.assume_init() };
+  st.st_mode & libc::S_IFMT == libc::S_IFREG
 }
 
 /// The walk's last open: the descriptor, whether this call created the
@@ -2118,6 +2132,36 @@ mod tests {
       },
     );
     assert!(res.unwrap_err().is_not_capable());
+  }
+
+  #[test]
+  fn a_truncating_open_of_a_fifo_succeeds() {
+    // `O_TRUNC` does nothing to a FIFO; the truncate after the deny check must
+    // not turn that into EINVAL (node:fs `openSync(fifo, "w")`)
+    let t = tree();
+    let fifo = t.allowed.join("dir/fifo");
+    let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a valid C string
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let scope = OpenScope::new(Some(vec![t.allowed.clone()]), vec![]).unwrap();
+    // a reader first, so the write-only open doesn't block (or fail ENXIO)
+    let _reader = open_checked(
+      &scope,
+      &fifo,
+      &CheckedOpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK),
+    )
+    .unwrap();
+    open_checked(
+      &scope,
+      &fifo,
+      &CheckedOpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .create(true),
+    )
+    .unwrap();
   }
 
   #[test]
