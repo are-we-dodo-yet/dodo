@@ -9314,8 +9314,7 @@ checksum = "eec689c0bc40ff2458a5977b6619cb718087084a18e02a131c599b62d05e1a5f"
 [[package]]
 name = "rustls-tokio-stream"
 version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "005f9f2050a7bf02b1e97b4f90b65a7ed581affb696bb7074900559e1d39c782"
+source = "git+https://github.com/nightness/rustls-tokio-stream?rev=19f25da730e0a2fb476ab9045c672a172f12edac#19f25da730e0a2fb476ab9045c672a172f12edac"
 dependencies = [
  "derive-io",
  "futures",

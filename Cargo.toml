@@ -722,3 +722,11 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.twox-hash]
 opt-level = 3
+
+# rustls-tokio-stream 0.8.1's acceptor (Deno.listenTls with an SNI resolver)
+# fails the handshake on a WouldBlock after readable(), which tokio documents as
+# possible; from tokio 1.54 it happens whenever the server accepts before the
+# ClientHello arrives. Fixed in denoland/rustls-tokio-stream#52 (issue #51).
+# Remove this once a release with the fix is out.
+[patch.crates-io]
+rustls-tokio-stream = { git = "https://github.com/nightness/rustls-tokio-stream", rev = "19f25da730e0a2fb476ab9045c672a172f12edac" }
