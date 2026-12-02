@@ -1,6 +1,6 @@
 // Copyright 2026 Brainwires. MIT OR Apache-2.0.
 
-// Downloads rtci-ffi v0.2.0 from its GitHub release into a directory and
+// Downloads rtci-ffi v0.3.0 from its GitHub release into a directory and
 // checks each file against the SHA-256 pinned in release.ts (fetch.ts).
 // Nothing downloaded is run.
 //

@@ -17,7 +17,7 @@
  * `RTCI_FFI_DIR`). Workers that load it share the process-wide engine,
  * receive transferred `RTCDataChannel`s and run `RTCRtpScriptTransform`s.
  *
- * The directory holds rtci-ffi v0.2.0's `rtci_ffi.<target>.<ext>`,
+ * The directory holds rtci-ffi v0.3.0's `rtci_ffi.<target>.<ext>`,
  * `rtci_ffi.ts` and `rust_type.ts`, each checked against the SHA-256 pinned
  * in release.ts before it is opened (tools/fetch_library.ts downloads them).
  * Run with `--unstable-ffi --allow-ffi=/abs/path/rtci-ffi/rtci_ffi.<target>.<ext>`
