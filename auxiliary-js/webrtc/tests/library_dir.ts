@@ -1,6 +1,6 @@
 // Copyright 2026 Brainwires. MIT OR Apache-2.0.
 
-// The real-library tests take rtci-ffi v0.3.0 from the directory in
+// The real-library tests take rtci-ffi v0.3.1 from the directory in
 // RTCI_FFI_DIR (tools/fetch_library.ts downloads it), read with
 // --allow-env=RTCI_FFI_DIR. The shim reads the same variable as its default
 // directory, so the tests (and their workers) call load() / install() with
