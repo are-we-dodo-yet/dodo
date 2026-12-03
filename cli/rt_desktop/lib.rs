@@ -867,9 +867,8 @@ impl denort::desktop::DesktopApi for WefDesktopApi {
   }
 
   fn close_notification(&self, notification_id: u32) {
-    if let Some(handle) =
-      self.notifications.lock().unwrap().get(&notification_id)
-    {
+    let handle = self.notifications.lock().unwrap().remove(&notification_id);
+    if let Some(handle) = handle {
       handle.close();
     }
   }
