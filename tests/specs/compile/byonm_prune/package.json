@@ -1,0 +1,10 @@
+{
+  "name": "app",
+  "type": "module",
+  "dependencies": {
+    "@denotest/cjs": "1.0.0",
+    "@denotest/local-a": "1.0.0",
+    "@denotest/unused": "1.0.0",
+    "@denotest/used": "1.0.0"
+  }
+}

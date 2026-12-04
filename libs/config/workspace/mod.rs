@@ -257,6 +257,10 @@ pub enum WorkspaceDiagnosticKind {
   )]
   MinimumDependencyAgeExcludeInvalidWildcard { entry: String },
   #[error(
+    "\"strictNpm.packages\" entry \"{entry}\" may only use a single '*' wildcard at the end, preceded by a package name prefix (e.g. \"@scope/*\")."
+  )]
+  StrictNpmPackagesInvalidWildcard { entry: String },
+  #[error(
     "Invalid version requirement '{version_req}' for catalog entry '{name}'."
   )]
   InvalidCatalogVersionReq { name: String, version_req: String },
@@ -1389,9 +1393,9 @@ impl Workspace {
             } else {
               // both "jsr:" and "npm:" are 4 bytes long
               let package_pattern = &value[4..];
-              if let Some(index) = package_pattern.find('*')
-                && (index != package_pattern.len() - 1 || index == 0)
-              {
+              if !deno_json::PackageNamePatterns::is_valid_entry(
+                package_pattern,
+              ) {
                 diagnostics.push(WorkspaceDiagnostic {
                   config_url: config.specifier.clone(),
                   kind: WorkspaceDiagnosticKind::MinimumDependencyAgeExcludeInvalidWildcard {
@@ -1400,6 +1404,20 @@ impl Workspace {
                 });
               }
             }
+          }
+        }
+      }
+      if let Some(serde_json::Value::Object(obj)) = &config.json.strict_npm
+        && let Some(serde_json::Value::Array(packages)) = obj.get("packages")
+      {
+        for value in packages.iter().filter_map(|item| item.as_str()) {
+          if !deno_json::PackageNamePatterns::is_valid_entry(value) {
+            diagnostics.push(WorkspaceDiagnostic {
+              config_url: config.specifier.clone(),
+              kind: WorkspaceDiagnosticKind::StrictNpmPackagesInvalidWildcard {
+                entry: value.to_string(),
+              },
+            });
           }
         }
       }
@@ -1796,6 +1814,17 @@ impl Workspace {
     self
       .root_deno_json()
       .and_then(|c| c.json.jsr_deps_in_node_modules)
+  }
+
+  pub fn strict_npm(
+    &self,
+  ) -> Result<deno_json::StrictNpmConfig, deno_json::StrictNpmParseError> {
+    self
+      .root_deno_json()
+      .and_then(|c| c.json.strict_npm.clone())
+      .map(deno_json::StrictNpmConfig::from_value)
+      .transpose()
+      .map(|config| config.unwrap_or_default())
   }
 
   pub fn node_modules_dir(
@@ -4964,6 +4993,25 @@ pub mod test {
         },
         WorkspaceDiagnosticKind::MinimumDependencyAgeExcludeInvalidWildcard {
           entry: "jsr:*".to_string(),
+        },
+      ],
+    );
+  }
+
+  #[test]
+  fn test_workspaces_invalid_wildcard_strict_npm_packages() {
+    run_single_json_diagnostics_test(
+      json!({
+        "strictNpm": {
+          "packages": ["chalk", "@scope/*", "@scope/*/name", "*"]
+        },
+      }),
+      vec![
+        WorkspaceDiagnosticKind::StrictNpmPackagesInvalidWildcard {
+          entry: "@scope/*/name".to_string(),
+        },
+        WorkspaceDiagnosticKind::StrictNpmPackagesInvalidWildcard {
+          entry: "*".to_string(),
         },
       ],
     );

@@ -81,6 +81,29 @@ impl DenoInNpmPackageChecker {
   }
 }
 
+impl DenoInNpmPackageChecker {
+  pub fn npm_package_name(&self, specifier: &Url) -> Option<String> {
+    let path = specifier.path();
+    let rest = match path.rfind("/node_modules/") {
+      Some(index) => &path[index + "/node_modules/".len()..],
+      None => match self {
+        DenoInNpmPackageChecker::Managed(c) => {
+          let rest = path.strip_prefix(c.root_dir_path())?;
+          rest.split_once('/')?.1
+        }
+        DenoInNpmPackageChecker::Byonm(_) => return None,
+      },
+    };
+    let mut parts = rest.split('/');
+    let first = parts.next()?;
+    if first.starts_with('@') {
+      Some(format!("{}/{}", first, parts.next()?))
+    } else {
+      Some(first.to_string())
+    }
+  }
+}
+
 impl InNpmPackageChecker for DenoInNpmPackageChecker {
   fn in_npm_package(&self, specifier: &Url) -> bool {
     if is_synthetic_module(specifier) {

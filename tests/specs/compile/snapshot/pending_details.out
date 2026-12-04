@@ -1,0 +1,2 @@
+[WILDCARD]error: Cannot create a snapshot while the event loop has pending work: pending async operations (op_fs_read_file_text_async), timers (user), dynamic imports (./never_settles.ts). [WILDLINE]
+error: Creating the startup snapshot failed (exit status: 1)

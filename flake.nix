@@ -302,6 +302,8 @@
             # Allow cargo to download crates
             SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
 
+            NIX_CC_USE_RESPONSE_FILE = "1";
+
             shellHook = ''
               # Fix invalid option errors during linking
               unset AS

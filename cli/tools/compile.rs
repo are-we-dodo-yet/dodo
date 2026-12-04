@@ -15,8 +15,10 @@ use deno_core::anyhow::anyhow;
 use deno_core::anyhow::bail;
 use deno_core::error::AnyError;
 use deno_core::futures::FutureExt;
+use deno_core::serde_json;
 use deno_graph::GraphKind;
 use deno_graph::ModuleGraph;
+use deno_lib::standalone::binary::StrippedSourcesTable;
 use deno_npm_installer::graph::NpmCachingStrategy;
 use deno_path_util::resolve_url_or_path;
 use deno_path_util::url_from_file_path;
@@ -33,8 +35,10 @@ use crate::args::Flags;
 use crate::args::TypeCheckMode;
 use crate::factory::CliFactory;
 use crate::graph_util::ModuleGraphCreator;
+use crate::standalone::binary::StartupSnapshotSegment;
 use crate::standalone::binary::WriteBinOptions;
 use crate::standalone::binary::is_standalone_binary;
+use crate::standalone::binary::snapshot_vfs_root;
 use crate::util::file_watcher;
 use crate::util::file_watcher::WatcherCommunicator;
 use crate::util::temp::create_temp_node_modules_dir;
@@ -72,6 +76,9 @@ async fn compile_inner(
   mut compile_flags: CompileFlags,
   watcher_communicator: Option<Arc<WatcherCommunicator>>,
 ) -> Result<(), AnyError> {
+  if compile_flags.snapshot {
+    validate_snapshot_flags(&compile_flags)?;
+  }
   // Framework detection: when the source is a directory, detect the
   // framework and generate an entrypoint automatically.
   let source_dir = if compile_flags.source_file == "." {
@@ -732,52 +739,131 @@ pub async fn compile_binary(
   ));
   let temp_path = output_path.with_file_name(temp_filename);
 
-  let file = std::fs::File::create(&temp_path).with_context(|| {
-    format!("Opening temporary file '{}'", temp_path.display())
-  })?;
-
-  let write_result = binary_writer
-    .write_bin(WriteBinOptions {
-      writer: file,
-      display_output_filename: &output_path
-        .file_name()
-        .unwrap()
-        .to_string_lossy(),
-      graph: &graph,
-      entrypoint,
-      include_paths: &roots.include_paths,
-      exclude_paths: effective_exclude
-        .iter()
-        .map(|p| cli_options.initial_cwd().join(p))
-        .chain(std::iter::once(
-          cli_options.initial_cwd().join(&output_path),
-        ))
-        .chain(std::iter::once(cli_options.initial_cwd().join(&temp_path)))
-        .collect(),
-      compile_flags: &compile_flags,
-    })
-    .await
-    .with_context(|| {
-      format!(
-        "Writing deno compile executable to temporary file '{}'",
-        temp_path.display()
-      )
-    });
-
-  // set it as executable
-  #[cfg(unix)]
-  let write_result = write_result.and_then(|_| {
-    use std::os::unix::fs::PermissionsExt;
-    let perms = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(&temp_path, perms).with_context(|| {
-      format!(
-        "Setting permissions on temporary file '{}'",
-        temp_path.display()
-      )
-    })
+  let display_output_filename = output_path
+    .file_name()
+    .unwrap()
+    .to_string_lossy()
+    .into_owned();
+  let source_maps_dir = cli_options.initial_cwd().join(if is_desktop {
+    output_path.with_extension("sourcemaps")
+  } else {
+    let mut dir = output_path.as_os_str().to_owned();
+    dir.push(".sourcemaps");
+    PathBuf::from(dir)
   });
+  let exclude_paths = effective_exclude
+    .iter()
+    .map(|p| cli_options.initial_cwd().join(p))
+    .chain(std::iter::once(source_maps_dir.clone()))
+    .chain(std::iter::once(
+      cli_options.initial_cwd().join(&output_path),
+    ))
+    .chain(std::iter::once(cli_options.initial_cwd().join(&temp_path)))
+    .collect::<Vec<_>>();
+  let no_stripped_modules = HashSet::new();
 
-  let write_result = write_result.and_then(|_| {
+  let write_result: Result<(), AnyError> = async {
+    let file = std::fs::File::create(&temp_path).with_context(|| {
+      format!("Opening temporary file '{}'", temp_path.display())
+    })?;
+    let written = binary_writer
+      .write_bin(WriteBinOptions {
+        writer: file,
+        display_output_filename: &display_output_filename,
+        graph: &graph,
+        entrypoint,
+        include_paths: &roots.include_paths,
+        exclude_paths: exclude_paths.clone(),
+        compile_flags: &compile_flags,
+        startup_snapshot: None,
+        strip_modules: &no_stripped_modules,
+        log_summary: !compile_flags.snapshot,
+      })
+      .await
+      .with_context(|| {
+        format!(
+          "Writing deno compile executable to temporary file '{}'",
+          temp_path.display()
+        )
+      })?;
+    set_executable(&temp_path)?;
+
+    if compile_flags.snapshot {
+      let built = build_startup_snapshot(&temp_path, is_desktop)?;
+      let mut stripped_artifacts = Vec::new();
+      let stripped_modules = match &built.stripped_sources {
+        Some(table) => {
+          let vfs_root = snapshot_vfs_root(&display_output_filename);
+          let kept = include_reachable_modules(&graph, &roots.include);
+          stripped_artifacts = stripped_compile_modules(
+            table,
+            written.root_dir_url.as_ref(),
+            &vfs_root,
+          )?
+          .into_iter()
+          .filter(|(compile, _)| !kept.contains(compile))
+          .collect();
+          if !table.skipped.is_empty() {
+            let mut listed = table
+              .skipped
+              .iter()
+              .take(10)
+              .map(|s| format!("  {s}"))
+              .collect::<Vec<_>>();
+            if table.skipped.len() > 10 {
+              listed.push(format!("  ... and {} more", table.skipped.len() - 10));
+            }
+            log::warn!(
+              "{} the source of {} module(s) was kept because they are npm, CommonJS or non-ASCII modules:\n{}",
+              colors::yellow("Warning"),
+              table.skipped.len(),
+              listed.join("\n")
+            );
+          }
+          stripped_artifacts
+            .iter()
+            .map(|(compile, _)| compile.clone())
+            .collect()
+        }
+        None => HashSet::new(),
+      };
+      let file = std::fs::File::create(&temp_path).with_context(|| {
+        format!("Opening temporary file '{}'", temp_path.display())
+      })?;
+      binary_writer
+        .write_bin(WriteBinOptions {
+          writer: file,
+          display_output_filename: &display_output_filename,
+          graph: &graph,
+          entrypoint,
+          include_paths: &roots.include_paths,
+          exclude_paths,
+          compile_flags: &compile_flags,
+          startup_snapshot: Some(StartupSnapshotSegment {
+            snapshot: &built.snapshot,
+            stripped_sources: built.stripped_sources.as_ref(),
+          }),
+          strip_modules: &stripped_modules,
+          log_summary: true,
+        })
+        .await
+        .with_context(|| {
+          format!(
+            "Writing startup snapshot to temporary file '{}'",
+            temp_path.display()
+          )
+        })?;
+      set_executable(&temp_path)?;
+      if built.stripped_sources.is_some() {
+        write_stripped_source_maps(
+          &binary_writer,
+          &graph,
+          &stripped_artifacts,
+          &source_maps_dir,
+        )?;
+      }
+    }
+
     std::fs::rename(&temp_path, &output_path).with_context(|| {
       format!(
         "Renaming temporary file '{}' to '{}'",
@@ -785,7 +871,8 @@ pub async fn compile_binary(
         output_path.display()
       )
     })
-  });
+  }
+  .await;
 
   if let Err(err) = write_result {
     // errored, so attempt to remove the temporary file
@@ -794,6 +881,277 @@ pub async fn compile_binary(
   }
 
   Ok(output_path)
+}
+
+pub fn validate_snapshot_flags(
+  compile_flags: &CompileFlags,
+) -> Result<(), AnyError> {
+  let target = crate::args::resolve_compile_target(compile_flags);
+  if target != env!("TARGET") {
+    bail!(
+      "--snapshot is only supported when compiling for the host target ({}), got {}",
+      env!("TARGET"),
+      target
+    );
+  }
+  if compile_flags.self_extracting {
+    bail!("--snapshot cannot be combined with --self-extracting");
+  }
+  if compile_flags.eszip {
+    bail!("--snapshot cannot be combined with eszip output");
+  }
+  if compile_flags.engine != crate::args::JavaScriptEngine::V8 {
+    bail!("--snapshot is only supported with the V8 engine");
+  }
+  Ok(())
+}
+
+struct BuiltStartupSnapshot {
+  snapshot: Vec<u8>,
+  stripped_sources: Option<StrippedSourcesTable>,
+}
+
+fn build_startup_snapshot(
+  binary_path: &Path,
+  is_desktop: bool,
+) -> Result<BuiltStartupSnapshot, AnyError> {
+  let binary_path = &std::path::absolute(binary_path)?;
+  let mut snapshot_path = binary_path.as_os_str().to_owned();
+  snapshot_path.push(".snapshot");
+  let snapshot_path = PathBuf::from(snapshot_path);
+  let mut table_path = snapshot_path.as_os_str().to_owned();
+  table_path.push(".stripped");
+  let table_path = PathBuf::from(table_path);
+  log::info!("{} startup snapshot", colors::green("Creating"));
+  let mut command = if is_desktop {
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command.env(
+      deno_lib::standalone::binary::DESKTOP_SNAPSHOT_RUNTIME_ENV_VAR,
+      binary_path,
+    );
+    command
+  } else {
+    std::process::Command::new(binary_path)
+  };
+  let status = command
+    .env(
+      deno_lib::standalone::binary::STARTUP_SNAPSHOT_OUT_ENV_VAR,
+      &snapshot_path,
+    )
+    .status()
+    .with_context(|| {
+      format!(
+        "Running '{}' to create the startup snapshot",
+        binary_path.display()
+      )
+    });
+  let result = status.and_then(|status| {
+    if !status.success() {
+      bail!("Creating the startup snapshot failed ({status})");
+    }
+    let snapshot = std::fs::read(&snapshot_path).with_context(|| {
+      format!("Reading startup snapshot '{}'", snapshot_path.display())
+    })?;
+    let stripped_sources = match std::fs::read(&table_path) {
+      Ok(bytes) => Some(serde_json::from_slice(&bytes)?),
+      Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+      Err(err) => return Err(err.into()),
+    };
+    Ok(BuiltStartupSnapshot {
+      snapshot,
+      stripped_sources,
+    })
+  });
+  let _ = std::fs::remove_file(&snapshot_path);
+  let _ = std::fs::remove_file(&table_path);
+  result
+}
+
+fn include_reachable_modules(
+  graph: &ModuleGraph,
+  include: &[ModuleSpecifier],
+) -> HashSet<ModuleSpecifier> {
+  graph
+    .walk(
+      include.iter(),
+      deno_graph::WalkOptions {
+        check_js: deno_graph::CheckJsOption::False,
+        follow_dynamic: true,
+        kind: GraphKind::CodeOnly,
+        prefer_fast_check_graph: false,
+      },
+    )
+    .filter_map(|(_, entry)| match entry {
+      deno_graph::ModuleEntryRef::Module(module) => {
+        Some(module.specifier().clone())
+      }
+      _ => None,
+    })
+    .collect()
+}
+
+fn stripped_compile_modules(
+  table: &StrippedSourcesTable,
+  root_dir_url: Option<&ModuleSpecifier>,
+  vfs_root: &str,
+) -> Result<Vec<(ModuleSpecifier, String)>, AnyError> {
+  let vfs_root_url =
+    deno_path_util::url_from_directory_path(Path::new(vfs_root))?;
+  let mut modules = Vec::with_capacity(table.entries.len());
+  for entry in &table.entries {
+    let runtime = ModuleSpecifier::parse(&entry.specifier)?;
+    let relative = runtime
+      .as_str()
+      .strip_prefix(vfs_root_url.as_str())
+      .map(|relative| relative.to_string());
+    let compile = match (&relative, root_dir_url) {
+      (Some(relative), Some(root_dir_url)) => root_dir_url.join(relative)?,
+      _ => runtime.clone(),
+    };
+    let artifact_path = match relative {
+      Some(relative) => relative,
+      None => format!(
+        "{}/{}{}",
+        runtime.scheme(),
+        runtime.host_str().unwrap_or_default(),
+        runtime.path()
+      ),
+    };
+    modules.push((compile, artifact_path));
+  }
+  Ok(modules)
+}
+
+fn write_stripped_source_maps(
+  binary_writer: &crate::standalone::binary::DenoCompileBinaryWriter<'_>,
+  graph: &ModuleGraph,
+  modules: &[(ModuleSpecifier, String)],
+  dir: &Path,
+) -> Result<(), AnyError> {
+  if dir.exists() {
+    std::fs::remove_dir_all(dir)
+      .with_context(|| format!("Removing '{}'", dir.display()))?;
+  }
+  for (specifier, artifact_path) in modules {
+    let Some(artifact) =
+      binary_writer.stripped_module_artifact(graph, specifier)?
+    else {
+      continue;
+    };
+    let code_path = dir.join(artifact_path);
+    if let Some(parent) = code_path.parent() {
+      std::fs::create_dir_all(parent)?;
+    }
+    let source_name = code_path.file_name().unwrap().to_string_lossy();
+    let source_map = single_line_source_map(
+      &artifact.code,
+      artifact.source_map.as_deref(),
+      &source_name,
+    )?;
+    let mut code = artifact.code.replace(['\n', '\r'], " ");
+    let mut map_path = code_path.as_os_str().to_owned();
+    map_path.push(".map");
+    let map_path = PathBuf::from(map_path);
+    std::fs::write(&map_path, source_map)?;
+    code.push_str(&format!(
+      "\n//# sourceMappingURL={}\n",
+      map_path.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::write(&code_path, code)?;
+  }
+  log::info!(
+    "{} source maps for {} stripped module(s) to {}",
+    colors::green("Wrote"),
+    modules.len(),
+    dir.display()
+  );
+  Ok(())
+}
+
+fn single_line_source_map(
+  code: &str,
+  source_map: Option<&str>,
+  source_name: &str,
+) -> Result<Vec<u8>, AnyError> {
+  use deno_core::sourcemap::SourceMap;
+  use deno_core::sourcemap::SourceMapBuilder;
+
+  let line_starts = std::iter::once(0u32)
+    .chain(code.match_indices('\n').map(|(i, _)| i as u32 + 1))
+    .collect::<Vec<_>>();
+  let mut builder = SourceMapBuilder::new(None);
+  match source_map {
+    Some(source_map) => {
+      let map = SourceMap::from_slice(source_map.as_bytes())?;
+      for (id, source) in map.sources().enumerate() {
+        let source_id = builder.add_source(source);
+        builder
+          .set_source_contents(source_id, map.get_source_contents(id as u32));
+      }
+      for token in map.tokens() {
+        let Some(line_start) = line_starts.get(token.get_dst_line() as usize)
+        else {
+          continue;
+        };
+        let source = token.get_source().map(|s| builder.add_source(s));
+        let name = token.get_name().map(|n| builder.add_name(n));
+        builder.add_raw(
+          0,
+          line_start + token.get_dst_col(),
+          token.get_src_line(),
+          token.get_src_col(),
+          source,
+          name,
+          false,
+        );
+      }
+    }
+    None => {
+      let source = builder.add_source(source_name);
+      builder.set_source_contents(source, Some(code));
+      let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+      for (line, &line_start) in line_starts.iter().enumerate() {
+        let line_end = line_starts
+          .get(line + 1)
+          .map(|next| *next as usize)
+          .unwrap_or(code.len());
+        let mut previous = ' ';
+        for (column, c) in code[line_start as usize..line_end].char_indices() {
+          if !c.is_whitespace()
+            && (previous.is_whitespace() || !is_word(c) || !is_word(previous))
+          {
+            builder.add_raw(
+              0,
+              line_start + column as u32,
+              line as u32,
+              column as u32,
+              Some(source),
+              None,
+              false,
+            );
+          }
+          previous = c;
+        }
+      }
+    }
+  }
+  let mut out = Vec::new();
+  builder.into_sourcemap().to_writer(&mut out)?;
+  Ok(out)
+}
+
+fn set_executable(path: &Path) -> Result<(), AnyError> {
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    let perms = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(path, perms).with_context(|| {
+      format!("Setting permissions on temporary file '{}'", path.display())
+    })?;
+  }
+  #[cfg(not(unix))]
+  let _ = path;
+  Ok(())
 }
 
 /// Convert a PNG image to macOS .icns format using `sips` and `iconutil`.
@@ -1411,6 +1769,8 @@ mod test {
         minify: false,
         exclude_unused_npm: false,
         engine: Default::default(),
+        snapshot: false,
+        strip_sources: false,
       },
       &initial_cwd,
     );
@@ -1442,6 +1802,8 @@ mod test {
         minify: false,
         exclude_unused_npm: false,
         engine: Default::default(),
+        snapshot: false,
+        strip_sources: false,
       },
       &resolve_cwd(None).unwrap(),
       false,
@@ -1480,6 +1842,8 @@ mod test {
         minify: false,
         exclude_unused_npm: false,
         engine: Default::default(),
+        snapshot: false,
+        strip_sources: false,
       },
       &resolve_cwd(None).unwrap(),
       false,

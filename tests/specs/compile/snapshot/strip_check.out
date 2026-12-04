@@ -1,0 +1,3 @@
+marker in binary: false
+artifacts: strip_main.ts strip_main.ts.map strip_util.ts strip_util.ts.map
+original: strip_util.ts:13 throw new Error(`failed: ${reason}`);

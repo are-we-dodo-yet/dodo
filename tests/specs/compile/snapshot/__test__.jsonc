@@ -1,0 +1,167 @@
+{
+  "tempDir": true,
+  "tests": {
+    "main_export": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app main.ts",
+        "output": "main_compile.out"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": "a b",
+        "output": "main_run.out"
+      }]
+    },
+    "default_fetch": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app default_fetch.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "default_fetch_run.out"
+      }]
+    },
+    "fork_other_module": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --include fork_child.js --output app fork_main.js",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "parent got: pong\n"
+      }]
+    },
+    "strip_sources": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --strip-sources --include strip_late.ts --output app strip_main.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "strip_run.out"
+      }, {
+        "if": "unix",
+        "args": "run -A strip_check.ts",
+        "output": "strip_check.out"
+      }]
+    },
+    "strip_sources_worker": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --strip-sources --include strip_worker.js --output app strip_worker_main.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "strip_worker_run.out"
+      }, {
+        "if": "unix",
+        "args": "run -A strip_worker_check.ts",
+        "output": "strip_worker_check.out"
+      }]
+    },
+    "strip_requires_snapshot": {
+      "args": "compile -A --strip-sources --output app main.ts",
+      "output": "[WILDCARD]--snapshot[WILDCARD]",
+      "exitCode": 1
+    },
+    "no_main": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app no_main.ts",
+      "output": "no_main.out",
+      "exitCode": 1
+    },
+    "pending_work": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app pending_work.ts",
+      "output": "pending_work.out",
+      "exitCode": 1
+    },
+    "native_object": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app native_object.ts",
+      "output": "native_object.out",
+      "exitCode": 1
+    },
+    "intl_object": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app intl_object.ts",
+      "output": "intl_object.out",
+      "exitCode": 1
+    },
+    "top_level_throw": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app top_level_throw.ts",
+      "output": "top_level_throw.out",
+      "exitCode": 1
+    },
+    "pending_details": {
+      "if": "unix",
+      "args": "compile -A --snapshot --output app pending_details.ts",
+      "output": "pending_details.out",
+      "exitCode": 1
+    },
+    "snapshot_hooks": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app snapshot_hooks.ts",
+        "output": "[WILDCARD]building true true[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "[\"serialized\",\"deserialized\",\"node 1\"] false false\n"
+      }]
+    },
+    "wasm_esm": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app wasm_esm.js",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "5 65536 7\n"
+      }]
+    },
+    "wasm_shim": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --include add.wasm --output app wasm_shim.js",
+        "output": "[WILDCARD]exports memory:memory,add:function,__wbindgen_start:function[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "5 9 7 function\n"
+      }]
+    },
+    "crypto_capture": {
+      "steps": [{
+        "if": "unix",
+        "args": "compile -A --snapshot --output app crypto_capture.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "commandName": "./app",
+        "args": [],
+        "output": "45 4 string true\n"
+      }]
+    },
+    "cross_target": {
+      "args": "compile -A --snapshot --target x86_64-pc-windows-msvc --output app main.ts",
+      "output": "cross_target.out",
+      "exitCode": 1
+    }
+  }
+}

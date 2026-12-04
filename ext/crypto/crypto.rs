@@ -173,6 +173,13 @@ impl Crypto {
     crate::make_key::register_symbols(scope, webidl_brand, k_key_object)
   }
 
+  #[fast]
+  #[rename("unregisterSymbols")]
+  #[static_method]
+  fn unregister_symbols() {
+    crate::make_key::clear_symbols();
+  }
+
   #[rename("randomUUID")]
   #[required(0)]
   fn random_uuid<'s>(

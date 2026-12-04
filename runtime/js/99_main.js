@@ -22,6 +22,7 @@ import {
   op_proto_set_attempted,
   op_set_format_exception_callback,
   op_snapshot_options,
+  op_wasm_snapshot_parse,
   op_worker_close,
   op_worker_get_type,
   op_worker_maybe_wait_for_debugger,
@@ -32,9 +33,13 @@ import {
   op_worker_sync_fetch,
 } from "ext:core/ops";
 const {
+  ArrayBufferIsView,
+  ArrayBufferPrototype,
   ArrayPrototypeFilter,
   ArrayPrototypeIncludes,
   ArrayPrototypeMap,
+  ArrayPrototypePush,
+  ArrayPrototypeSplice,
   Error,
   ErrorPrototype,
   FunctionPrototypeBind,
@@ -51,15 +56,23 @@ const {
   ObjectSetPrototypeOf,
   Promise,
   PromisePrototypeThen,
+  PromiseReject,
   PromiseResolve,
+  Proxy,
   queueMicrotask,
   ReflectApply,
+  ReflectConstruct,
   ReflectOwnKeys,
+  SafeWeakMap,
+  SafeWeakRef,
+  SharedArrayBufferPrototype,
   StringPrototypePadEnd,
   Symbol,
   SymbolDispose,
   SymbolIterator,
   TypeError,
+  TypedArrayPrototypeSlice,
+  Uint8Array,
   Uint8ArrayPrototype,
   uncurryThis,
 } = primordials;
@@ -125,6 +138,7 @@ import {
 import {
   mainRuntimeGlobalProperties,
   memoizeLazy,
+  resetMemoizedLazy,
 } from "ext:runtime/98_global_scope_window.js";
 import {
   workerRuntimeGlobalProperties,
@@ -860,6 +874,28 @@ const executionModes = {
 let protoSetRecorded = false;
 let protoGetRecorded = false;
 
+let mainServeOptions = null;
+
+function resolveMainServeOptions(runtimeOptions) {
+  const {
+    8: mode,
+    9: servePort,
+    10: serveHost,
+    11: serveIsMain,
+    12: serveWorkerCountOrIndex,
+    16: autoServe,
+  } = runtimeOptions;
+  return {
+    __proto__: null,
+    mode,
+    servePort,
+    serveHost,
+    autoServe,
+    serveIsMain: autoServe ? true : serveIsMain,
+    serveWorkerCountOrIndex: autoServe ? 0 : serveWorkerCountOrIndex,
+  };
+}
+
 // By default Deno disables the `Object.prototype.__proto__` accessor for
 // security reasons (it enables prototype pollution), see
 // https://tc39.es/ecma262/#sec-get-object.prototype.__proto__
@@ -948,10 +984,6 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
       6: argv0,
       7: nodeDebug,
       8: mode,
-      9: servePort,
-      10: serveHost,
-      11: serveIsMain,
-      12: serveWorkerCountOrIndex,
       13: otelConfig,
       15: standalone,
       16: autoServe,
@@ -962,12 +994,11 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
 
     denoNs.build.standalone = standalone;
 
-    let serveIsMain_ = serveIsMain;
-    let serveWorkerCountOrIndex_ = serveWorkerCountOrIndex;
-    if (autoServe) {
-      serveIsMain_ = true;
-      serveWorkerCountOrIndex_ = 0;
-    }
+    mainServeOptions = resolveMainServeOptions(runtimeOptions);
+    const {
+      serveIsMain: serveIsMain_,
+      serveWorkerCountOrIndex: serveWorkerCountOrIndex_,
+    } = mainServeOptions;
 
     if (mode === executionModes.serve || autoServe) {
       const hasMultipleThreads = serveIsMain_
@@ -989,6 +1020,14 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
     if (mode === executionModes.run || mode === executionModes.serve) {
       let serve = undefined;
       core.addMainModuleHandler((main) => {
+        const {
+          mode,
+          servePort,
+          serveHost,
+          autoServe,
+          serveIsMain: serveIsMain_,
+          serveWorkerCountOrIndex: serveWorkerCountOrIndex_,
+        } = mainServeOptions;
         if (ObjectHasOwn(main, "default")) {
           const dflt = main.default;
           // `registerDeclarativeServer` returns immediately unless the default
@@ -1197,6 +1236,386 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
   }
 }
 
+function refreshMainRuntime(runtimeOptions) {
+  const {
+    6: argv0,
+    7: nodeDebug,
+    17: nodeClusterUniqueId,
+    18: nodeClusterSchedPolicy,
+  } = runtimeOptions;
+  mainServeOptions = resolveMainServeOptions(runtimeOptions);
+  resetMemoizedLazy();
+  performance.setTimeOrigin();
+  const runtimeArgs = {
+    argv0,
+    nodeDebug,
+    nodeClusterUniqueId,
+    nodeClusterSchedPolicy,
+    denoArgs: Deno.args,
+    get execPath() {
+      return Deno.execPath();
+    },
+    get pid() {
+      return Deno.pid;
+    },
+    get ppid() {
+      return Deno.ppid;
+    },
+  };
+  const nodeBootstrapArgs = internals.__nodeBootstrapArgs;
+  if (nodeBootstrapArgs) {
+    nodeBootstrapArgs.argv0 = argv0;
+    nodeBootstrapArgs.nodeDebug = nodeDebug;
+    nodeBootstrapArgs.nodeClusterUniqueId = nodeClusterUniqueId;
+    nodeBootstrapArgs.nodeClusterSchedPolicy = nodeClusterSchedPolicy;
+    nodeBootstrapArgs.denoArgs = runtimeArgs.denoArgs;
+  }
+  core.runSnapshotRestoreHooks(runtimeArgs);
+}
+
+const intlConstructorNames = [
+  "Collator",
+  "DateTimeFormat",
+  "DisplayNames",
+  "DurationFormat",
+  "ListFormat",
+  "Locale",
+  "NumberFormat",
+  "PluralRules",
+  "RelativeTimeFormat",
+  "Segmenter",
+];
+let snapshotBuildIntl = null;
+let snapshotBuildWebAssembly = false;
+
+function copyWasmBytes(source) {
+  if (ArrayBufferIsView(source)) {
+    return TypedArrayPrototypeSlice(
+      new Uint8Array(source.buffer, source.byteOffset, source.byteLength),
+    );
+  }
+  if (
+    ObjectPrototypeIsPrototypeOf(ArrayBufferPrototype, source) ||
+    ObjectPrototypeIsPrototypeOf(SharedArrayBufferPrototype, source)
+  ) {
+    return TypedArrayPrototypeSlice(new Uint8Array(source));
+  }
+  throw new TypeError("WebAssembly source must be a BufferSource");
+}
+
+function installSnapshotBuildWebAssembly() {
+  if (globalThis.WebAssembly !== undefined) {
+    return;
+  }
+  const restores = [];
+  let restoreRegistered = false;
+  const unavailable = (what) =>
+    new TypeError(
+      `WebAssembly.${what} is not available while building a startup snapshot; use it from main() or an import.meta.snapshot.onDeserialize() callback`,
+    );
+  const notInstantiated = (name) =>
+    new TypeError(
+      `WebAssembly export "${name}" was used while building the startup snapshot; the instance is created after the snapshot is restored, use it from main() or an import.meta.snapshot.onDeserialize() callback`,
+    );
+  const unavailableClass = (what) =>
+    class {
+      constructor() {
+        throw unavailable(what);
+      }
+    };
+
+  function deferRestore(restore) {
+    ArrayPrototypePush(restores, restore);
+    if (restoreRegistered) {
+      return;
+    }
+    restoreRegistered = true;
+    core.snapshotMeta.onDeserialize(async () => {
+      const pending = ArrayPrototypeSplice(restores, 0);
+      for (let i = 0; i < pending.length; i++) {
+        await pending[i]();
+      }
+    });
+  }
+
+  class CompileError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "CompileError";
+    }
+  }
+  class LinkError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "LinkError";
+    }
+  }
+  class RuntimeError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "RuntimeError";
+    }
+  }
+
+  const modules = new SafeWeakMap();
+
+  function parseWasm(bytes) {
+    try {
+      return op_wasm_snapshot_parse(bytes);
+    } catch (error) {
+      throw new CompileError(error.message);
+    }
+  }
+
+  function moduleRecord(module) {
+    const record = modules.get(module);
+    if (record === undefined) {
+      throw new TypeError("Argument 0 must be a WebAssembly.Module");
+    }
+    return record;
+  }
+
+  class Module {
+    constructor(source) {
+      const bytes = copyWasmBytes(source);
+      modules.set(this, { bytes, info: parseWasm(bytes) });
+    }
+
+    static exports(module) {
+      return ArrayPrototypeMap(
+        moduleRecord(module).info.exports,
+        ({ name, kind }) => ({ name, kind }),
+      );
+    }
+
+    static imports(module) {
+      return ArrayPrototypeMap(
+        moduleRecord(module).info.imports,
+        ({ module, name, kind }) => ({ module, name, kind }),
+      );
+    }
+
+    static customSections() {
+      throw unavailable("Module.customSections()");
+    }
+  }
+
+  class Instance {
+    constructor(module, importObject) {
+      const { bytes, info } = moduleRecord(module);
+      const exports = { __proto__: null };
+      let real;
+      let pendingStarts = 0;
+      for (let i = 0; i < info.exports.length; i++) {
+        const { name, kind } = info.exports[i];
+        if (kind === "function") {
+          ObjectDefineProperty(exports, name, {
+            __proto__: null,
+            configurable: true,
+            enumerable: true,
+            writable: true,
+            value: (...args) => {
+              if (real === undefined) {
+                if (name === "__wbindgen_start") {
+                  pendingStarts++;
+                  return;
+                }
+                throw notInstantiated(name);
+              }
+              return ReflectApply(real.exports[name], undefined, args);
+            },
+          });
+        } else {
+          ObjectDefineProperty(exports, name, {
+            __proto__: null,
+            configurable: true,
+            enumerable: true,
+            get() {
+              if (real === undefined) {
+                throw notInstantiated(name);
+              }
+              return real.exports[name];
+            },
+          });
+        }
+      }
+      this.exports = exports;
+      deferRestore(async () => {
+        ({ instance: real } = await globalThis.WebAssembly.instantiate(
+          bytes,
+          importObject,
+        ));
+        for (let i = 0; i < info.exports.length; i++) {
+          const { name } = info.exports[i];
+          ObjectDefineProperty(exports, name, {
+            __proto__: null,
+            configurable: false,
+            enumerable: true,
+            writable: false,
+            value: real.exports[name],
+          });
+        }
+        ObjectFreeze(exports);
+        for (; pendingStarts > 0; pendingStarts--) {
+          real.exports.__wbindgen_start();
+        }
+      });
+    }
+  }
+
+  function deferInstantiate(bytes, importObject, withModule) {
+    return new Promise((resolve, reject) => {
+      deferRestore(async () => {
+        try {
+          const result = await globalThis.WebAssembly.instantiate(
+            bytes,
+            importObject,
+          );
+          resolve(withModule ? result : result.instance);
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+  }
+
+  const snapshotWebAssembly = {
+    Module,
+    Instance,
+    CompileError,
+    LinkError,
+    RuntimeError,
+    Memory: unavailableClass("Memory"),
+    Table: unavailableClass("Table"),
+    Global: unavailableClass("Global"),
+    Tag: unavailableClass("Tag"),
+    Exception: unavailableClass("Exception"),
+    validate(source) {
+      try {
+        op_wasm_snapshot_parse(copyWasmBytes(source));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    compile(source) {
+      try {
+        return PromiseResolve(new Module(source));
+      } catch (error) {
+        return PromiseReject(error);
+      }
+    },
+    instantiate(source, importObject) {
+      const record = modules.get(source);
+      if (record !== undefined) {
+        return deferInstantiate(record.bytes, importObject, false);
+      }
+      let bytes;
+      try {
+        bytes = copyWasmBytes(source);
+        parseWasm(bytes);
+      } catch (error) {
+        return PromiseReject(error);
+      }
+      return deferInstantiate(bytes, importObject, true);
+    },
+    compileStreaming(source) {
+      return PromisePrototypeThen(
+        PromiseResolve(source),
+        (response) =>
+          PromisePrototypeThen(
+            response.arrayBuffer(),
+            (buffer) => new Module(buffer),
+          ),
+      );
+    },
+    instantiateStreaming(source, importObject) {
+      return PromisePrototypeThen(
+        PromiseResolve(source),
+        (response) =>
+          PromisePrototypeThen(
+            response.arrayBuffer(),
+            (buffer) => snapshotWebAssembly.instantiate(buffer, importObject),
+          ),
+      );
+    },
+  };
+  ObjectDefineProperty(globalThis, "WebAssembly", {
+    __proto__: null,
+    configurable: true,
+    enumerable: false,
+    writable: true,
+    value: snapshotWebAssembly,
+  });
+  snapshotBuildWebAssembly = true;
+}
+let snapshotBuildStackTraceLimit = false;
+
+function startMainRuntimeSnapshotBuild() {
+  core.startSnapshotBuild();
+  installSnapshotBuildWebAssembly();
+  const originals = [];
+  const live = [];
+  for (let i = 0; i < intlConstructorNames.length; i++) {
+    const name = intlConstructorNames[i];
+    const original = Intl[name];
+    if (original === undefined) {
+      continue;
+    }
+    const track = (obj) => {
+      ArrayPrototypePush(live, { name, ref: new SafeWeakRef(obj) });
+      return obj;
+    };
+    Intl[name] = new Proxy(original, {
+      __proto__: null,
+      construct(target, args, newTarget) {
+        return track(ReflectConstruct(target, args, newTarget));
+      },
+      apply(target, thisArg, args) {
+        return track(ReflectApply(target, thisArg, args));
+      },
+    });
+    ArrayPrototypePush(originals, { name, original });
+  }
+  snapshotBuildIntl = { originals, live };
+  if (Error.stackTraceLimit === undefined) {
+    Error.stackTraceLimit = 10;
+    snapshotBuildStackTraceLimit = true;
+  }
+}
+
+function prepareMainRuntimeSnapshot() {
+  core.runSnapshotPrepareHooks();
+  if (snapshotBuildWebAssembly) {
+    delete globalThis.WebAssembly;
+    snapshotBuildWebAssembly = false;
+  }
+  if (snapshotBuildStackTraceLimit) {
+    delete Error.stackTraceLimit;
+    snapshotBuildStackTraceLimit = false;
+  }
+  if (snapshotBuildIntl !== null) {
+    const { originals } = snapshotBuildIntl;
+    for (let i = 0; i < originals.length; i++) {
+      Intl[originals[i].name] = originals[i].original;
+    }
+  }
+}
+
+function liveSnapshotBlockers() {
+  const blockers = [];
+  if (snapshotBuildIntl !== null) {
+    const { live } = snapshotBuildIntl;
+    for (let i = 0; i < live.length; i++) {
+      if (live[i].ref.deref() !== undefined) {
+        ArrayPrototypePush(blockers, `Intl.${live[i].name}`);
+      }
+    }
+    snapshotBuildIntl = null;
+  }
+  return blockers;
+}
+
 function bootstrapWorkerRuntime(
   runtimeOptions,
   name,
@@ -1379,6 +1798,12 @@ const dispatchProcessBeforeExitEvent = (...args) =>
 
 globalThis.bootstrap = {
   mainRuntime: bootstrapMainRuntime,
+  refreshMainRuntime,
+  startMainRuntimeSnapshotBuild,
+  prepareMainRuntimeSnapshot,
+  liveSnapshotBlockers,
+  runSnapshotSerializeCallbacks: core.runSnapshotSerializeCallbacks,
+  runSnapshotDeserializeCallbacks: core.runSnapshotDeserializeCallbacks,
   workerRuntime: bootstrapWorkerRuntime,
   dispatchLoadEvent,
   dispatchUnloadEvent,

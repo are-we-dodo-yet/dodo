@@ -5069,6 +5069,8 @@ fn compile() {
         minify: false,
         exclude_unused_npm: false,
         engine: Default::default(),
+        snapshot: false,
+        strip_sources: false,
       }),
       type_check_mode: TypeCheckMode::Local,
       code_cache_enabled: true,
@@ -5174,6 +5176,33 @@ fn desktop_exclude_unused_npm() {
 }
 
 #[test]
+fn desktop_snapshot() {
+  let r = flags_from_vec(svec!["deno", "desktop", "main.tsx"]);
+  let DenoSubcommand::Desktop(desktop) = r.unwrap().subcommand else {
+    panic!("expected desktop subcommand");
+  };
+  assert!(!desktop.snapshot);
+  assert!(!desktop.strip_sources);
+
+  let r = flags_from_vec(svec![
+    "deno",
+    "desktop",
+    "--snapshot",
+    "--strip-sources",
+    "main.tsx"
+  ]);
+  let DenoSubcommand::Desktop(desktop) = r.unwrap().subcommand else {
+    panic!("expected desktop subcommand");
+  };
+  assert!(desktop.snapshot);
+  assert!(desktop.strip_sources);
+
+  let r =
+    flags_from_vec(svec!["deno", "desktop", "--strip-sources", "main.tsx"]);
+  assert!(r.is_err());
+}
+
+#[test]
 fn compile_watch_with_no_clear_screen() {
   let r = flags_from_vec(svec![
     "deno",
@@ -5201,6 +5230,8 @@ fn compile_watch_with_no_clear_screen() {
         minify: false,
         exclude_unused_npm: false,
         engine: Default::default(),
+        snapshot: false,
+        strip_sources: false,
       }),
       type_check_mode: TypeCheckMode::Local,
       code_cache_enabled: true,
@@ -5238,6 +5269,8 @@ fn compile_with_flags() {
         minify: false,
         exclude_unused_npm: false,
         engine: Default::default(),
+        snapshot: false,
+        strip_sources: false,
       }),
       import_map_path: Some("import_map.json".to_string()),
       no_remote: true,
@@ -8228,6 +8261,8 @@ fn preload_flag_test() {
         minify: false,
         exclude_unused_npm: false,
         engine: Default::default(),
+        snapshot: false,
+        strip_sources: false,
       }),
       type_check_mode: TypeCheckMode::Local,
       preload: svec!["p1.js", "./p2.js"],

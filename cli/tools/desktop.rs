@@ -40,6 +40,45 @@ const LAUFEY_NATIVE_TARGET: &str = env!("TARGET");
 /// `cli/laufey_sums.lock` for the format.
 const LAUFEY_PINNED_SUMS: &str = include_str!("../laufey_sums.lock");
 
+pub fn maybe_run_snapshot_builder() {
+  use deno_lib::standalone::binary::DESKTOP_SNAPSHOT_ENTRY_SYMBOL;
+  use deno_lib::standalone::binary::DESKTOP_SNAPSHOT_RUNTIME_ENV_VAR;
+
+  let Some(runtime_path) = std::env::var_os(DESKTOP_SNAPSHOT_RUNTIME_ENV_VAR)
+  else {
+    return;
+  };
+  // SAFETY: called first thing in main, before any other thread exists.
+  unsafe { std::env::remove_var(DESKTOP_SNAPSHOT_RUNTIME_ENV_VAR) };
+  // SAFETY: the library is the desktop runtime that `deno desktop --snapshot`
+  // just wrote, and the entry point is declared with this exact signature in
+  // cli/rt_desktop/lib.rs.
+  let result = unsafe {
+    libloading::Library::new(&runtime_path).and_then(|library| {
+      let entry = library.get::<unsafe extern "C" fn() -> std::ffi::c_int>(
+        DESKTOP_SNAPSHOT_ENTRY_SYMBOL,
+      )?;
+      Ok(entry())
+    })
+  };
+  match result {
+    Ok(exit_code) => deno_runtime::exit(exit_code),
+    Err(err) => {
+      #[allow(
+        clippy::print_stderr,
+        reason = "logging is not initialized in the snapshot builder host"
+      )]
+      {
+        eprintln!(
+          "error: Loading desktop runtime '{}': {err}",
+          std::path::Path::new(&runtime_path).display()
+        );
+      }
+      deno_runtime::exit(1)
+    }
+  }
+}
+
 pub async fn desktop(
   flags: Flags,
   mut desktop_flags: DesktopFlags,
@@ -59,6 +98,10 @@ pub async fn desktop(
   let deno_dir_root = factory.deno_dir()?.root.clone();
 
   apply_desktop_config_to_flags(&mut desktop_flags, desktop_config);
+
+  if desktop_flags.snapshot {
+    validate_snapshot_flags(&flags, &desktop_flags)?;
+  }
 
   if all_targets {
     let targets = [
@@ -92,6 +135,32 @@ pub async fn desktop(
     ))
     .await
   }
+}
+
+fn validate_snapshot_flags(
+  flags: &Flags,
+  desktop_flags: &DesktopFlags,
+) -> Result<(), AnyError> {
+  if desktop_flags.all_targets {
+    bail!("--snapshot cannot be combined with --all-targets");
+  }
+  if desktop_flags.hmr {
+    bail!("--snapshot cannot be combined with --hmr");
+  }
+  if flags.inspect.is_some()
+    || flags.inspect_brk.is_some()
+    || flags.inspect_wait.is_some()
+  {
+    bail!(
+      "--snapshot cannot be combined with --inspect, --inspect-brk or --inspect-wait"
+    );
+  }
+  if desktop_flags.source_file == "." {
+    bail!(
+      "--snapshot is not supported for framework apps, pass an explicit entrypoint"
+    );
+  }
+  Ok(())
 }
 
 /// Applies `deno.json`'s `desktop` config to the CLI flags. A `deno.json` field
@@ -524,7 +593,12 @@ async fn compile_desktop(
     minify: false,
     exclude_unused_npm: desktop_flags.exclude_unused_npm,
     engine: desktop_flags.engine,
+    snapshot: desktop_flags.snapshot,
+    strip_sources: desktop_flags.strip_sources,
   };
+  if compile_flags.snapshot {
+    super::compile::validate_snapshot_flags(&compile_flags)?;
+  }
 
   let mut temp_flags = flags.clone();
   temp_flags.subcommand = DenoSubcommand::Compile(compile_flags.clone());
@@ -7424,6 +7498,8 @@ def456  other.zip
       inspect_renderer: None,
       compress: None,
       exclude_unused_npm: false,
+      snapshot: false,
+      strip_sources: false,
     }
   }
 

@@ -289,6 +289,12 @@ pub struct ManagedInNpmPackageChecker {
   root_dir: Url,
 }
 
+impl ManagedInNpmPackageChecker {
+  pub(crate) fn root_dir_path(&self) -> &str {
+    self.root_dir.path()
+  }
+}
+
 impl InNpmPackageChecker for ManagedInNpmPackageChecker {
   fn in_npm_package(&self, specifier: &Url) -> bool {
     specifier.as_ref().starts_with(self.root_dir.as_str())
