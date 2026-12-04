@@ -276,10 +276,10 @@ fn stamp_symbols<'s>(
   // () => snapshot })` -- a closure-bound function. From Rust the same
   // shape is built via a FunctionTemplate whose `data` slot carries the
   // snapshot and whose body returns it.
-  let ft = v8::FunctionTemplate::builder(host_object_thunk)
+  let host_fn = v8::Function::builder(host_object_thunk)
     .data(host_object_snapshot)
-    .build(scope);
-  let host_fn = ft.get_function(scope).unwrap();
+    .build(scope)
+    .unwrap();
   let _ = key.define_own_property(
     scope,
     host_brand_sym.into(),
