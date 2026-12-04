@@ -1106,6 +1106,30 @@ impl<'a> DenoCompileBinaryWriter<'a> {
       .map(|s| root_dir_url.specifier_key(&s).into_owned())
       .collect::<Vec<_>>();
 
+    let app_name = resolve_app_name(
+      compile_flags,
+      display_output_filename,
+      self.is_desktop,
+    )?;
+    let app_id = if self.is_desktop {
+      let identifier = match self.cli_options.sub_command() {
+        crate::args::DenoSubcommand::Desktop(desktop_flags) => {
+          desktop_flags.identifier.clone()
+        }
+        _ => None,
+      }
+      .or_else(|| {
+        self
+          .cli_options
+          .start_dir
+          .to_desktop_config()
+          .ok()
+          .and_then(|config| config.app.as_ref()?.identifier.clone())
+      });
+      crate::tools::desktop::windows_app_id(identifier.as_deref(), &app_name)
+    } else {
+      None
+    };
     let metadata = Metadata {
       argv: compile_flags.args.clone(),
       seed: self.cli_options.seed(),
@@ -1200,11 +1224,8 @@ impl<'a> DenoCompileBinaryWriter<'a> {
       // Resolving here keeps the identity stable even if the binary is later
       // renamed. The name is already validated in `write_bin` (via
       // `resolve_app_name`).
-      app_name: Some(resolve_app_name(
-        compile_flags,
-        display_output_filename,
-        self.is_desktop,
-      )?),
+      app_name: Some(app_name),
+      app_id,
       app_version: self
         .cli_options
         .workspace()

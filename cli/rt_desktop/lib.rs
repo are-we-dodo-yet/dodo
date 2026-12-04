@@ -1278,6 +1278,13 @@ laufey::main!(|| {
       return;
     }
   };
+  if cfg!(target_os = "windows")
+    && let Some(app_id) = data.metadata.app_id.as_deref()
+    && env::var_os("LAUFEY_APP_ID").is_none()
+  {
+    // SAFETY: single-threaded at this point, like DENO_SERVE_ADDRESS above.
+    unsafe { env::set_var("LAUFEY_APP_ID", app_id) };
+  }
   if data.metadata.self_extracting.is_some() {
     if let Err(e) =
       denort::binary::extract_vfs_to_disk(&data.vfs, &data.root_path)

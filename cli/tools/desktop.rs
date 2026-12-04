@@ -2451,6 +2451,21 @@ fn read_plist_string(path: &Path, key: &str) -> Option<String> {
 /// use digits) but we do reject empty segments and obvious shell
 /// metacharacters — the identifier ends up as a `codesign` argument and
 /// a path component of the helper bundles.
+pub(crate) fn windows_app_id(
+  identifier: Option<&str>,
+  app_name: &str,
+) -> Option<String> {
+  let app_id = match identifier {
+    Some(identifier) => identifier.to_string(),
+    None => format!(
+      "com.deno.desktop.{}",
+      app_name.to_lowercase().replace(' ', "-")
+    ),
+  };
+  (validate_bundle_identifier(&app_id).is_ok() && app_id.len() <= 128)
+    .then_some(app_id)
+}
+
 fn validate_bundle_identifier(id: &str) -> Result<(), AnyError> {
   if id.is_empty() {
     bail!("bundle identifier is empty");
@@ -4554,6 +4569,16 @@ fn create_windows_msi(
     })
     .map(|(_, f)| (f.key.clone(), f.component.clone()));
 
+  let app_id = windows_app_id(desktop_flags.identifier.as_deref(), &app_name);
+  if shortcut_target.is_some() && app_id.is_none() {
+    log::warn!(
+      "the Start menu shortcut gets no AppUserModelID: the app identifier is not \
+       a valid reverse-DNS id of at most 128 characters, so notifications fall \
+       back to balloons"
+    );
+  }
+  let shortcut_app_id = shortcut_target.as_ref().and(app_id.as_ref());
+
   // The all-users Start Menu folder that hosts the app shortcut. Only added when
   // we found a launcher to point at.
   if shortcut_target.is_some() {
@@ -4645,7 +4670,7 @@ fn create_windows_msi(
     // clear = long file names allowed.
     summary.set_word_count(2);
     // Page Count = minimum Windows Installer version (2.00).
-    summary.set_page_count(200);
+    summary.set_page_count(if shortcut_app_id.is_some() { 500 } else { 200 });
     // Fixed creation time (2020-01-01) for reproducible output.
     summary.set_creation_time(
       std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_800),
@@ -4769,6 +4794,23 @@ fn create_windows_msi(
       ],
     )?;
   }
+  if shortcut_app_id.is_some() {
+    package.create_table(
+      "MsiShortcutProperty",
+      vec![
+        Column::build("MsiShortcutProperty")
+          .primary_key()
+          .id_string(72),
+        Column::build("Shortcut_").id_string(72),
+        Column::build("PropertyKey")
+          .category(msi::Category::Formatted)
+          .string(0),
+        Column::build("PropVariantValue")
+          .category(msi::Category::Formatted)
+          .string(0),
+      ],
+    )?;
+  }
   for table in ["InstallExecuteSequence", "InstallUISequence"] {
     package.create_table(
       table,
@@ -4832,6 +4874,14 @@ fn create_windows_msi(
       Value::Null, // IconIndex
       Value::Null, // ShowCmd
       Value::Str("INSTALLDIR".to_string()), // WkDir
+    ]))?;
+  }
+  if let Some(app_id) = shortcut_app_id {
+    package.insert_rows(Insert::into("MsiShortcutProperty").row(vec![
+      Value::Str("AppShortcutAppUserModelID".to_string()),
+      Value::Str("AppShortcut".to_string()),
+      Value::Str("System.AppUserModel.ID".to_string()),
+      Value::Str(app_id.clone()),
     ]))?;
   }
 
@@ -7776,6 +7826,68 @@ def456  other.zip
       .collect();
     assert!(actions.iter().any(|a| a == "CreateShortcuts"));
     assert!(actions.iter().any(|a| a == "RemoveShortcuts"));
+  }
+
+  #[test]
+  fn msi_shortcut_carries_the_app_user_model_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app_dir = fake_windows_app_dir(tmp.path(), "MyApp");
+    let msi_path = tmp.path().join("MyApp.msi");
+    create_windows_msi(
+      &app_dir,
+      &msi_path,
+      &empty_desktop_flags(),
+      Some("x86_64-pc-windows-msvc"),
+      None,
+    )
+    .unwrap();
+    let mut package = msi::open(&msi_path).unwrap();
+    assert_eq!(package.summary_info().page_count(), Some(500));
+    let rows: Vec<_> = package
+      .select_rows(msi::Select::table("MsiShortcutProperty"))
+      .unwrap()
+      .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["Shortcut_"].as_str(), Some("AppShortcut"));
+    assert_eq!(
+      rows[0]["PropertyKey"].as_str(),
+      Some("System.AppUserModel.ID")
+    );
+    assert_eq!(
+      rows[0]["PropVariantValue"].as_str(),
+      Some("com.deno.desktop.myapp")
+    );
+
+    let mut flags = empty_desktop_flags();
+    flags.identifier = Some("not an id".to_string());
+    let invalid_path = tmp.path().join("Invalid.msi");
+    create_windows_msi(
+      &app_dir,
+      &invalid_path,
+      &flags,
+      Some("x86_64-pc-windows-msvc"),
+      None,
+    )
+    .unwrap();
+    let package = msi::open(&invalid_path).unwrap();
+    assert_eq!(package.summary_info().page_count(), Some(200));
+    assert!(!package.has_table("MsiShortcutProperty"));
+  }
+
+  #[test]
+  fn windows_app_ids_follow_the_bundle_identifier() {
+    assert_eq!(
+      windows_app_id(None, "My App").as_deref(),
+      Some("com.deno.desktop.my-app")
+    );
+    assert_eq!(
+      windows_app_id(Some("com.acme.notes"), "My App").as_deref(),
+      Some("com.acme.notes")
+    );
+    assert_eq!(windows_app_id(Some("acme notes"), "x"), None);
+    assert_eq!(windows_app_id(None, "caf\u{e9}"), None);
+    let long = format!("com.acme.{}", "a".repeat(120));
+    assert_eq!(windows_app_id(Some(&long), "x"), None);
   }
 
   // --- deep links ---
