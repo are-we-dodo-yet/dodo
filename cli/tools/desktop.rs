@@ -26,7 +26,7 @@ use crate::util::progress_bar::ProgressBarStyle;
 
 /// Version of the `laufey` capi crate pinned in the workspace Cargo.lock.
 /// Populated by `cli/build.rs` and used to resolve matching prebuilt backend
-/// binaries from `github.com/littledivy/laufey/releases/tag/v{LAUFEY_VERSION}`.
+/// binaries from `github.com/are-we-dodo-yet/laufey/releases/tag/v{LAUFEY_VERSION}`.
 const LAUFEY_VERSION: &str = env!("LAUFEY_VERSION");
 
 /// Rustc target triple the deno binary was built for. Used as the default
@@ -1659,12 +1659,6 @@ async fn package_windows_app_dir(
   }
 
   // Copy the compiled dylib (denort.dll) alongside the backend binary.
-  //
-  // No `linux_colocated_runtime_name` equivalent is needed here: the Windows
-  // launcher is `<app>.exe`, so the same chop-at-the-last-dot lookup removes a
-  // real `.exe` extension and lands on `<app>.dll` for any app name, dotted or
-  // not. Linux launchers have no extension for the chop to consume, which is
-  // why only that side has to pre-truncate.
   let AppDirTargets {
     dest_dylib,
     launcher_path,
@@ -1742,9 +1736,7 @@ async fn package_windows_app_dir(
 /// ```
 ///
 /// The backend binary is renamed to `AppName` so it auto-loads the co-located
-/// runtime — no launcher shell script is needed. The runtime file name is the
-/// one the launcher resolves (see [`linux_colocated_runtime_name`]), which is
-/// `AppName.so` unless the app name itself contains a dot.
+/// runtime — no launcher shell script is needed.
 async fn package_linux_app_dir(
   dylib_path: &Path,
   desktop_flags: &DesktopFlags,
@@ -1796,7 +1788,10 @@ async fn package_linux_app_dir(
   // next to the binary. It reads the real path via `/proc/self/exe`, which
   // follows the `/usr/bin/<pkg>` -> `/usr/lib/<pkg>/<app>` symlink that
   // `.deb`/`.rpm` install (issue #35623), so no wrapper script is needed.
-  let runtime_name = linux_colocated_runtime_name(&app_name);
+  let runtime_name = laufey_bundle::colocated_runtime_file_name(
+    &app_name,
+    laufey_bundle::Os::Linux,
+  );
   let AppDirTargets {
     dest_dylib,
     launcher_path,
@@ -2072,26 +2067,6 @@ impl LaufeyBackendResolver {
       ));
     }
 
-    // The laufey release archive linker-signs the `laufey` binary with
-    // identifier=`laufey` rather than the .app's CFBundleIdentifier. UN
-    // (UNUserNotificationCenter) rejects authorization requests when
-    // the running binary's signed identifier disagrees with the host
-    // bundle's id (UNErrorCodeNotificationsNotAllowed, error code 1).
-    // In HMR mode the user's project bundle isn't involved — we run
-    // laufey.app directly — so we have to fix the cached copy itself.
-    // Re-sign every Mach-O inside the cached laufey.app with the bundle
-    // id so the running identity is internally consistent. No-op on
-    // non-macOS targets / hosts (no `codesign(1)`).
-    #[cfg(target_os = "macos")]
-    if target.contains("apple-darwin")
-      && let Err(e) = harmonize_cached_laufey_identifiers(&dir, backend)
-    {
-      log::warn!(
-        "[desktop] could not re-sign cached laufey backend: {e} \
-         (notifications may not work in HMR mode until you re-download)"
-      );
-    }
-
     Ok(dir)
   }
 
@@ -2113,20 +2088,6 @@ impl LaufeyBackendResolver {
             LAUFEY_DEV_DIR_ENV
           )
         })?;
-      // Re-sign the dev laufey build so its identifier matches the bundle
-      // id — same fix as the download path, applied every launch
-      // because a fresh `cargo build` of laufey restores the linker's
-      // default `Identifier=laufey`. The harmonize call is idempotent:
-      // already-correct binaries are skipped.
-      #[cfg(target_os = "macos")]
-      if let Some(laufey_app) = laufey_app_for_binary(&binary)
-        && let Err(e) = harmonize_laufey_app_identifiers(&laufey_app)
-      {
-        log::warn!(
-          "[desktop] could not re-sign dev laufey backend: {e} \
-           (notifications may not work in HMR mode)"
-        );
-      }
       return Ok(binary);
     }
 
@@ -2198,7 +2159,7 @@ fn laufey_archive_name(backend: &str, target: &str) -> String {
 
 fn laufey_release_url(file: &str) -> String {
   format!(
-    "https://github.com/littledivy/laufey/releases/download/v{LAUFEY_VERSION}/{file}"
+    "https://github.com/are-we-dodo-yet/laufey/releases/download/v{LAUFEY_VERSION}/{file}"
   )
 }
 
@@ -2826,180 +2787,6 @@ fn codesign_one(
   Ok(())
 }
 
-/// Re-sign the cached laufey.app's binaries so the running binary's
-/// identifier matches its host bundle's `CFBundleIdentifier`. Run once
-/// per fresh download; HMR mode runs laufey.app directly (no per-project
-/// wrapper), so without this UN sees `Identifier=laufey` /
-/// `CFBundleIdentifier=com.deno.desktop` and refuses notification
-/// authorization. Best-effort: failures here are logged but don't
-/// abort the install, since most desktop features still work without
-/// notifications.
-#[cfg(target_os = "macos")]
-fn harmonize_cached_laufey_identifiers(
-  install_dir: &Path,
-  backend: &str,
-) -> Result<(), AnyError> {
-  let laufey_app = locate_laufey_app_in_install(install_dir, backend)
-    .ok_or_else(|| {
-      deno_core::anyhow::anyhow!(
-        "could not find laufey.app under {} to re-sign",
-        install_dir.display()
-      )
-    })?;
-  harmonize_laufey_app_identifiers(&laufey_app)
-}
-
-/// Idempotently re-sign every Mach-O in `<laufey.app>/Contents/MacOS/` so
-/// its code-signing identifier matches the bundle's `CFBundleIdentifier`.
-/// macOS `usernoted` rejects UN authorization with
-/// `UNErrorCodeNotificationsNotAllowed` when the running binary's
-/// signed identifier disagrees with the bundle id ("Legacy client X
-/// connecting to modern client" in the daemon log). The linker-signed
-/// default for the laufey binary is `Identifier=laufey`, which never matches.
-/// Safe to call on every launch — binaries already at the correct
-/// identifier are skipped without a re-sign.
-#[cfg(target_os = "macos")]
-fn harmonize_laufey_app_identifiers(laufey_app: &Path) -> Result<(), AnyError> {
-  let bundle_id = read_bundle_identifier(laufey_app)?;
-  let macos_dir = laufey_app.join("Contents/MacOS");
-
-  // laufey writes a `.laufey/` runtime-data cache directly inside the bundle's
-  // `Contents/MacOS/` at runtime. When codesign(1) signs the main
-  // executable (`Contents/MacOS/laufey`) it seals the *whole* bundle and trips
-  // over that stray directory with "bundle format unrecognized", aborting
-  // the re-sign — which silently breaks notification permission on every
-  // launch after the first run created the cache. Park it just outside the
-  // bundle while we sign and move it back afterwards (it would regenerate
-  // anyway, but preserving it avoids a cold-start penalty). The guard
-  // restores it even if signing errors out below.
-  let _parked = park_bundle_cache_dir(&macos_dir);
-
-  for entry in std::fs::read_dir(&macos_dir)?.flatten() {
-    let path = entry.path();
-    // Skip non-Mach-O files (`Contents/MacOS/` legitimately contains
-    // shell launchers and update sentinels). `is_file` filters both
-    // directories and shell scripts; `is_macho_file` rejects the rest.
-    // Skipping these is critical: handing them to codesign would fail
-    // with "bundle format unrecognized" and abort the run.
-    if !path.is_file() || !is_macho_file(&path) {
-      continue;
-    }
-    if signed_identifier_matches(&path, &bundle_id) {
-      continue;
-    }
-    codesign_one(&path, "-", None, Some(&bundle_id))?;
-  }
-  Ok(())
-}
-
-/// RAII guard that moves a directory parked by [`park_bundle_cache_dir`]
-/// back into the bundle on drop. Best-effort: a failed restore is ignored
-/// (the cache regenerates on next launch).
-#[cfg(target_os = "macos")]
-struct ParkedCacheDir {
-  parked_at: PathBuf,
-  restore_to: PathBuf,
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for ParkedCacheDir {
-  fn drop(&mut self) {
-    if self.parked_at.exists() {
-      let _ = std::fs::rename(&self.parked_at, &self.restore_to);
-    }
-  }
-}
-
-/// If `<macos_dir>/.laufey` exists, move it just outside the `.app` bundle so
-/// codesign's bundle sealing doesn't choke on it, returning a guard that
-/// restores it on drop. Returns `None` when there's nothing to park or it
-/// can't be relocated — in which case signing proceeds as before (and may
-/// fail loudly, same as the previous behaviour).
-#[cfg(target_os = "macos")]
-fn park_bundle_cache_dir(macos_dir: &Path) -> Option<ParkedCacheDir> {
-  let cache = macos_dir.join(".laufey");
-  if !cache.exists() {
-    return None;
-  }
-  // Park it next to the `.app` (outside `Contents/`, so it's not part of
-  // what codesign seals). `macos_dir` is `<app>/Contents/MacOS`, so three
-  // parents up is the directory containing the `.app`. Staying on the same
-  // volume keeps the rename atomic and cheap.
-  let app_parent = macos_dir.parent()?.parent()?.parent()?;
-  let parked_at = app_parent.join(".laufey-harmonize-parked");
-  // Clear any debris from a previously interrupted run.
-  if parked_at.exists() {
-    let _ = std::fs::remove_dir_all(&parked_at);
-  }
-  match std::fs::rename(&cache, &parked_at) {
-    Ok(()) => Some(ParkedCacheDir {
-      parked_at,
-      restore_to: cache,
-    }),
-    Err(_) => None,
-  }
-}
-
-/// Read the code-signing identifier of `path` (`codesign -dv` →
-/// `Identifier=...`). Returns true if it equals `expected`. False if
-/// we can't read it (unsigned binary, codesign missing) — that means
-/// "needs a re-sign," which is the correct fall-through for the
-/// caller.
-#[cfg(target_os = "macos")]
-fn signed_identifier_matches(path: &Path, expected: &str) -> bool {
-  let Ok(output) = std::process::Command::new("codesign")
-    .arg("-dv")
-    .arg(path)
-    .output()
-  else {
-    return false;
-  };
-  // codesign writes its display info to stderr, not stdout.
-  let stderr = String::from_utf8_lossy(&output.stderr);
-  stderr
-    .lines()
-    .filter_map(|l| l.strip_prefix("Identifier="))
-    .any(|id| id.trim() == expected)
-}
-
-/// Given a path to the laufey Mach-O binary (`laufey.app/Contents/MacOS/laufey`),
-/// return the containing `.app` bundle. Returns `None` if the path
-/// doesn't sit inside a `.app` bundle in the expected layout.
-#[cfg(target_os = "macos")]
-fn laufey_app_for_binary(binary: &Path) -> Option<PathBuf> {
-  let app = binary.parent()?.parent()?.parent()?;
-  if app.extension().and_then(|s| s.to_str()) == Some("app") {
-    Some(app.to_path_buf())
-  } else {
-    None
-  }
-}
-
-/// Locate the laufey backend's `.app` bundle within an extracted install
-/// dir. The release layout varies by backend (`cef/Release/laufey.app`,
-/// `webview/Release/laufey_webview.app`, etc.) so probe the well-known
-/// names rather than hardcoding one.
-#[cfg(target_os = "macos")]
-fn locate_laufey_app_in_install(dir: &Path, backend: &str) -> Option<PathBuf> {
-  let candidates = match backend {
-    "cef" => vec![
-      dir.join("laufey.app"),
-      dir.join("Release/laufey.app"),
-      dir.join("cef/Release/laufey.app"),
-    ],
-    "webview" => vec![
-      dir.join("laufey_webview.app"),
-      dir.join("Release/laufey_webview.app"),
-      dir.join("webview/Release/laufey_webview.app"),
-    ],
-    _ => vec![
-      dir.join(format!("laufey_{backend}.app")),
-      dir.join("laufey.app"),
-    ],
-  };
-  candidates.into_iter().find(|p| p.exists())
-}
-
 /// Reject any name we'd interpolate into a generated launcher script
 /// (POSIX shell on macOS/Linux, `.bat` on Windows). Even the
 /// double-quoted positions take expansions: `$`, backticks, `\` in
@@ -3060,41 +2847,6 @@ fn dylib_parts(dylib_path: &Path) -> Result<DylibParts<'_>, AnyError> {
     file_name,
     app_name,
   })
-}
-
-/// The runtime library filename the Linux launcher resolves for an app named
-/// `app_name`.
-///
-/// laufey's `LaufeyFindColocatedRuntime` chops everything after the last dot of
-/// the executable's file name — an extension a Linux launcher doesn't have —
-/// and appends `.so`. So a launcher named `MyApp-2.9.2` opens `MyApp-2.9.so`,
-/// not `MyApp-2.9.2.so` (issue #35971). Mirror that here so the library we ship
-/// is the one the launcher actually opens.
-///
-/// # This is coupled to laufey's behaviour, across a repo boundary
-///
-/// Mirrored against **laufey 0.7.0** (see `cli/rt_desktop/Cargo.toml`), whose
-/// lookup this reproduces; it is verified only by apps starting, since the
-/// chop lives in laufey's C++ backend and nothing here can assert on it.
-///
-/// The coupling is two-way and silent. If laufey changes
-/// `LaufeyFindColocatedRuntime` to strip only a known extension, every app
-/// built by this version of Deno stops starting: the launcher would begin
-/// looking for `MyApp-2.9.2.so`, which we deliberately do not ship. **Re-check
-/// this function when bumping laufey**, and if the lookup has changed, ship
-/// the library under the name the new lookup resolves.
-fn linux_colocated_runtime_name(app_name: &str) -> String {
-  // A dot at index 0 is treated as part of the name (`.hidden`) rather than an
-  // extension. Unlike the truncation itself, this carve-out has NOT been
-  // verified against the backend — a plain `strrchr(name, '.')` there would
-  // find the dot at index 0 and look for `.so` instead. Reaching it requires
-  // `--output .hidden`, so it is theoretical, but if a dotfile-named app ever
-  // fails to start this is the first thing to check.
-  let base = match app_name.rfind('.') {
-    Some(dot) if dot > 0 => &app_name[..dot],
-    _ => app_name,
-  };
-  format!("{base}.so")
 }
 
 /// The three app-dir paths a packager writes, resolved and checked together.
@@ -3182,9 +2934,15 @@ fn reject_backend_file_collision(
 ///   (laufey `webview/src/main_mac.mm`).
 /// - `cef` derives `<backend-executable-basename>.dylib` next to the binary
 ///   (laufey `LaufeyFindColocatedRuntime`, `cef/src/runtime_loader.cc`).
-fn macos_runtime_dylib_name(backend: &str, laufey_exe_stem: &str) -> String {
+fn macos_runtime_dylib_name(
+  backend: &str,
+  laufey_executable_name: &str,
+) -> String {
   if backend == "cef" {
-    format!("{laufey_exe_stem}.dylib")
+    laufey_bundle::colocated_runtime_file_name(
+      laufey_executable_name,
+      laufey_bundle::Os::MacOs,
+    )
   } else {
     "libruntime.dylib".to_string()
   }
@@ -3281,7 +3039,7 @@ async fn package_macos_app_bundle(
   // the bundle's CFBundleExecutable directly (see Info.plist below), so the
   // process LaunchServices launches IS the GUI process. See denoland/deno#35619.
   let dest_dylib =
-    macos_dir.join(macos_runtime_dylib_name(backend, &laufey_exe_stem));
+    macos_dir.join(macos_runtime_dylib_name(backend, &laufey_executable_name));
   std::fs::copy(dylib_path, &dest_dylib)?;
 
   // Resolve the bundle identifier. The user-configured `identifier` is
@@ -5955,11 +5713,9 @@ mod tests {
   #[test]
   fn release_url_uses_v_prefix() {
     let url = laufey_release_url("laufey-cef-aarch64-apple-darwin.tar.gz");
-    assert!(
-      url.starts_with(
-        "https://github.com/littledivy/laufey/releases/download/v"
-      )
-    );
+    assert!(url.starts_with(
+      "https://github.com/are-we-dodo-yet/laufey/releases/download/v"
+    ));
     assert!(url.ends_with("/laufey-cef-aarch64-apple-darwin.tar.gz"));
     // No spaces, no shell metachars — this string is fed to `curl` and to
     // log messages.
@@ -6211,36 +5967,6 @@ def456  other.zip
     let _ = dylib_parts(empty); // not panicking is the regression test
   }
 
-  // --- linux_colocated_runtime_name ---
-
-  #[test]
-  fn linux_colocated_runtime_name_plain() {
-    assert_eq!(linux_colocated_runtime_name("MyApp"), "MyApp.so");
-  }
-
-  #[test]
-  fn linux_colocated_runtime_name_matches_launcher_lookup() {
-    // The launcher strips everything after the last dot of its own file name
-    // and appends `.so`, so a dotted app name must ship the library under the
-    // truncated name — otherwise it starts up with "No runtime library found"
-    // (issue #35971).
-    assert_eq!(
-      linux_colocated_runtime_name("template-deno2.9.2-desktop-vue3-vite8"),
-      "template-deno2.9.so"
-    );
-    assert_eq!(
-      linux_colocated_runtime_name("myapp.v1.2.3"),
-      "myapp.v1.2.so"
-    );
-  }
-
-  #[test]
-  fn linux_colocated_runtime_name_leading_dot_is_not_an_extension() {
-    // The launcher only treats a dot past position 0 as an extension, so a
-    // dotfile name keeps its whole name.
-    assert_eq!(linux_colocated_runtime_name(".hidden"), ".hidden.so");
-  }
-
   // --- resolve_app_dir_targets ---
 
   /// An app dir as the packagers find it: a copy of the backend directory,
@@ -6264,31 +5990,25 @@ def456  other.zip
     let targets = resolve_app_dir_targets(
       &app_dir,
       "MyApp-2.9.2",
-      &linux_colocated_runtime_name("MyApp-2.9.2"),
+      &laufey_bundle::colocated_runtime_file_name(
+        "MyApp-2.9.2",
+        laufey_bundle::Os::Linux,
+      ),
       "MyApp-2.9.2",
       "laufey",
     )
     .unwrap();
-    // The dotted name keeps every dot in the launcher, while the library is
-    // pre-truncated to what the launcher's own chop will look for (#35971).
     assert_eq!(targets.launcher_path, app_dir.join("MyApp-2.9.2"));
-    assert_eq!(targets.dest_dylib, app_dir.join("MyApp-2.9.so"));
+    assert_eq!(targets.dest_dylib, app_dir.join("MyApp-2.9.2.so"));
     assert_eq!(targets.staged_backend, app_dir.join("laufey"));
   }
 
   #[test]
   fn resolve_app_dir_targets_rejects_library_landing_on_the_launcher() {
-    // `--output myapp.so`: the library truncates back to `myapp.so`, which is
-    // the launcher path. Covers the `dest_dylib == launcher_path` bail that
-    // `package_linux_app_dir` reaches.
     let tmp = tempfile::tempdir().unwrap();
     let app_dir = fake_backend_app_dir(tmp.path(), &["libcef.so", "laufey"]);
     let err = resolve_app_dir_targets(
-      &app_dir,
-      "myapp.so",
-      &linux_colocated_runtime_name("myapp.so"),
-      "myapp.so",
-      "laufey",
+      &app_dir, "myapp.so", "myapp.so", "myapp.so", "laufey",
     )
     .unwrap_err()
     .to_string();
@@ -6305,7 +6025,10 @@ def456  other.zip
     let err = resolve_app_dir_targets(
       &linux_dir,
       "libcef",
-      &linux_colocated_runtime_name("libcef"),
+      &laufey_bundle::colocated_runtime_file_name(
+        "libcef",
+        laufey_bundle::Os::Linux,
+      ),
       "libcef",
       "laufey",
     )
@@ -6379,7 +6102,10 @@ def456  other.zip
       resolve_app_dir_targets(
         &app_dir,
         "libcef",
-        &linux_colocated_runtime_name("libcef"),
+        &laufey_bundle::colocated_runtime_file_name(
+          "libcef",
+          laufey_bundle::Os::Linux
+        ),
         "libcef",
         "laufey",
       )

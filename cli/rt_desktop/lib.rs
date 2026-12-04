@@ -44,7 +44,7 @@ use denort::run::RunOptions;
 /// makes the failure mode obvious instead of "the desktop app silently won't
 /// launch".
 const _: () = assert!(
-  laufey::LAUFEY_API_VERSION == 34,
+  laufey::LAUFEY_API_VERSION == 35,
   "LAUFEY_API_VERSION mismatch: update this assert and the prebuilt backend release pin in cli/tools/desktop.rs when laufey bumps its API version",
 );
 
@@ -508,6 +508,10 @@ impl denort::desktop::DesktopApi for WefDesktopApi {
     laufey::quit();
   }
 
+  fn set_quit_on_last_window_closed(&self, quit: bool) {
+    laufey::set_quit_on_last_window_closed(quit);
+  }
+
   fn set_application_menu(
     &self,
     window_id: u32,
@@ -638,12 +642,26 @@ impl denort::desktop::DesktopApi for WefDesktopApi {
     laufey::prompt(title, message, default_value)
   }
 
-  fn read_clipboard_text(&self) -> Option<String> {
-    laufey::read_clipboard_text()
+  fn read_clipboard_text(
+    &self,
+  ) -> deno_core::futures::future::BoxFuture<'static, Option<String>> {
+    Box::pin(laufey::read_clipboard_text())
   }
 
-  fn write_clipboard_text(&self, text: &str) {
-    laufey::write_clipboard_text(text);
+  fn write_clipboard_text(
+    &self,
+    text: String,
+  ) -> deno_core::futures::future::BoxFuture<
+    'static,
+    Result<(), deno_error::JsErrorBox>,
+  > {
+    Box::pin(async move {
+      laufey::write_clipboard_text(&text).await.map_err(|_| {
+        deno_error::JsErrorBox::type_error(
+          "clipboard text must not contain a NUL character",
+        )
+      })
+    })
   }
 
   fn set_dock_badge(&self, text: &str) {
@@ -1026,96 +1044,6 @@ fn v8_to_laufey_value<'a>(
   }
 }
 
-/// Promote this dylib's symbols to the global symbol scope so that
-/// native addons loaded via `dlopen` (e.g. next-swc.node) can resolve
-/// NAPI function symbols from our library.
-///
-/// By default, Laufey loads this dylib without `RTLD_GLOBAL`, so its symbols
-/// are only visible within the dylib itself. NAPI addons use
-/// `-undefined dynamic_lookup` (macOS) and expect NAPI symbols to be
-/// in the global symbol table. Re-opening ourselves with `RTLD_GLOBAL`
-/// promotes our exports to global scope.
-#[cfg(unix)]
-fn promote_dylib_symbols_to_global() {
-  #[repr(C)]
-  struct DlInfo {
-    dli_fname: *const std::ffi::c_char,
-    dli_fbase: *mut std::ffi::c_void,
-    dli_sname: *const std::ffi::c_char,
-    dli_saddr: *mut std::ffi::c_void,
-  }
-  unsafe extern "C" {
-    fn dladdr(
-      addr: *const std::ffi::c_void,
-      info: *mut DlInfo,
-    ) -> std::ffi::c_int;
-    fn dlopen(
-      path: *const std::ffi::c_char,
-      flags: std::ffi::c_int,
-    ) -> *mut std::ffi::c_void;
-  }
-  use libc::RTLD_GLOBAL;
-  use libc::RTLD_LAZY;
-  use libc::RTLD_NOLOAD;
-
-  // SAFETY:
-  // - `dladdr` reads the metadata of the function passed in; a known
-  //   function pointer in this dylib is always a valid argument.
-  // - `dlopen` with RTLD_NOLOAD doesn't load anything new — it only
-  //   bumps the refcount of an already-loaded image, then sets
-  //   RTLD_GLOBAL on its symbols. We pass the path returned by
-  //   `dladdr` (our own dylib) which is guaranteed loaded since
-  //   we're executing in it. On NULL return there's nothing for us
-  //   to clean up — the global-symbol-promotion just didn't happen
-  //   and any NAPI addon needing those symbols will fail with a
-  //   clear "symbol not found" later.
-  unsafe {
-    let mut info: DlInfo = std::mem::zeroed();
-    let addr = promote_dylib_symbols_to_global as *const std::ffi::c_void;
-    if dladdr(addr, &mut info) != 0 && !info.dli_fname.is_null() {
-      let handle =
-        dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_GLOBAL);
-      if handle.is_null() {
-        log::warn!(
-          "[desktop] dlopen(self, RTLD_NOLOAD|RTLD_GLOBAL) returned NULL; \
-           NAPI symbols will not be globally visible and native Node-API \
-           addons will fail to load"
-        );
-      }
-    }
-  }
-}
-
-/// Get the filesystem path of this dylib using `dladdr`.
-#[cfg(unix)]
-fn get_dylib_path() -> Option<PathBuf> {
-  #[repr(C)]
-  struct DlInfo {
-    dli_fname: *const std::ffi::c_char,
-    dli_fbase: *mut std::ffi::c_void,
-    dli_sname: *const std::ffi::c_char,
-    dli_saddr: *mut std::ffi::c_void,
-  }
-  unsafe extern "C" {
-    fn dladdr(
-      addr: *const std::ffi::c_void,
-      info: *mut DlInfo,
-    ) -> std::ffi::c_int;
-  }
-  // SAFETY: `dladdr` is given a valid function pointer and a stack-allocated
-  // `DlInfo`; on success we only read `dli_fname` after null-checking it.
-  unsafe {
-    let mut info: DlInfo = std::mem::zeroed();
-    let addr = get_dylib_path as *const std::ffi::c_void;
-    if dladdr(addr, &mut info) != 0 && !info.dli_fname.is_null() {
-      let c_str = std::ffi::CStr::from_ptr(info.dli_fname);
-      Some(PathBuf::from(c_str.to_string_lossy().into_owned()))
-    } else {
-      None
-    }
-  }
-}
-
 /// Manages pending updates and rollback on startup.
 ///
 /// Uses a sentinel file (`.update-ok`) to detect if the last update
@@ -1203,7 +1131,7 @@ laufey::main!(|| {
   #[allow(clippy::print_stderr, reason = "runs before logging is initialized")]
   let update_rolled_back = {
     match std::panic::catch_unwind(|| {
-      if let Some(ref dylib_path) = get_dylib_path() {
+      if let Some(ref dylib_path) = laufey::runtime_path() {
         eprintln!("[desktop] dylib path: {:?}", dylib_path);
         apply_pending_update(dylib_path)
       } else {
@@ -1220,10 +1148,6 @@ laufey::main!(|| {
   };
   #[cfg(not(unix))]
   let update_rolled_back = false;
-
-  // Make NAPI symbols visible to native addons (e.g. next-swc).
-  #[cfg(unix)]
-  promote_dylib_symbols_to_global();
 
   // Guard against re-entry: when a framework dev server (e.g. Next.js)
   // forks child/worker processes, they re-execute this dylib. Detect
@@ -1378,6 +1302,8 @@ laufey::main!(|| {
   // loader thread — see the setenv comment. The runtime itself moves to a
   // dedicated thread with a real stack; the loader thread just parks in
   // `join` (inside `run_on_runtime_thread`) until the app exits.
+  #[cfg(unix)]
+  take_over_shutdown_signals();
   run_on_runtime_thread(move || {
     let rt = deno_runtime::tokio_util::create_basic_runtime();
 
@@ -1439,6 +1365,27 @@ fn should_show_native_error_dialog(
 /// dev server's graph) and kills the process with SIGBUS. 8MB matches the
 /// headroom the CLI gets from the OS main thread.
 const RUNTIME_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024;
+
+#[cfg(unix)]
+fn take_over_shutdown_signals() {
+  for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+    let _ = deno_signals::register(signal, false, Box::new(|| {}));
+  }
+  deno_signals::on_unhandled(quit_on_first_signal);
+}
+
+#[cfg(unix)]
+fn quit_on_first_signal(_signal: i32) -> bool {
+  static QUITTING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+  if QUITTING.swap(true, Ordering::Relaxed) {
+    return false;
+  }
+  laufey::quit();
+  true
+}
+
+const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Run `f` to completion on a dedicated thread with a stack large enough
 /// for the Deno runtime (see `RUNTIME_THREAD_STACK_SIZE`), keeping the
@@ -1825,7 +1772,7 @@ async fn run_desktop(
 
   // Desktop extension: provides Deno.desktop.* APIs + auto-update
   #[cfg(unix)]
-  let auto_update_state = get_dylib_path().map(|p| {
+  let auto_update_state = laufey::runtime_path().map(|p| {
     denort::desktop::AutoUpdateState {
       dylib_path: p,
       app_version: data.metadata.app_version.clone(),
@@ -2032,8 +1979,9 @@ async fn run_desktop(
   // already be torn down.
   let navigate_handle = tokio::spawn(navigate_fut);
 
+  tokio::pin!(run_fut);
   tokio::select! {
-    result = run_fut => {
+    result = &mut run_fut => {
       match result {
         Ok(exit_code) => {
           log::debug!("[desktop] Deno runtime exited with code {}", exit_code);
@@ -2047,6 +1995,9 @@ async fn run_desktop(
     }
     _ = laufey_fut => {
       log::debug!("[desktop] Laufey event loop ended (window closed)");
+      if deno_signals::raise(deno_signals::SIGTERM) {
+        let _ = tokio::time::timeout(QUIT_GRACE, &mut run_fut).await;
+      }
     }
   }
   navigate_handle.abort();
