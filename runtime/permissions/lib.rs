@@ -34,6 +34,8 @@ use serde::de;
 use url::Url;
 
 pub mod broker;
+#[cfg(unix)]
+pub mod checked_open;
 mod ipc_pipe;
 pub mod prompter;
 mod runtime_descriptor_parser;
@@ -4314,6 +4316,35 @@ impl PermissionsContainer {
     }
   }
 
+  /// The paths an access of `access_kind` is denied (`--deny-read`,
+  /// `--deny-write` and ignored paths), as written: those of the read
+  /// permission, the write permission or both, as they are now. For an
+  /// operation held to a directory it opened itself (`Deno.openRoot`), whose
+  /// only allow is that directory.
+  pub fn open_denies(&self, access_kind: OpenAccessKind) -> Vec<PathBuf> {
+    let inner = self.inner.lock();
+    let mut denies = Vec::new();
+    if access_kind.is_read() {
+      for desc in inner.read.descriptors.iter() {
+        if let UnaryPermissionDesc::FlagDenied(d)
+        | UnaryPermissionDesc::FlagIgnored(d) = desc
+        {
+          denies.push(d.0.path.clone());
+        }
+      }
+    }
+    if access_kind.is_write() {
+      for desc in inner.write.descriptors.iter() {
+        if let UnaryPermissionDesc::FlagDenied(d)
+        | UnaryPermissionDesc::FlagIgnored(d) = desc
+        {
+          denies.push(d.0.path.clone());
+        }
+      }
+    }
+    denies
+  }
+
   #[must_use = "the resolved return value to mitigate time-of-check to time-of-use issues"]
   #[inline(always)]
   pub fn check_open<'a>(
@@ -4323,6 +4354,34 @@ impl PermissionsContainer {
     api_name: Option<&str>,
   ) -> Result<CheckedPath<'a>, PermissionCheckError> {
     self.check_open_with_requested(path, access_kind, None, api_name)
+  }
+
+  /// Only the special-file part of [`Self::check_open`] (`/proc/<pid>/environ`
+  /// needs env access, `/proc/<pid>/mem` and the like need every
+  /// permission), for a path reached some other way than through
+  /// `check_open`: a `Deno.Root` reaches paths beneath its held directory
+  /// without a per-path allow check, and checks each path it opens or stats
+  /// here, both the path as resolved within the root and, after an open, the
+  /// opened object's own location. With every permission granted it passes.
+  pub fn check_special_file_at(
+    &self,
+    path: &Path,
+    access_kind: OpenAccessKind,
+    api_name: Option<&str>,
+  ) -> Result<(), PermissionCheckError> {
+    if self.inner.lock().all_granted() {
+      return Ok(());
+    }
+    let path = self
+      .descriptor_parser
+      .parse_path_query(Cow::Borrowed(path))?;
+    let special_path = if access_kind.is_no_follow() {
+      SpecialFilePathQueryDescriptor::from_path_query_no_canonicalize(path)
+    } else {
+      self.descriptor_parser.parse_special_file_descriptor(path)?
+    };
+    self.check_special_file(special_path, access_kind, api_name)?;
+    Ok(())
   }
 
   /// As `check_open()`, but permission error messages will anonymize the path
