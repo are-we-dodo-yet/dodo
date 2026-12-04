@@ -88,8 +88,6 @@ async function lintJS() {
       ":!:cli/tools/doc/prism.css",
       ":!:cli/tools/doc/prism.js",
       ":!:cli/tsc/dts/**",
-      ":!:cli/tsc/*typescript.js",
-      ":!:cli/tsc/compiler.d.ts",
       ":!:ext/**",
       ":!:runtime/**",
       ":!:libs/eszip/testdata/**",

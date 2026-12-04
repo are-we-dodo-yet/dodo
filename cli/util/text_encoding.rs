@@ -178,10 +178,6 @@ impl Utf16Map {
     self.utf8_offsets.len()
   }
 
-  pub fn line_length_utf16(&self, line: u32) -> TextSize {
-    self.utf16_offsets[(line + 1) as usize] - self.utf16_offsets[line as usize]
-  }
-
   pub fn utf16_to_utf8_col(&self, line: u32, mut col: u32) -> TextSize {
     if let Some(utf16_chars) = self.utf16_lines.get(&line) {
       for c in utf16_chars {
@@ -201,18 +197,6 @@ impl Utf16Map {
     let col = self.utf16_to_utf8_col(line, col);
     if let Some(line_offset) = self.utf8_offsets.get(line as usize) {
       Ok(line_offset + col)
-    } else {
-      Err(JsErrorBox::new("OutOfRange", "The position is out of range.").into())
-    }
-  }
-
-  pub fn offset_utf16(
-    &self,
-    line: u32,
-    col: u32,
-  ) -> Result<TextSize, AnyError> {
-    if let Some(line_offset) = self.utf16_offsets.get(line as usize) {
-      Ok(line_offset + TextSize::from(col))
     } else {
       Err(JsErrorBox::new("OutOfRange", "The position is out of range.").into())
     }

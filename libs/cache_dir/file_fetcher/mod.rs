@@ -482,7 +482,8 @@ impl From<FetchCachedNoFollowError> for FetchNoFollowError {
   }
 }
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 pub trait HttpClient: std::fmt::Debug + MaybeSend + MaybeSync {
   /// Send a request getting the response.
   ///
@@ -506,14 +507,16 @@ pub struct BlobData {
 #[derive(Debug, Clone, Default)]
 pub struct NullBlobStore;
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl BlobStore for NullBlobStore {
   async fn get(&self, _url: &Url) -> std::io::Result<Option<BlobData>> {
     Ok(None)
   }
 }
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 pub trait BlobStore: std::fmt::Debug + MaybeSend + MaybeSync {
   async fn get(&self, url: &Url) -> std::io::Result<Option<BlobData>>;
 }
@@ -540,7 +543,10 @@ pub struct FileFetcherOptions {
 }
 
 #[sys_traits::auto_impl]
-pub trait FileFetcherSys: FsOpen + FsMetadata + SystemTimeNow {}
+pub trait FileFetcherSys:
+  FsOpen + FsMetadata + SystemTimeNow + MaybeSend + MaybeSync
+{
+}
 
 /// A structure for resolving, fetching and caching source files.
 #[derive(Debug)]
@@ -1187,7 +1193,8 @@ impl<TBlobStore: BlobStore, TSys: FileFetcherSys, THttpClient: HttpClient>
   }
 }
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 trait FetchOrEnsureCacheStrategy {
   type ReturnValue;
 
@@ -1231,7 +1238,8 @@ struct FetchStrategy<
   THttpClient: HttpClient,
 >(&'a FileFetcher<TBlobStore, TSys, THttpClient>);
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl<TBlobStore: BlobStore, TSys: FileFetcherSys, THttpClient: HttpClient>
   FetchOrEnsureCacheStrategy
   for FetchStrategy<'_, TBlobStore, TSys, THttpClient>
@@ -1301,7 +1309,8 @@ struct EnsureCachedStrategy<
   THttpClient: HttpClient,
 >(&'a FileFetcher<TBlobStore, TSys, THttpClient>);
 
-#[async_trait::async_trait(?Send)]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl<TBlobStore: BlobStore, TSys: FileFetcherSys, THttpClient: HttpClient>
   FetchOrEnsureCacheStrategy
   for EnsureCachedStrategy<'_, TBlobStore, TSys, THttpClient>

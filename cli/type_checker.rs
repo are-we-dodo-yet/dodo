@@ -121,7 +121,6 @@ pub struct TypeChecker {
   package_json_resolver: Arc<CliPackageJsonResolver>,
   sys: CliSys,
   compiler_options_resolver: Arc<CompilerOptionsResolver>,
-  code_cache: Option<Arc<crate::cache::CodeCache>>,
 }
 
 impl TypeChecker {
@@ -136,7 +135,6 @@ impl TypeChecker {
     package_json_resolver: Arc<CliPackageJsonResolver>,
     sys: CliSys,
     compiler_options_resolver: Arc<CompilerOptionsResolver>,
-    code_cache: Option<Arc<crate::cache::CodeCache>>,
   ) -> Self {
     Self {
       caches,
@@ -148,7 +146,6 @@ impl TypeChecker {
       package_json_resolver,
       sys,
       compiler_options_resolver,
-      code_cache,
     }
   }
 
@@ -196,34 +193,18 @@ impl TypeChecker {
 
     let compiler_options = Arc::new(CompilerOptions::new(config_value));
 
-    let hash_data = FastInsecureHasher::new_deno_versioned()
-      .write_hashable(&compiler_options)
-      .finish();
-
-    let jsx_import_source_config_resolver = Arc::new(
-      JsxImportSourceConfigResolver::from_compiler_options_resolver(
-        &self.compiler_options_resolver,
-      )?,
-    );
-
-    let response = tsc::exec(
-      tsc::Request {
-        config: compiler_options,
-        debug: self.cli_options.log_level() == Some(log::Level::Debug),
-        graph,
-        jsx_import_source_config_resolver,
-        hash_data,
-        maybe_npm: Some(self.create_request_npm_state()),
-        maybe_tsbuildinfo: None,
-        root_names,
-        // Declaration emit requires full type-checking regardless of
-        // the user's type_check_mode setting.
-        check_mode: TypeCheckMode::All,
-        initial_cwd: self.cli_options.initial_cwd().to_path_buf(),
-        capture_emitted_files: true,
-      },
-      None,
-    )?;
+    let response = tsc::exec(tsc::Request {
+      config: compiler_options,
+      graph,
+      maybe_npm: Some(self.create_request_npm_state()),
+      root_names,
+      // Declaration emit requires full type-checking regardless of
+      // the user's type_check_mode setting.
+      check_mode: TypeCheckMode::All,
+      initial_cwd: self.cli_options.initial_cwd().to_path_buf(),
+      capture_emitted_files: true,
+      maybe_tsbuildinfo: None,
+    })?;
 
     // Declaration emit type-checks with `TypeCheckMode::All`, which (unlike
     // `deno check`'s default `Local` mode) doesn't scope semantic diagnostics
@@ -293,70 +274,6 @@ impl TypeChecker {
   ///
   /// It is expected that it is determined if a check and/or emit is validated
   /// before the function is called.
-  /// Walk the module graph exactly as Deno 2.x's forked tsc did - for the
-  /// native (external tsc) check path in `crate::tools::check`. Returns deno's
-  /// own graph diagnostics (missing modules + hints) plus a combined check hash
-  /// over every compiler-options group, with the pinned tsc version folded in.
-  /// Native check runs a single external tsc over the whole generated
-  /// `tsconfig.json`, so the per-group hashes are combined into one: a hit means
-  /// nothing the compiler sees has changed, and the spawn can be skipped.
-  pub(crate) fn walk_graph_for_native_check(
-    &self,
-    graph: &ModuleGraph,
-    lib: TsTypeLib,
-    type_check_mode: TypeCheckMode,
-  ) -> Result<(tsc::Diagnostics, Option<CacheDBHash>), CheckError> {
-    // Packages importable by bare specifier (workspace members + `links`),
-    // used to enhance import errors. TODO: also chain `links` packages to match
-    // `check_diagnostics` exactly.
-    let bare_importable_pkg_names: Vec<String> = self
-      .cli_options
-      .workspace()
-      .resolver_jsr_pkgs()
-      .map(|pkg| pkg.name)
-      .collect();
-    let npm_check_state_hash = check_state_hash(&self.npm_resolver);
-    let groups = self.group_roots_by_compiler_options(graph, lib)?;
-    let mut missing_diagnostics = tsc::Diagnostics::default();
-    let mut combined = FastInsecureHasher::new_deno_versioned();
-    combined.write_hashable(crate::tsc::native::TYPESCRIPT_VERSION);
-    let mut any_hash = false;
-    for group in groups {
-      let mut walker = GraphWalker::new(
-        graph,
-        &self.sys,
-        &self.node_resolver,
-        &self.npm_resolver,
-        &self.compiler_options_resolver,
-        &bare_importable_pkg_names,
-        npm_check_state_hash,
-        group.compiler_options.as_ref(),
-        type_check_mode,
-      );
-      for import in group.imports.iter() {
-        walker.add_config_import(import, &group.referrer);
-      }
-      for root in &group.roots {
-        walker.add_root(root);
-      }
-      let tsc_roots = walker.into_tsc_roots();
-      missing_diagnostics.extend(tsc_roots.missing_diagnostics);
-      if let Some(hash) = tsc_roots.maybe_check_hash {
-        combined.write_hashable(hash);
-        any_hash = true;
-      }
-    }
-    let maybe_check_hash =
-      any_hash.then(|| CacheDBHash::new(combined.finish()));
-    Ok((missing_diagnostics, maybe_check_hash))
-  }
-
-  /// The type-check cache, used by the native check path to skip re-running the
-  /// external compiler when the graph hash is unchanged.
-  pub(crate) fn type_check_cache(&self) -> TypeCheckCache {
-    TypeCheckCache::new(self.caches.type_checking_cache_db())
-  }
-
   pub fn check_diagnostics(
     &self,
     mut graph: ModuleGraph,
@@ -401,7 +318,6 @@ impl TypeChecker {
         npm_resolver: &self.npm_resolver,
         _package_json_resolver: &self.package_json_resolver,
         compiler_options_resolver: &self.compiler_options_resolver,
-        log_level: self.cli_options.log_level(),
         npm_check_state_hash: check_state_hash(&self.npm_resolver),
         type_check_cache: TypeCheckCache::new(
           self.caches.type_checking_cache_db(),
@@ -410,7 +326,6 @@ impl TypeChecker {
         current_group_index: 0,
         options,
         seen_diagnotics: Default::default(),
-        code_cache: self.code_cache.clone(),
         initial_cwd: self.cli_options.initial_cwd().to_path_buf(),
         current_dir: deno_path_util::url_from_directory_path(
           self.cli_options.initial_cwd(),
@@ -556,11 +471,9 @@ struct DiagnosticsByFolderRealIterator<'a> {
   type_check_cache: TypeCheckCache,
   groups: Vec<CheckGroup<'a>>,
   current_group_index: usize,
-  log_level: Option<log::Level>,
   npm_check_state_hash: Option<u64>,
   seen_diagnotics: FxHashSet<String>,
   options: CheckOptions,
-  code_cache: Option<Arc<crate::cache::CodeCache>>,
   initial_cwd: PathBuf,
   current_dir: Url,
   /// Names of packages importable by bare specifier (workspace members and
@@ -597,10 +510,8 @@ impl Iterator for DiagnosticsByFolderRealIterator<'_> {
   }
 }
 
-/// Converts the list of ambient module names to regex string
 /// Hash of the npm resolution state, folded into the type-check cache key so
-/// the cache busts when npm deps (or nodeModulesDir) change. Shared by Deno
-/// 2.x's forked tsc and the native (external tsc) check path.
+/// the cache busts when npm deps (or nodeModulesDir) change.
 fn check_state_hash(resolver: &CliNpmResolver) -> Option<u64> {
   match resolver {
     // not feasible and probably slower to compute
@@ -721,49 +632,32 @@ impl DiagnosticsByFolderRealIterator<'_> {
       .roots
       .first()
       .expect("must be at least one root");
-
-    // while there might be multiple roots, we can't "merge" the build info, so we
-    // try to retrieve the build info for first root, which is the most common use
-    // case.
     let maybe_tsbuildinfo = if self.options.reload {
       None
     } else {
       self.type_check_cache.get_tsbuildinfo(first_root)
     };
-    // to make tsc build info work, we need to consistently hash modules, so that
-    // tsc can better determine if an emit is still valid or not, so we provide
-    // that data here.
-    let compiler_options = check_group.compiler_options.clone();
 
-    let compiler_options_hash_data = FastInsecureHasher::new_deno_versioned()
-      .write_hashable(&compiler_options)
-      .finish();
-    let code_cache = self.code_cache.as_ref().map(|c| {
-      let c: Arc<dyn deno_runtime::code_cache::CodeCache> = c.clone();
-      c
-    });
-    let response = tsc::exec(
-      tsc::Request {
-        config: compiler_options,
-        debug: self.log_level == Some(log::Level::Debug),
-        graph: self.graph.clone(),
-        jsx_import_source_config_resolver: self
-          .jsx_import_source_config_resolver
-          .clone(),
-        hash_data: compiler_options_hash_data,
-        maybe_npm: Some(tsc::RequestNpmState {
-          cjs_tracker: self.cjs_tracker.clone(),
-          node_resolver: self.node_resolver.clone(),
-          npm_resolver: self.npm_resolver.clone(),
-        }),
-        maybe_tsbuildinfo,
-        root_names,
-        check_mode: self.options.type_check_mode,
-        initial_cwd: self.initial_cwd.clone(),
-        capture_emitted_files: false,
-      },
-      code_cache,
-    )?;
+    let compiler_options = check_group.compiler_options.clone();
+    let response = tsc::exec(tsc::Request {
+      config: compiler_options,
+      graph: self.graph.clone(),
+      maybe_npm: Some(tsc::RequestNpmState {
+        cjs_tracker: self.cjs_tracker.clone(),
+        node_resolver: self.node_resolver.clone(),
+        npm_resolver: self.npm_resolver.clone(),
+      }),
+      root_names,
+      check_mode: self.options.type_check_mode,
+      initial_cwd: self.initial_cwd.clone(),
+      capture_emitted_files: false,
+      maybe_tsbuildinfo,
+    })?;
+    if let Some(tsbuildinfo) = &response.maybe_tsbuildinfo {
+      self
+        .type_check_cache
+        .set_tsbuildinfo(first_root, tsbuildinfo);
+    }
 
     let ambient_modules = response.ambient_modules;
     log::debug!("Ambient Modules: {:?}", ambient_modules);
@@ -795,12 +689,6 @@ impl DiagnosticsByFolderRealIterator<'_> {
       true
     });
     diagnostics.extend(response_diagnostics);
-
-    if let Some(tsbuildinfo) = response.maybe_tsbuildinfo {
-      self
-        .type_check_cache
-        .set_tsbuildinfo(first_root, &tsbuildinfo);
-    }
 
     if !diagnostics.has_diagnostic()
       && let Some(check_hash) = maybe_check_hash

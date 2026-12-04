@@ -15,7 +15,6 @@ path = "lib.rs"
 
 [features]
 graph = ["deno_graph"]
-sync = ["deno_maybe_sync/sync", "deno_package_json/sync"]
 
 [dependencies]
 anyhow.workspace = true
