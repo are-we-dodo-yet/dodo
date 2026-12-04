@@ -1,0 +1,23 @@
+{
+  "imports": {
+    "@std/assert": "jsr:@std/assert@^1.0.0"
+  },
+  "fmt": {
+    "exclude": [
+      "vendor/"
+    ]
+  },
+  "lint": {
+    "exclude": [
+      "vendor/"
+    ]
+  },
+  "tasks": {
+    "check": "deno check mod.ts auto.ts fetch.ts tools/ tests/",
+    "test": "deno test --allow-read --allow-write tests/clone_test.ts tests/drain_test.ts tests/engine_abi_test.ts tests/errors_test.ts tests/gate_test.ts tests/library_test.ts tests/sframe_test.ts tests/transfer_test.ts tests/transport_test.ts tests/vendor_test.ts",
+    "test:ffi": "DENO_FAKE_MEDIA_DEVICES=1 deno test --unstable-ffi --allow-ffi=$RTCI_FFI_DIR --allow-env=RTCI_FFI_DIR --allow-read=$RTCI_FFI_DIR,. --allow-net=127.0.0.1 --allow-sys=networkInterfaces --no-prompt tests/loopback_test.ts tests/ice_loopback_test.ts tests/media_loopback_test.ts tests/worker_test.ts",
+    "fetch": "deno run --allow-net=github.com,release-assets.githubusercontent.com,objects.githubusercontent.com --allow-env=RTCI_FFI_DIR --allow-read=$RTCI_FFI_DIR --allow-write=$RTCI_FFI_DIR tools/fetch_library.ts",
+    "vendor:sync": "deno run --allow-read --allow-write tools/sync_vendor.ts",
+    "vendor:check": "deno run --allow-read tools/sync_vendor.ts --check"
+  }
+}
