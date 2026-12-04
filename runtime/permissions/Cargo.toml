@@ -38,11 +38,13 @@ unicode-normalization = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 dunce.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Pipes", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
 proptest = { workspace = true }
 sys_traits = { workspace = true, features = ["libc", "real", "winapi"] }
+tempfile.workspace = true
