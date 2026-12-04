@@ -22,6 +22,8 @@ use deno_permissions::PermissionCheckError;
 use deno_permissions::PermissionState;
 use deno_permissions::PermissionsContainer;
 
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub mod cgroup;
 mod ops;
 pub mod sys_info;
 

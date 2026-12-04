@@ -36,8 +36,9 @@ pub type DenoRtNodeCodeTranslator = NodeCodeTranslator<
   DenoRtNpmResolver,
   DenoRtSys,
 >;
-pub type DenoRtNodeResolver = deno_runtime::deno_node::NodeResolver<
+pub type DenoRtNodeResolver = node_resolver::NodeResolver<
   DenoInNpmPackageChecker,
+  DenoIsBuiltInNodeModuleChecker,
   DenoRtNpmResolver,
   DenoRtSys,
 >;

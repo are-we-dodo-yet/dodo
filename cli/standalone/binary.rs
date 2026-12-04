@@ -1128,6 +1128,7 @@ impl<'a> DenoCompileBinaryWriter<'a> {
       entrypoint_key: root_dir_url.specifier_key(entrypoint).into_owned(),
       preload_modules,
       require_modules,
+      no_node_compat: !self.cli_options.node_compat(),
       workspace_resolver: SerializedWorkspaceResolver {
         import_map: self.workspace_resolver.maybe_import_map().map(|i| {
           SerializedWorkspaceResolverImportMap {

@@ -1,26 +1,7 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
+pub use deno_process::ChildIpcSerialization;
 pub use impl_::*;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ChildIpcSerialization {
-  Json,
-  Advanced,
-}
-
-impl std::str::FromStr for ChildIpcSerialization {
-  type Err = deno_core::anyhow::Error;
-  fn from_str(s: &str) -> Result<Self, Self::Err> {
-    match s {
-      "json" => Ok(ChildIpcSerialization::Json),
-      "advanced" => Ok(ChildIpcSerialization::Advanced),
-      _ => Err(deno_core::anyhow::anyhow!(
-        "Invalid serialization type: {}",
-        s
-      )),
-    }
-  }
-}
 
 pub struct ChildPipeFd(pub i64, pub ChildIpcSerialization);
 

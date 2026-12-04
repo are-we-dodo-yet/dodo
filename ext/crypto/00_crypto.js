@@ -30,6 +30,7 @@ const {
   ObjectPrototypeIsPrototypeOf,
   SafeArrayIterator,
   StringPrototypeSlice,
+  Symbol,
   SymbolFor,
 } = primordials;
 
@@ -37,7 +38,8 @@ const webidl = core.loadExtScript("ext:deno_webidl/00_webidl.js");
 const { createFilteredInspectProxy } = core.loadExtScript(
   "ext:deno_web/01_console.js",
 );
-const { kKeyObject } = internals;
+const kKeyObject = Symbol("kKeyObject");
+internals.kKeyObject = kKeyObject;
 
 // op2-generated interface constructors expose the macro's internal
 // new-target signal (`_: bool`) as a formal parameter, giving the

@@ -175,6 +175,7 @@ deno_core::extension!(deno_cli_tsc,
       options.remapped_specifiers,
       options.request.initial_cwd,
       options.request.capture_emitted_files,
+      options.request.node_compat,
     ));
   },
   customizer = |ext: &mut deno_core::Extension| {
@@ -333,6 +334,7 @@ fn op_load_inner(
       &state.graph,
       state.maybe_tsbuildinfo.as_deref(),
       state.hash_data,
+      state.node_compat,
       state,
     )?
     .map(|res| LoadResponse {
@@ -492,6 +494,7 @@ struct State {
   current_dir: PathBuf,
   capture_emitted_files: bool,
   emitted_files: BTreeMap<String, String>,
+  node_compat: bool,
 }
 
 impl Default for State {
@@ -508,6 +511,7 @@ impl Default for State {
       current_dir: Default::default(),
       capture_emitted_files: false,
       emitted_files: Default::default(),
+      node_compat: true,
     }
   }
 }
@@ -524,6 +528,7 @@ impl State {
     remapped_specifiers: HashMap<String, ModuleSpecifier>,
     current_dir: PathBuf,
     capture_emitted_files: bool,
+    node_compat: bool,
   ) -> Self {
     State {
       hash_data,
@@ -537,6 +542,7 @@ impl State {
       current_dir,
       capture_emitted_files,
       emitted_files: Default::default(),
+      node_compat,
     }
   }
 
@@ -632,6 +638,7 @@ mod tests {
       HashMap::new(),
       resolve_cwd(None).unwrap().into_owned(),
       false,
+      true,
     );
     let mut op_state = OpState::new(None);
     op_state.put(state);
@@ -684,6 +691,7 @@ mod tests {
       hash_data,
       maybe_npm: None,
       maybe_tsbuildinfo: None,
+      node_compat: true,
       root_names: vec![(specifier.clone(), MediaType::TypeScript)],
       check_mode: TypeCheckMode::All,
       initial_cwd: resolve_cwd(None).unwrap().into_owned(),

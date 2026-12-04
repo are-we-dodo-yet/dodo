@@ -429,7 +429,9 @@ fn default_parse(
       || result.contains("frozen-lockfile")
       || result.contains("cert")
       || result.contains("check")
-      || result.contains("no-check");
+      || result.contains("no-check")
+      || result.contains("exts")
+      || result.contains("no-default-exts");
 
     if has_run_flags && !has_v8_help {
       return Err(CliError::new(
@@ -478,6 +480,7 @@ fn compile_args_without_check_parse(result: &ParseResult, flags: &mut Flags) {
   import_map_arg_parse(result, flags);
   no_remote_arg_parse(result, flags);
   no_npm_arg_parse(result, flags);
+  exts_arg_parse(result, flags);
   node_modules_and_vendor_dir_arg_parse(result, flags);
   node_conditions_args_parse(result, flags);
   config_args_parse(result, flags);
@@ -660,6 +663,21 @@ fn no_remote_arg_parse(result: &ParseResult, flags: &mut Flags) {
 fn no_npm_arg_parse(result: &ParseResult, flags: &mut Flags) {
   if result.get_bool("no-npm") {
     flags.no_npm = true;
+  }
+}
+
+fn exts_arg_parse(result: &ParseResult, flags: &mut Flags) {
+  if result.get_bool("no-default-exts") {
+    flags.no_default_exts = true;
+  }
+  if let Some(exts) = result.get_many("exts") {
+    for ext in exts {
+      if let Some(ext) = RuntimeExt::from_name(ext)
+        && !flags.exts.contains(&ext)
+      {
+        flags.exts.push(ext);
+      }
+    }
   }
 }
 

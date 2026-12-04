@@ -37,12 +37,12 @@ use deno_resolver::npm::NpmResolverSys;
 use deno_resolver::workspace::MappedResolution;
 use deno_resolver::workspace::PackageJsonDepResolution;
 use deno_resolver::workspace::WorkspaceResolver;
-use deno_runtime::deno_node::is_builtin_node_module;
 use deno_semver::Version;
 use deno_semver::VersionReq;
 use deno_semver::jsr::JsrDepPackageReq;
 use deno_semver::npm::NpmPackageReqReference;
 use node_resolver::NodeResolverSys;
+use node_resolver::is_builtin_node_module;
 
 use crate::node::CliNodeResolver;
 use crate::node::CliPackageJsonResolver;

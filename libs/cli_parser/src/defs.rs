@@ -4,6 +4,7 @@
 //! All definitions are `const` - they live in `.rodata` and cost zero
 //! runtime initialization.
 
+use crate::flags::RuntimeExt;
 use crate::types::*;
 
 /// Allowed values for the executable `--ext` flag (run/serve/eval/test/bench/
@@ -281,6 +282,17 @@ pub static COMPILE_ARGS: &[ArgDef] = &[
     .action(ArgAction::Set)
     .num_args(NumArgs::Exact(1))
 .help("(Unstable) The age in minutes, ISO-8601 duration or RFC3339 absolute timestamp (e.g. '120' for two hours, 'P2D' for two days, '2025-09-16' for cutoff date, '2025-09-16T12:00:00+00:00' for cutoff time, '0' to disable)"),
+
+  ArgDef::new("exts")
+    .long("exts")
+    .action(ArgAction::Append)
+    .num_args(NumArgs::Exact(1))
+    .require_equals()
+    .value_delimiter(',')
+    .value_parser(ValueParser::Choices(&RuntimeExt::ALL_NAMES))
+.help("Enable runtime extensions in addition to the default ones."),
+  ArgDef::new("no-default-exts").long("no-default-exts").set_true()
+.help("Disable the runtime extensions that are enabled by default. Re-enable individual ones with --exts"),
 ];
 
 pub static INSPECT_ARGS: &[ArgDef] = &[

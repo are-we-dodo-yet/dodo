@@ -299,6 +299,7 @@ pub async fn setup_npm_compat(
   resolved_compiler_options: Option<&Value>,
   manage_root_tsconfig: bool,
   type_check_remote: bool,
+  node_compat: bool,
 ) -> Result<Vec<InstalledJsrPackage>, AnyError> {
   crate::tsc::tsconfig_gen::ensure_deno_dir(project_root)?;
   let deno_json = read_deno_json(project_root)?;
@@ -456,13 +457,15 @@ pub async fn setup_npm_compat(
 
   // Ensure @types/node is available so Node globals (timers, node: builtins,
   // Buffer, URLPattern, ...) resolve under stock tooling.
-  let node_types = ensure_types_node(
-    project_root,
-    http_client,
-    npmrc,
-    use_global_cache_layout,
-  )
-  .await;
+  let node_types = if node_compat {
+    ensure_types_node(project_root, http_client, npmrc, use_global_cache_layout)
+      .await
+  } else {
+    NodeTypesSetup {
+      type_root: None,
+      undici_types_dir: None,
+    }
+  };
   if let Some(undici_types_dir) = &node_types.undici_types_dir {
     member_paths.insert(
       "undici-types".to_string(),

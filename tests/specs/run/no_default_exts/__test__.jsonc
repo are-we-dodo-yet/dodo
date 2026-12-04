@@ -1,0 +1,55 @@
+{
+  "tests": {
+    "globals": {
+      "args": "run --no-default-exts globals.ts",
+      "output": "number\nundefined undefined undefined undefined undefined\n"
+    },
+    "globals_exts_node": {
+      "args": "run --no-default-exts --exts=node globals.ts",
+      "output": "object\nobject function function function object\n"
+    },
+    "node_builtin": {
+      "args": "run --no-default-exts node_builtin.ts",
+      "output": "error: No such built-in module: node:fs\n    at [WILDCARD]node_builtin.ts:1:8\n",
+      "exitCode": 1
+    },
+    "node_builtin_dynamic": {
+      "args": "run --no-default-exts node_builtin_dynamic.ts",
+      "output": "node:fs No such built-in module: node:fs\nfs Import \"fs\" not a dependency[WILDCARD]"
+    },
+    "worker": {
+      "args": "run --allow-read --no-default-exts worker.ts",
+      "output": "undefined undefined number\n"
+    },
+    "npm_esm": {
+      "args": "run --no-default-exts npm_esm.js",
+      "output": "hello esm\n"
+    },
+    "npm_cjs": {
+      "args": "run --no-default-exts npm_cjs.js",
+      "output": "npm_cjs.out",
+      "exitCode": 1
+    },
+    "npm_cjs_default_exts": {
+      "args": "run npm_cjs.js",
+      "output": "3\n"
+    },
+    "check_timers": {
+      "tempDir": true,
+      "args": "check --no-default-exts check_timers.ts",
+      "output": "Check check_timers.ts\n"
+    },
+    "check_process": {
+      "tempDir": true,
+      "args": "check --no-default-exts check_process.ts",
+      "output": "check_process.out",
+      "exitCode": 1
+    },
+    "run_check_process": {
+      "tempDir": true,
+      "args": "run --check --no-default-exts check_process.ts",
+      "output": "check_process.out",
+      "exitCode": 1
+    }
+  }
+}

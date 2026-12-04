@@ -939,6 +939,30 @@ pub struct InternalFlags {
   pub force_bundle_mode: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeExt {
+  Node,
+}
+
+impl RuntimeExt {
+  pub const DEFAULT: &[RuntimeExt] = &[RuntimeExt::Node];
+  pub const ALL: [RuntimeExt; 1] = [RuntimeExt::Node];
+  pub const ALL_NAMES: [&'static str; 1] = Self::ALL.map(|v| v.as_str());
+
+  pub const fn as_str(&self) -> &'static str {
+    match self {
+      RuntimeExt::Node => "node",
+    }
+  }
+
+  pub fn from_name(value: &str) -> Option<Self> {
+    match value {
+      "node" => Some(RuntimeExt::Node),
+      _ => None,
+    }
+  }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub struct Flags {
   pub initial_cwd: Option<PathBuf>,
@@ -995,6 +1019,9 @@ pub struct Flags {
   /// Watch configuration for subcommands that support `--watch`. `paths` is
   /// only populated for subcommands whose `--watch` accepts values.
   pub watch: Option<WatchFlagsWithPaths>,
+
+  pub no_default_exts: bool,
+  pub exts: Vec<RuntimeExt>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Default, Serialize, Deserialize)]
@@ -1045,6 +1072,11 @@ impl PermissionFlags {
   }
 }
 impl Flags {
+  pub fn is_ext_enabled(&self, ext: RuntimeExt) -> bool {
+    (!self.no_default_exts && RuntimeExt::DEFAULT.contains(&ext))
+      || self.exts.contains(&ext)
+  }
+
   pub fn has_permission(&self) -> bool {
     self.permissions.has_permission()
   }

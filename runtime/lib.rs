@@ -13,8 +13,10 @@ pub use deno_image;
 pub use deno_inspector_server;
 pub use deno_io;
 pub use deno_kv;
+#[cfg(feature = "node")]
 pub use deno_napi;
 pub use deno_net;
+#[cfg(feature = "node")]
 pub use deno_node;
 pub use deno_os;
 pub use deno_permissions;

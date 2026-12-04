@@ -18,6 +18,7 @@ exclude_runtime_main_js = []
 # loading JS sources at runtime. Extensions' `lazy_loaded_*` files are read
 # from disk via their `LoadedFromFsDuringSnapshot` paths.
 hmr = ["transpile"]
+node = ["dep:deno_napi", "dep:deno_node", "dep:deno_node_crypto", "dep:deno_node_sqlite"]
 snapshot = ["transpile"]
 transpile = ["deno_ast"]
 
@@ -50,11 +51,11 @@ deno_image.workspace = true
 deno_inspector_server.workspace = true
 deno_io.workspace = true
 deno_kv.workspace = true
-deno_napi.workspace = true
+deno_napi = { workspace = true, optional = true }
 deno_net.workspace = true
-deno_node.workspace = true
-deno_node_crypto.workspace = true
-deno_node_sqlite.workspace = true
+deno_node = { workspace = true, optional = true }
+deno_node_crypto = { workspace = true, optional = true }
+deno_node_sqlite = { workspace = true, optional = true }
 deno_os.workspace = true
 deno_path_util.workspace = true
 deno_permissions.workspace = true

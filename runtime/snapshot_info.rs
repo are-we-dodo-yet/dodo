@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use deno_core::Extension;
+#[cfg(feature = "node")]
 use deno_resolver::npm::DenoInNpmPackageChecker;
+#[cfg(feature = "node")]
 use deno_resolver::npm::NpmResolver;
 
 use crate::ops;
@@ -14,7 +16,7 @@ pub fn get_extensions_in_snapshot() -> Vec<Extension> {
   // `runtime/worker.rs`, `runtime/web_worker.rs`, `runtime/snapshot_info.rs`
   // and `runtime/snapshot.rs`!
   let fs = std::sync::Arc::new(deno_fs::RealFs);
-  vec![
+  let mut extensions = vec![
     deno_telemetry::deno_telemetry::init(),
     deno_webidl::deno_webidl::init(),
     deno_web::deno_web::init(
@@ -41,12 +43,18 @@ pub fn get_extensions_in_snapshot() -> Vec<Extension> {
     deno_cron::deno_cron::init(Box::new(
       deno_cron::local::LocalCronHandler::new(),
     )),
-    deno_napi::deno_napi::init(None),
+  ];
+  #[cfg(feature = "node")]
+  extensions.push(deno_napi::deno_napi::init(None));
+  extensions.extend([
     deno_http::deno_http::init(deno_http::Options::default()),
     deno_io::deno_io::init(Some(Default::default())),
     deno_fs::deno_fs::init(fs.clone()),
     deno_os::deno_os::init(Default::default()),
     deno_process::deno_process::init(Default::default()),
+  ]);
+  #[cfg(feature = "node")]
+  extensions.extend([
     deno_node_crypto::deno_node_crypto::init(),
     deno_node_sqlite::deno_node_sqlite::init(),
     deno_node::deno_node::init::<
@@ -54,6 +62,8 @@ pub fn get_extensions_in_snapshot() -> Vec<Extension> {
       NpmResolver<sys_traits::impls::RealSys>,
       sys_traits::impls::RealSys,
     >(None, fs.clone()),
+  ]);
+  extensions.extend([
     ops::runtime::deno_runtime::init("deno:runtime".parse().unwrap()),
     ops::worker_host::deno_worker_host::init(
       Arc::new(|_| unreachable!("not used in snapshot.")),
@@ -68,5 +78,6 @@ pub fn get_extensions_in_snapshot() -> Vec<Extension> {
     ops::bootstrap::deno_bootstrap::init(None, false),
     runtime::init(),
     ops::web_worker::deno_web_worker::init(),
-  ]
+  ]);
+  extensions
 }

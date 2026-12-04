@@ -362,6 +362,28 @@ pub static LAZILY_LOADED_STATIC_ASSETS: Lazy<
   .collect()
 });
 
+pub(crate) const NO_NODE_GLOBALS_DTS: &str = r#"declare function setTimeout<T extends any[]>(
+  callback: (...args: T) => void,
+  delay?: number,
+  ...args: T
+): number;
+declare function setInterval<T extends any[]>(
+  callback: (...args: T) => void,
+  delay?: number,
+  ...args: T
+): number;
+declare function clearTimeout(id?: number): void;
+declare function clearInterval(id?: number): void;
+
+declare namespace NodeJS {
+  interface Timeout {}
+}
+
+declare module "node:net" {
+  interface Socket {}
+}
+"#;
+
 pub fn lib_names() -> Vec<String> {
   let mut out =
     Vec::with_capacity(crate::tsc::LAZILY_LOADED_STATIC_ASSETS.len());
@@ -537,6 +559,7 @@ pub struct Request {
   pub hash_data: u64,
   pub maybe_npm: Option<RequestNpmState>,
   pub maybe_tsbuildinfo: Option<String>,
+  pub node_compat: bool,
   /// A vector of strings that represent the root/entry point modules for the
   /// program.
   pub root_names: Vec<(ModuleSpecifier, MediaType)>,
@@ -1137,6 +1160,7 @@ pub trait Mapper {
   ) -> Option<&ModuleSpecifier>;
 }
 
+#[allow(clippy::too_many_arguments, reason = "load context")]
 pub fn load_for_tsc<T: LoadContent, M: Mapper>(
   load_specifier: &str,
   maybe_npm: Option<&RequestNpmState>,
@@ -1144,6 +1168,7 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
   graph: &ModuleGraph,
   maybe_tsbuildinfo: Option<&str>,
   hash_data: u64,
+  node_compat: bool,
   remapper: &M,
 ) -> Result<Option<LoadResponse<T>>, LoadError> {
   fn load_from_node_modules<T: LoadContent>(
@@ -1188,6 +1213,14 @@ pub fn load_for_tsc<T: LoadContent, M: Mapper>(
   // handle the request for that module here.
   } else if load_specifier == MISSING_DEPENDENCY_SPECIFIER {
     None
+  } else if load_specifier == "asset:///lib.node.d.ts" && !node_compat {
+    let source: Arc<str> = format!(
+      "/// <reference no-default-lib=\"true\"/>\n{NO_NODE_GLOBALS_DTS}"
+    )
+    .into();
+    hash = get_maybe_hash(Some(source.as_ref()), hash_data);
+    media_type = MediaType::Dts;
+    Some(T::from_arc_str(source))
   } else if load_specifier == "asset:///lib.node.d.ts" {
     // With a single global symbol table, loading both the built-in `@types/node`
     // and a user-installed one duplicates every node declaration. If the user

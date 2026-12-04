@@ -114,6 +114,10 @@ pub struct Metadata {
   /// Auto-update release base URL from deno.json `desktop.release.baseUrl`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub release_base_url: Option<String>,
+
+  // TODO: Vec<RuntimeExt>
+  #[serde(default)]
+  pub no_node_ext: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
