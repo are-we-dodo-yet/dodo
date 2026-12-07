@@ -1,15 +1,7 @@
 #!/usr/bin/env -S deno run --check --allow-write=. --allow-read=. --lock=./tools/deno.lock.json
 // Copyright 2018-2026 the Deno authors. MIT license.
 
-// export const INSTALL_DENO = {
-//   name: "Install Deno",
-//   uses: "denoland/setup-deno@v2",
-//   with: { "deno-version": "v2.x" },
-// };
-
-
-
-
+import { Steps } from "./steps.ts";
 import {
   APPLE_SIGNING_OPTIONS,
   AZURE_LOGIN,
@@ -67,8 +59,8 @@ export function sign(
     {
       shell: windows ? "pwsh" : "bash",
       env: platform === SUPPORTED_PLATFORM.MACOS
-        ? { ARCH, ...APPLE_SIGNING_OPTIONS }
-        : { ARCH },
+        ? { ARCH: String(ARCH), ...APPLE_SIGNING_OPTIONS }
+        : { ARCH: String(ARCH) },
     },
   );
 

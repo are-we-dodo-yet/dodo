@@ -79,7 +79,7 @@ export function build({
     });
   }
 
-  let macPrebuildStep;
+  let macPrebuildStep: string | undefined;
   if (PLATFORM === SUPPORTED_PLATFORM.MACOS) {
     macPrebuildStep = steps.add(
       "MacOS Prebuild",
@@ -95,7 +95,7 @@ export function build({
     steps.add(
       "Install MacOS ARM64 LLD",
       "/tools/install_prebuilt.js ld64.lld",
-      { dependencies: [macPrebuildStep] },
+      { dependencies: macPrebuildStep ? [macPrebuildStep] : undefined },
     );
   }
 
@@ -135,7 +135,7 @@ export function build({
       "Trace Startup Order",
       "./scripts/trace_startup_order.sh",
       {
-        env: { ...env, PLATFORM },
+        env: { ...env, PLATFORM: String(PLATFORM) },
       },
     );
 
