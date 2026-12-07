@@ -5,7 +5,7 @@ if command -v rustup >/dev/null 2>&1; then
   if ! rustup --version 2>&1 | grep -q '1\.29\.0'; then exit 0; fi
   echo "Detected broken rustup 1.29.0, replacing with 1.28.2"
 fi
-case "${RUNNER_OS}-${RUNNER_ARCH}" in
+case "${PLATFORM}-${ARCH}" in
 Linux-X64)
   target=x86_64-unknown-linux-gnu
   ext=
@@ -31,7 +31,7 @@ Windows-ARM64)
   ext=.exe
   ;;
 *)
-  echo "Unsupported: ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1
+  echo "Unsupported: ${PLATFORM}-${ARCH}"; exit 1
   ;;
 esac
 curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -fsSL \

@@ -3,59 +3,101 @@
 /**
  * Build steps for Dodo release and debug builds.
  */
-import { step, type StepLike } from "jsr:@david/gagen@0.3.1";
-import { template } from "./templates.ts";
+import { Steps } from "./steps.ts";
 import {
   DEFAULT_BINARIES,
   DEFAULT_PACKAGES,
   GITHUB_TOKEN,
-  INSTALL_DENO,
-  INSTALL_NODE,
-  INSTALL_PYTHON,
-  INSTALL_RUST,
+  LLVM_VERSION,
   PANIC_TRACE,
   PANIC_TRACE_FRAME_POINTER,
-  PLATFORM,
-  USE_SYSROOT,
-  V8,
-  WINDOWS_PYTHON_CLEANUP,
+  SUPPORTED_ARCHITECTURE,
+  SUPPORTED_PLATFORM,
+  SYSROOT_TIMEOUT,
 } from "./constants.ts";
 
 type BuildOptions = {
-  release?: boolean;
-  os?: "LINUX" | "MAC" | "WINDOWS";
-  arch?: "x86_64" | "aarch64";
-  targets?: { packages?: string[]; bins?: string[] };
-  useSysroot?: boolean;
-  framePointers?: boolean;
-  runStartupOrder?: boolean;
+  release: boolean;
+  platform: SUPPORTED_PLATFORM;
+  arch: SUPPORTED_ARCHITECTURE;
+  targets: { packages?: string[]; binaries?: string[] };
+  useSysroot: boolean;
+  hasFramePointers: boolean;
+  traceStartupOrder: boolean;
 };
 
 export function build({
   release = false,
-  os = "LINUX",
-  arch = "aarch64",
+  platform: PLATFORM = SUPPORTED_PLATFORM.LINUX,
+  arch: ARCH = SUPPORTED_ARCHITECTURE.ARM64,
   targets: {
     packages = DEFAULT_PACKAGES,
-    bins = DEFAULT_BINARIES,
+    binaries: bins = DEFAULT_BINARIES,
   } = {},
   useSysroot,
-  framePointers: hasFramePointers,
-  runStartupOrder: traceStartupOrder,
-}: BuildOptions = {}): readonly StepLike[] {
-  const isLinux = os === "LINUX",
-    // isMacos = os === "MAC",
-    isWindows = os === "WINDOWS",
-    isAarch64 = arch === "aarch64",
-    { LIB, BIN } = PLATFORM[os];
+  hasFramePointers,
+  traceStartupOrder,
+}: Partial<BuildOptions> = {}) {
+  const steps = new Steps();
 
-  const steps = [INSTALL_RUST, INSTALL_DENO, INSTALL_NODE, INSTALL_PYTHON];
+  steps.add(
+    "Pre-install Rustup",
+    "./scripts/install_rust.sh",
+  );
 
-  if (isWindows) steps.push(WINDOWS_PYTHON_CLEANUP);
-  if (isLinux && useSysroot) steps.push(USE_SYSROOT);
+  steps.add(
+    "Install Rust Toolchain",
+    "dsherret/rust-toolchain-file@v1",
+  );
 
-  // TODO:
-  // if (isMacos) steps.push(macosPrebuiltStep(isAarch64));
+  steps.add(
+    "Install Deno",
+    "denoland/setup-deno@v2",
+    { with: { "deno-version": "v2.x" } },
+  );
+
+  steps.add(
+    "Install Node",
+    "actions/setup-node@v6",
+    { with: { "node-version": 22 } },
+  );
+
+  steps.add(
+    "Install Python",
+    "actions/setup-python@v6",
+    { with: { "python-version": "3.11" } },
+  );
+
+  if (PLATFORM === SUPPORTED_PLATFORM.WINDOWS) {
+    steps.add("Remove Unused Pythons", "python_cleanup.ps1", { shell: "pwsh" });
+  }
+
+  if (useSysroot && PLATFORM === SUPPORTED_PLATFORM.LINUX) {
+    steps.add("Setup incremental Link-time Optimization and Sysroot Build", "use_sysroot.sh", {
+      timeoutMinutes: SYSROOT_TIMEOUT,
+      env: { LLVM_VERSION }
+    });
+  }
+
+  let macPrebuildStep;
+  if (PLATFORM === SUPPORTED_PLATFORM.MACOS) {
+    macPrebuildStep = steps.add(
+      "MacOS Prebuild",
+      'echo "${GITHUB_WORKSPACE}/third_party/prebuilt/mac" >> $GITHUB_PATH',
+      { env: { GITHUB_TOKEN } },
+    );
+  }
+
+  if (
+    PLATFORM === SUPPORTED_PLATFORM.MACOS &&
+    ARCH === SUPPORTED_ARCHITECTURE.ARM64
+  ) {
+    steps.add(
+      "Install MacOS ARM64 LLD",
+      "/tools/install_prebuilt.js ld64.lld",
+      { dependencies: [macPrebuildStep] },
+    );
+  }
 
   const BUILD_COMMAND = "cargo build --locked" + (release ? " --release" : "") +
     packages.map((p) => `-p ${p}`).join(" ") +
@@ -65,94 +107,86 @@ export function build({
       : ` --features=${PANIC_TRACE}`);
 
   if (hasFramePointers) {
-    steps.push({
-      name: "Configure frame-pointer panic traces",
-      run: template("frame_pointer.sh"),
-    });
+    steps.add(
+      "Configure frame-pointer panic traces",
+      "./scripts/frame_pointer_config.sh",
+    );
   }
 
   if (!traceStartupOrder) {
-    steps.push({
-      name: `Build ${release ? "release" : "debug"}`,
+    steps.add("Build", BUILD_COMMAND, {
       env: release
         ? { DENO_SNAPSHOT_MINIFY_SOURCES: "1" }
         : { CARGO_PROFILE_DEV_DEBUG: "0" },
-      run: BUILD_COMMAND,
     });
   }
 
   if (release && traceStartupOrder) {
-    const STARTUP_ORDER_FILEPATH = `target/release/startup-order-${
-      isAarch64 ? "aarch64-apple-darwin" : "x86_64-unknown-linux-gnu"
-    }.order`;
+    const env = {
+      NO_COLOR: "1",
+      STARTUP_ORDER_FILEPATH: `target/release/startup-order-${
+        ARCH === SUPPORTED_ARCHITECTURE.ARM64
+          ? "aarch64-apple-darwin"
+          : "x86_64-unknown-linux-gnu"
+      }.order`,
+    };
 
-    steps.push(
+    steps.add(
+      "Trace Startup Order",
+      "./scripts/trace_startup_order.sh",
       {
-        name: "Trace startup order",
-        run: template(`trace_startup_order.${os}.sh`, {
-          STARTUP_ORDER_FILEPATH,
-        }),
-        env: { NO_COLOR: "1" },
+        env: { ...env, PLATFORM },
       },
+    );
+
+    steps.add(
+      "Build Deno With Traced Startup Order",
+      BUILD_COMMAND,
       {
-        name: "Relink release deno with startup order",
-        run: BUILD_COMMAND,
         env: {
           DENO_SNAPSHOT_MINIFY_SOURCES: "1",
           DENO_USE_STARTUP_ORDER: "1",
           DENO_STARTUP_ORDER_FILE:
-            `\\${"{{ github.workspace }}"}${STARTUP_ORDER_FILEPATH}`,
+            `\\${"{{ github.workspace }}"}${env.STARTUP_ORDER_FILEPATH}`,
         },
       },
-      {
-        name: "Verify startup order",
-        run: template("verify_startup_order.sh", {
-          STARTUP_ORDER_FILEPATH,
-        }),
-        env: { NO_COLOR: "1" },
-      },
+    );
+
+    steps.add(
+      "Verify Startup Order",
+      "./scripts/verify_startup_order.sh",
+      { env },
     );
   }
 
   if (release) {
-    steps.push({
-      name: "Build QuickJS backend",
-      run: template(isWindows ? "build_quickjs.ps1" : "build_quickjs.sh", {
-        V8,
-        LIB,
-        BIN,
-      }),
-    });
+    steps.add(
+      "Build QuickJS Backend",
+      PLATFORM === SUPPORTED_PLATFORM.WINDOWS
+        ? "./scripts/quickjs_build.ps1"
+        : "./scripts/quickjs_build.sh",
+      {
+        env: {/* TODO: BIN, LIB */},
+      },
+    );
 
-    if (isLinux && !isAarch64) {
-      steps.push({
-        name: "Create source tarball",
-        run: template("tarball.sh"),
-      });
+    if (
+      PLATFORM === SUPPORTED_PLATFORM.LINUX &&
+      ARCH === SUPPORTED_ARCHITECTURE.X86
+    ) {
+      steps.add(
+        "Tarball",
+        "./scirpts/tarball.sh",
+      );
     }
 
-    steps.push({
-      name: "Generate type declarations",
-      run: `target/release/deno${BIN} types > lib.deno.d.ts`,
-    });
+    steps.add(
+      "Generate Type Declarations",
+      `target/release/deno${
+        SUPPORTED_PLATFORM.WINDOWS ? ".exe" : ""
+      } types > lib.deno.d.ts`,
+    );
   }
 
-  return steps.map(step);
-}
-
-function macosPrebuiltStep(isAarch64: boolean): StepLike {
-  const prebuiltStep = step({
-    name: "Setup macOS prebuilt",
-    env: { GITHUB_TOKEN },
-    run: 'echo "${GITHUB_WORKSPACE}/third_party/prebuilt/mac" >> $GITHUB_PATH',
-  });
-
-  if (isAarch64) {
-    return step.dependsOn(prebuiltStep)({
-      name: "Install macOS aarch64 lld",
-      env: { GITHUB_TOKEN },
-      run: "./tools/install_prebuilt.js ld64.lld",
-    });
-  }
-  return prebuiltStep;
+  return steps;
 }
