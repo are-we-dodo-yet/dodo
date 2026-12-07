@@ -44,7 +44,7 @@ use denort::run::RunOptions;
 /// makes the failure mode obvious instead of "the desktop app silently won't
 /// launch".
 const _: () = assert!(
-  laufey::LAUFEY_API_VERSION == 35,
+  laufey::LAUFEY_API_VERSION == 36,
   "LAUFEY_API_VERSION mismatch: update this assert and the prebuilt backend release pin in cli/tools/desktop.rs when laufey bumps its API version",
 );
 
@@ -61,6 +61,10 @@ struct WefDesktopApi {
   /// Singleton for the unified-mux DevTools window. Without this, every
   /// `openDevtools()` call would spawn another DevTools window.
   devtools_window: Mutex<Option<u32>>,
+  /// URL the app's own pages are served from. Every window trusts its origin,
+  /// so only the app's pages can call bindings unless the app trusts others
+  /// (are-we-dodo-yet/dodo#43).
+  app_url: String,
 }
 
 impl WefDesktopApi {
@@ -84,6 +88,15 @@ impl WefDesktopApi {
     let closed_windows = self.closed_windows.clone();
     let open_windows_on_close = self.open_windows.clone();
     let shown = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    // Windows are only ever navigated, never `load()`ed, so laufey would
+    // otherwise trust no origin and reject every binding call.
+    if window.set_trusted_origins(&[&self.app_url]).is_err() {
+      log::warn!(
+        "[desktop] {:?} has no origin; bindings are unavailable",
+        self.app_url
+      );
+    }
 
     window
       .on_keyboard_event(move |ev| {
@@ -502,6 +515,21 @@ impl denort::desktop::DesktopApi for WefDesktopApi {
 
   fn navigate(&self, window_id: u32, url: &str) {
     laufey::Window::from_id(window_id).navigate(url);
+  }
+
+  fn set_trusted_origins(
+    &self,
+    window_id: u32,
+    origins: &[String],
+  ) -> Result<(), String> {
+    let origins: Vec<&str> = origins.iter().map(String::as_str).collect();
+    laufey::Window::from_id(window_id)
+      .set_trusted_origins(&origins)
+      .map_err(|err| err.to_string())
+  }
+
+  fn trust_any_origin(&self, window_id: u32) {
+    laufey::Window::from_id(window_id).trust_any_origin();
   }
 
   fn quit(&self) {
@@ -1797,6 +1825,13 @@ async fn run_desktop(
   // the default window title. Moved into the op_state_init closure below.
   let app_name = data.metadata.app_name.clone();
 
+  // The URL the initial window loads: the external dev server when one runs,
+  // otherwise the app's own `Deno.serve()` on the desktop serve port.
+  let poll_serve_port = external_dev_url.is_none();
+  let url = external_dev_url
+    .unwrap_or_else(|| format!("http://127.0.0.1:{}", desktop_serve_port));
+  let app_url = url.clone();
+
   let run_opts = RunOptions {
     auto_serve: true,
     serve_port: Some(desktop_serve_port),
@@ -1819,6 +1854,7 @@ async fn run_desktop(
         trays: Arc::new(Mutex::new(HashMap::new())),
         notifications: Arc::new(Mutex::new(HashMap::new())),
         devtools_window: Mutex::new(None),
+        app_url: app_url.clone(),
       };
 
       // Forward macOS dock-reopen callbacks (clicking the dock icon while
@@ -1878,9 +1914,6 @@ async fn run_desktop(
   // Run the Deno runtime and Laufey event loop concurrently.
   // We spawn the runtime first, wait for the server to be ready,
   // then navigate the webview.
-  let poll_serve_port = external_dev_url.is_none();
-  let url = external_dev_url
-    .unwrap_or_else(|| format!("http://127.0.0.1:{}", desktop_serve_port));
   log::debug!("[desktop] starting runtime and laufey event loop");
   let run_fut =
     denort::run::run_with_options(Arc::new(sys.clone()), sys, data, run_opts);

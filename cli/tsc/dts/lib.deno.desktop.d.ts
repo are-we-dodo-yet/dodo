@@ -606,6 +606,12 @@ declare namespace Deno {
 
     /** Expose `fn` to the webview under `name`.
      *
+     * `fn` runs with the app's permissions, so only pages from origins the
+     * window trusts can call it: by default the app's own (see
+     * {@linkcode BrowserWindow.setTrustedOrigins}). A call from any other
+     * page, including one the window navigated to after leaving the app, is
+     * rejected before `fn` runs.
+     *
      * The resolved value must be serializable; see
      * {@linkcode BrowserWindowSerializable}. This is checked even when `T` is
      * left to its default, so returning e.g. a `Date` is a type error rather
@@ -650,6 +656,23 @@ declare namespace Deno {
     hide(): void;
     focus(): void;
     navigate(url: string): void;
+    /** Let only pages from `origins` call the window's bindings, replacing
+     * the origins it trusted before. By default a window trusts the app's own
+     * origin: the `Deno.serve()` address of the compiled app
+     * (`http://127.0.0.1:<port>`), or the dev server's in framework dev mode.
+     * Pass it too if the app's own pages must keep calling bindings.
+     *
+     * Each entry is reduced to its origin, so `"https://example.com/app"`
+     * trusts `"https://example.com"`. Origins compare exactly:
+     * `http://localhost:8000` is not `http://127.0.0.1:8000`.
+     *
+     * @throws {TypeError} If an entry has an opaque origin, such as a `data:`
+     * or `file:` URL, or is not a URL. Nothing is changed. */
+    setTrustedOrigins(origins: string[]): void;
+    /** Let any page with a non-opaque origin call the window's bindings,
+     * including websites the window navigates to. Bindings run with the app's
+     * permissions, so prefer {@linkcode BrowserWindow.setTrustedOrigins}. */
+    trustAnyOrigin(): void;
     /** Open a DevTools window.
      *
      * By default both targets are shown. Pass an options object to
@@ -897,6 +920,8 @@ declare namespace Deno {
      * const tray = new Deno.Tray();
      * tray.setIcon(iconBytes);
      * const panel = tray.attachPanel({ url: "https://localhost:8000/panel" });
+     * // The panel is not served by the app, so its origin must be trusted.
+     * panel.window.setTrustedOrigins(["https://localhost:8000"]);
      * panel.window.bind("doThing", async () => { ... });
      * ```
      *

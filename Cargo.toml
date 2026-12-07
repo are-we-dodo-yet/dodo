@@ -507,8 +507,8 @@ if_chain = "1.0.2"
 insta = "1.39.0"
 itoa = "1.0.14"
 keyring = "4.2.0"
-laufey = { git = "https://github.com/are-we-dodo-yet/laufey", rev = "3b286491a2caa81a5ae369840663990729a052f1" }
-laufey-bundle = { git = "https://github.com/are-we-dodo-yet/laufey", rev = "3b286491a2caa81a5ae369840663990729a052f1" }
+laufey = { git = "https://github.com/ftaddia/laufey", rev = "3830625f3d7a94f5c1fc421fc2aa9088a565bccb" }
+laufey-bundle = { git = "https://github.com/ftaddia/laufey", rev = "3830625f3d7a94f5c1fc421fc2aa9088a565bccb" }
 lazy_static = "1.5.0"
 libnghttp2 = "1.68.0"
 markup5ever_rcdom = "0.39.0"
