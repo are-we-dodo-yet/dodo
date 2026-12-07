@@ -1,4 +1,3 @@
-#!/usr/bin/env -S deno run --check --allow-write=. --allow-read=. --lock=./tools/deno.lock.json
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 import { Steps } from "./steps.ts";
@@ -47,7 +46,7 @@ export function sign(
       steps.add(
         "Install Rust-Codesign",
         "/tools/install_prebuilt.js rcodesign",
-        { env: { GITHUB_TOKEN }, dependencies: [installDenoStep] },
+        { env: { GITHUB_TOKEN }, needs: [installDenoStep] },
       );
       break;
     }
@@ -55,7 +54,7 @@ export function sign(
 
   steps.add(
     "Pre-release",
-    windows ? "sign.ps1" : `sign.${platform}.sh`,
+    windows ? "./scripts/sign.ps1" : `./scripts/sign.${platform}.sh`,
     {
       shell: windows ? "pwsh" : "bash",
       env: platform === SUPPORTED_PLATFORM.MACOS

@@ -1,73 +1,55 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
+import { step } from "jsr:@david/gagen@0.3.1";
+
 export type StepOptions = {
   with?: Record<string, unknown>;
   env?: Record<string, string>;
-  shell?: string;
-  dependencies?: string[];
+  shell?: "bash" | "pwsh";
+  needs?: string[];
   timeoutMinutes?: number;
-  continueOnError?: boolean;
 };
 
-export type StepEntry = {
+export type StepEntry = StepOptions & {
   name: string;
   id?: string;
   uses?: string;
   run?: string;
-  with?: Record<string, unknown>;
-  env?: Record<string, string>;
-  shell?: string;
-  if?: string;
-  "timeout-minutes"?: number;
-  "continue-on-error"?: boolean;
-  "needs"?: string[];
 };
 
 let stepCounter = 0;
 
 export class Steps {
   #steps: StepEntry[] = [];
-  #prefix: string;
-
-  constructor(prefix = "") {
-    this.#prefix = prefix;
-  }
+  #baseDir: string = new URL(".", import.meta.url).pathname;
 
   add(
     name: string,
-    commandOrUses: string,
-    options?: StepOptions,
+    actionOrScript: string,
+    options: StepOptions = {},
   ): string {
-    const id = `step_${stepCounter++}`;
-    const entry: StepEntry = {
-      name: this.#prefix ? `${this.#prefix}: ${name}` : name,
-      id,
-    };
+    const id = `step_${stepCounter++}`,
+      entry: StepEntry = {
+        name,
+        id,
+        ...options,
+      };
 
-    if (commandOrUses.startsWith("./") || commandOrUses.startsWith("/")) {
-      entry.run = commandOrUses;
+    if (/^[a-zA-Z][^@]*\/[^@]*@/.test(actionOrScript)) {
+      entry.uses = actionOrScript;
     } else {
-      entry.uses = commandOrUses;
-    }
-
-    if (options) {
-      if (options.with) entry.with = options.with;
-      if (options.env) entry.env = options.env;
-      if (options.shell) entry.shell = options.shell;
-      if (options.timeoutMinutes) entry["timeout-minutes"] = options.timeoutMinutes;
-      if (options.continueOnError) entry["continue-on-error"] = options.continueOnError;
-      if (options.dependencies?.length) entry.needs = options.dependencies;
+      entry.run = actionOrScript.startsWith("./")
+        ? Deno.readTextFileSync(
+          new URL(actionOrScript, `file://${this.#baseDir}`).pathname,
+        )
+        : actionOrScript;
     }
 
     this.#steps.push(entry);
     return id;
   }
 
-  toYaml(): StepEntry[] {
-    return this.#steps;
-  }
-
-  get length(): number {
-    return this.#steps.length;
+  getAll() {
+    return this.#steps.map(step);
   }
 }
