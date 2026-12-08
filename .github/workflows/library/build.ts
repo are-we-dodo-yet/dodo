@@ -22,7 +22,6 @@ type BuildOptions = {
   arch: SUPPORTED_ARCHITECTURE;
   targets: { packages?: string[]; binaries?: string[] };
   useSysroot: boolean;
-  hasFramePointers: boolean;
   traceStartupOrder: boolean;
 };
 
@@ -35,7 +34,6 @@ export function build({
     binaries: bins = DEFAULT_BINARIES,
   } = {},
   useSysroot,
-  hasFramePointers,
   traceStartupOrder,
 }: Partial<BuildOptions> = {}) {
   const steps = new Steps();
@@ -72,11 +70,24 @@ export function build({
     steps.add("Remove Unused Pythons", "python_cleanup.ps1", { shell: "pwsh" });
   }
 
-  if (useSysroot && PLATFORM === SUPPORTED_PLATFORM.LINUX) {
-    steps.add("Setup incremental Link-time Optimization and Sysroot Build", "use_sysroot.sh", {
-      timeoutMinutes: SYSROOT_TIMEOUT,
-      env: { LLVM_VERSION }
-    });
+  if (PLATFORM === SUPPORTED_PLATFORM.LINUX) {
+    if (useSysroot) {
+      steps.add(
+        "Setup incremental Link-time Optimization and Sysroot Build",
+        "use_sysroot.sh",
+        {
+          timeoutMinutes: SYSROOT_TIMEOUT,
+          env: { LLVM_VERSION },
+        },
+      );
+    }
+
+    if (release) {
+      steps.add(
+        "Configure frame-pointer panic traces",
+        "./scripts/frame_pointer_config.sh",
+      );
+    }
   }
 
   let macPrebuildStep: string | undefined;
@@ -95,23 +106,16 @@ export function build({
     steps.add(
       "Install MacOS ARM64 LLD",
       "/tools/install_prebuilt.js ld64.lld",
-      { dependencies: macPrebuildStep ? [macPrebuildStep] : undefined },
+      { needs: macPrebuildStep ? [macPrebuildStep] : undefined },
     );
   }
 
   const BUILD_COMMAND = "cargo build --locked" + (release ? " --release" : "") +
     packages.map((p) => `-p ${p}`).join(" ") +
     bins.map((bin) => `--bin ${bin}`).join(" ") +
-    (hasFramePointers
+    (PLATFORM === SUPPORTED_PLATFORM.LINUX && release
       ? ` --features=${PANIC_TRACE_FRAME_POINTER} -Zbuild-std=core,alloc,std,proc_macro,panic_abort`
       : ` --features=${PANIC_TRACE}`);
-
-  if (hasFramePointers) {
-    steps.add(
-      "Configure frame-pointer panic traces",
-      "./scripts/frame_pointer_config.sh",
-    );
-  }
 
   if (!traceStartupOrder) {
     steps.add("Build", BUILD_COMMAND, {
@@ -176,7 +180,7 @@ export function build({
     ) {
       steps.add(
         "Tarball",
-        "./scirpts/tarball.sh",
+        "./scripts/tarball.sh",
       );
     }
 

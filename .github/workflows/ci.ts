@@ -18,6 +18,12 @@ import {
   BENCHMARK_SECTIONS,
   sectionFile,
 } from "../../tools/build_benchmark_jsons.ts";
+import { build } from "./library/build.ts";
+import { sign } from "./library/sign.ts";
+import {
+  SUPPORTED_ARCHITECTURE,
+  SUPPORTED_PLATFORM,
+} from "./library/constants.ts";
 
 // Bump this number when you want to purge the cache.
 // Note: the tools/release/01_bump_crate_versions.ts script will update this version
@@ -618,30 +624,13 @@ const buildJobs = buildItems.map((rawBuildItem) => {
   // Linux release artifacts use frame pointers for stack walking, so their
   // DWARF unwind tables can be removed during packaging. Rebuild std to keep
   // the frame-pointer chain intact through Rust code.
-  const usesFramePointerPanicTrace = rawBuildItem.profile === "release" &&
-    rawBuildItem.os === "linux";
-  const buildStdArgs = usesFramePointerPanicTrace
-    ? " -Zbuild-std=core,alloc,std,proc_macro,panic_abort"
-    : "";
-  const panicTraceFeatures = usesFramePointerPanicTrace
-    ? "deno/panic-trace-frame-pointer"
-    : "deno/panic-trace";
-  const usesStartupOrder = rawBuildItem.profile === "release" &&
-    ((rawBuildItem.os === "linux" &&
-      (rawBuildItem.arch === "x86_64" || rawBuildItem.arch === "aarch64")) ||
-      (rawBuildItem.os === "macos" && rawBuildItem.arch === "aarch64"));
-  const startupOrderTarget = rawBuildItem.os === "macos"
-    ? "aarch64-apple-darwin"
-    : `${rawBuildItem.arch}-unknown-linux-gnu`;
-  const startupOrderPath =
-    `target/release/startup-order-${startupOrderTarget}.order`;
+
   // The startup-order two-pass build (trace startup workloads, relink with the
   // generated order, then verify) adds several minutes to the release build,
   // most visibly to `release linux-x86_64` which is the only release build that
   // runs on PRs. The ordered binary is only shipped/benchmarked from main and
   // release tags, so restrict the extra passes to those; PRs (and anyone
   // iterating on the ordering tooling) can opt back in with the `ci-full` label.
-  const runStartupOrder = isMainOrTag.or(hasCiFullLabel);
   const isLinux = buildItem.os.equals("linux");
   const isWindows = buildItem.os.equals("windows");
   const isMacos = buildItem.os.equals("macos");
@@ -700,7 +689,6 @@ const buildJobs = buildItems.map((rawBuildItem) => {
 
   const {
     installPythonStep,
-    setupPrebuiltMacStep,
     installLldStep,
   } = getOsSpecificSteps({
     isWindows,
@@ -713,6 +701,14 @@ const buildJobs = buildItems.map((rawBuildItem) => {
     if: buildItem.use_sysroot,
     ...sysRootConfig,
   });
+  const platform = buildItem.platform.equals("linux")
+    ? SUPPORTED_PLATFORM.LINUX
+    : buildItem.platform.equals("macos")
+    ? SUPPORTED_PLATFORM.MACOS
+    : SUPPORTED_PLATFORM.WINDOWS;
+  const arch = buildItem.arch.equals("aarch64")
+    ? SUPPORTED_ARCHITECTURE.ARM64
+    : SUPPORTED_ARCHITECTURE.X86;
   const buildJob = job(
     jobIdForJob("build"),
     {
@@ -746,482 +742,6 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             "    -czvf target/release/deno_src.tar.gz -C .. deno",
           ],
         });
-
-        const preRelease = step(
-          {
-            name: "Pre-release (linux)",
-            if: isLinux.and(isDenoland),
-            run: [
-              "cd target/release",
-              `./deno -A ../../tools/release/create_symcache.ts deno-${buildItem.arch}-unknown-linux-gnu.symcache`,
-              "strip --remove-section=.eh_frame --remove-section=.eh_frame_hdr ./deno",
-              "if readelf -SW ./deno | grep -Eq '\\.eh_frame(_hdr)?'; then echo 'unwind sections remain in deno'; exit 1; fi",
-              "if readelf -lW ./deno | grep -q GNU_EH_FRAME; then echo 'PT_GNU_EH_FRAME remains in deno'; exit 1; fi",
-              `shasum -a 256 deno > deno-${buildItem.arch}-unknown-linux-gnu.sha256sum`,
-              `zip -r deno-${buildItem.arch}-unknown-linux-gnu.zip deno`,
-              `shasum -a 256 deno-${buildItem.arch}-unknown-linux-gnu.zip > deno-${buildItem.arch}-unknown-linux-gnu.zip.sha256sum`,
-              // denort is the `deno compile` base binary: libsui rewrites its
-              // ELF to embed user code, and that rewrite drops `.relr.dyn`
-              // relative relocations when the symbol table is gone, producing a
-              // compiled binary whose C++ static-init guards deadlock
-              // (`__cxa_guard_acquire failed to acquire mutex`). Keep .symtab
-              // (strip only debug info) so the relocations survive.
-              "strip --strip-debug --remove-section=.eh_frame --remove-section=.eh_frame_hdr ./denort",
-              "if readelf -SW ./denort | grep -Eq '\\.eh_frame(_hdr)?'; then echo 'unwind sections remain in denort'; exit 1; fi",
-              "if readelf -lW ./denort | grep -q GNU_EH_FRAME; then echo 'PT_GNU_EH_FRAME remains in denort'; exit 1; fi",
-              `zip -r denort-${buildItem.arch}-unknown-linux-gnu.zip denort`,
-              `shasum -a 256 denort-${buildItem.arch}-unknown-linux-gnu.zip > denort-${buildItem.arch}-unknown-linux-gnu.zip.sha256sum`,
-              "strip --remove-section=.eh_frame --remove-section=.eh_frame_hdr ./libdenort.so",
-              "if readelf -SW ./libdenort.so | grep -Eq '\\.eh_frame(_hdr)?'; then echo 'unwind sections remain in libdenort.so'; exit 1; fi",
-              "if readelf -lW ./libdenort.so | grep -q GNU_EH_FRAME; then echo 'PT_GNU_EH_FRAME remains in libdenort.so'; exit 1; fi",
-              `zip -r libdenort-${buildItem.arch}-unknown-linux-gnu.zip libdenort.so`,
-              `shasum -a 256 libdenort-${buildItem.arch}-unknown-linux-gnu.zip > libdenort-${buildItem.arch}-unknown-linux-gnu.zip.sha256sum`,
-              // QuickJS denort/libdenort for `deno compile --engine quickjs`.
-              // Reuse the same target dir (a second one would exceed runner
-              // disk). Back up the v8 binaries and restore them even if the
-              // QuickJS build fails so later release steps never see a partial
-              // or wrong-engine runtime.
-              "restore_v8_runtimes() {",
-              "  test ! -e denort.v8 || mv -f denort.v8 denort",
-              "  test ! -e libdenort.v8.so || mv -f libdenort.v8.so libdenort.so",
-              "}",
-              "trap restore_v8_runtimes EXIT",
-              "mv denort denort.v8",
-              "mv libdenort.so libdenort.v8.so",
-              `(cd ../.. && cargo build --release --locked -p denort -p denort_desktop --no-default-features --features quickjs)`,
-              "strip --strip-debug ./denort",
-              `zip -r denort-quickjs-${buildItem.arch}-unknown-linux-gnu.zip denort`,
-              `shasum -a 256 denort-quickjs-${buildItem.arch}-unknown-linux-gnu.zip > denort-quickjs-${buildItem.arch}-unknown-linux-gnu.zip.sha256sum`,
-              "strip ./libdenort.so",
-              `zip -r libdenort-quickjs-${buildItem.arch}-unknown-linux-gnu.zip libdenort.so`,
-              `shasum -a 256 libdenort-quickjs-${buildItem.arch}-unknown-linux-gnu.zip > libdenort-quickjs-${buildItem.arch}-unknown-linux-gnu.zip.sha256sum`,
-              "restore_v8_runtimes",
-              "trap - EXIT",
-              "./deno types > lib.deno.d.ts",
-            ],
-          },
-          step.dependsOn(setupPrebuiltMacStep, installDenoStep)({
-            name: "Install rust-codesign",
-            if: buildItem.os.equals("macos").and(isDenoland),
-            env: {
-              GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}",
-            },
-            run: "./tools/install_prebuilt.js rcodesign",
-          }),
-          {
-            name: "Pre-release (mac)",
-            if: isMacos.and(isDenoland),
-            env: {
-              "APPLE_CODESIGN_KEY": "${{ secrets.APPLE_CODESIGN_KEY }}",
-              "APPLE_CODESIGN_PASSWORD":
-                "${{ secrets.APPLE_CODESIGN_PASSWORD }}",
-            },
-            run: [
-              `target/release/deno -A tools/release/create_symcache.ts target/release/deno-${buildItem.arch}-apple-darwin.symcache`,
-              "strip -x -S target/release/deno",
-              'if [[ "$GITHUB_REF" == "refs/heads/main" || "$GITHUB_REF" == refs/tags/* ]]; then',
-              '  echo "Key is $(echo $APPLE_CODESIGN_KEY | base64 -d | wc -c) bytes"',
-              "  rcodesign sign target/release/deno " +
-              "--code-signature-flags=runtime " +
-              '--p12-password="$APPLE_CODESIGN_PASSWORD" ' +
-              "--p12-file=<(echo $APPLE_CODESIGN_KEY | base64 -d) " +
-              "--entitlements-xml-file=cli/entitlements.plist",
-              "fi",
-              "cd target/release",
-              `shasum -a 256 deno > deno-${buildItem.arch}-apple-darwin.sha256sum`,
-              `zip -r deno-${buildItem.arch}-apple-darwin.zip deno`,
-              `shasum -a 256 deno-${buildItem.arch}-apple-darwin.zip > deno-${buildItem.arch}-apple-darwin.zip.sha256sum`,
-              "strip -x -S ./denort",
-              `zip -r denort-${buildItem.arch}-apple-darwin.zip denort`,
-              `shasum -a 256 denort-${buildItem.arch}-apple-darwin.zip > denort-${buildItem.arch}-apple-darwin.zip.sha256sum`,
-              "strip -x -S ./libdenort.dylib",
-              `zip -r libdenort-${buildItem.arch}-apple-darwin.zip libdenort.dylib`,
-              `shasum -a 256 libdenort-${buildItem.arch}-apple-darwin.zip > libdenort-${buildItem.arch}-apple-darwin.zip.sha256sum`,
-              // QuickJS denort/libdenort for `deno compile --engine quickjs`
-              // (see the linux note).
-              "restore_v8_runtimes() {",
-              "  test ! -e denort.v8 || mv -f denort.v8 denort",
-              "  test ! -e libdenort.v8.dylib || mv -f libdenort.v8.dylib libdenort.dylib",
-              "}",
-              "trap restore_v8_runtimes EXIT",
-              "mv denort denort.v8",
-              "mv libdenort.dylib libdenort.v8.dylib",
-              `(cd ../.. && cargo build --release --locked -p denort -p denort_desktop --no-default-features --features quickjs)`,
-              "strip -x -S ./denort",
-              `zip -r denort-quickjs-${buildItem.arch}-apple-darwin.zip denort`,
-              `shasum -a 256 denort-quickjs-${buildItem.arch}-apple-darwin.zip > denort-quickjs-${buildItem.arch}-apple-darwin.zip.sha256sum`,
-              "strip -x -S ./libdenort.dylib",
-              `zip -r libdenort-quickjs-${buildItem.arch}-apple-darwin.zip libdenort.dylib`,
-              `shasum -a 256 libdenort-quickjs-${buildItem.arch}-apple-darwin.zip > libdenort-quickjs-${buildItem.arch}-apple-darwin.zip.sha256sum`,
-              "restore_v8_runtimes",
-              "trap - EXIT",
-            ],
-          },
-          {
-            // Note: Azure OIDC credentials are only valid for 5 minutes, so
-            // authentication must be done right before signing.
-            name: "Authenticate with Azure (windows)",
-            if: isWindows.and(isDenoland).and(isMainOrTag),
-            uses: "azure/login@v2",
-            with: {
-              "client-id": "${{ secrets.AZURE_CLIENT_ID }}",
-              "tenant-id": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscription-id": "${{ secrets.AZURE_SUBSCRIPTION_ID }}",
-              "enable-AzPSSession": true,
-            },
-          },
-          {
-            name: "Code sign deno.exe (windows)",
-            if: isWindows.and(isDenoland).and(isMainOrTag),
-            uses: "Azure/artifact-signing-action@v0",
-            with: {
-              "endpoint": "https://eus.codesigning.azure.net/",
-              "trusted-signing-account-name": "deno-cli-code-signing",
-              "certificate-profile-name": "deno-cli-code-signing-cert",
-              "files-folder": "target/release",
-              "files-folder-filter": "deno.exe",
-              "file-digest": "SHA256",
-              "timestamp-rfc3161": "http://timestamp.acs.microsoft.com",
-              "timestamp-digest": "SHA256",
-              "exclude-environment-credential": true,
-              "exclude-workload-identity-credential": true,
-              "exclude-managed-identity-credential": true,
-              "exclude-shared-token-cache-credential": true,
-              "exclude-visual-studio-credential": true,
-              "exclude-visual-studio-code-credential": true,
-              "exclude-azure-cli-credential": false,
-            },
-          },
-          {
-            name: "Verify signature (windows)",
-            if: isWindows.and(isDenoland).and(isMainOrTag),
-            shell: "pwsh",
-            run: [
-              '$SignTool = Get-ChildItem -Path "C:\\Program Files*\\Windows Kits\\*\\bin\\*\\x64\\signtool.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1',
-              "$SignToolPath = $SignTool.FullName",
-              "& $SignToolPath verify /pa /v target\\release\\deno.exe",
-            ],
-          },
-          {
-            name: "Pre-release (windows)",
-            if: isWindows.and(isDenoland),
-            shell: "pwsh",
-            run: [
-              `Get-FileHash target/release/deno.exe -Algorithm SHA256 | Format-List > target/release/deno-${buildItem.arch}-pc-windows-msvc.sha256sum`,
-              `Compress-Archive -CompressionLevel Optimal -Force -Path target/release/deno.exe -DestinationPath target/release/deno-${buildItem.arch}-pc-windows-msvc.zip`,
-              `Get-FileHash target/release/deno-${buildItem.arch}-pc-windows-msvc.zip -Algorithm SHA256 | Format-List > target/release/deno-${buildItem.arch}-pc-windows-msvc.zip.sha256sum`,
-              `Compress-Archive -CompressionLevel Optimal -Force -Path target/release/denort.exe -DestinationPath target/release/denort-${buildItem.arch}-pc-windows-msvc.zip`,
-              `Get-FileHash target/release/denort-${buildItem.arch}-pc-windows-msvc.zip -Algorithm SHA256 | Format-List > target/release/denort-${buildItem.arch}-pc-windows-msvc.zip.sha256sum`,
-              `Compress-Archive -CompressionLevel Optimal -Force -Path target/release/denort.dll -DestinationPath target/release/libdenort-${buildItem.arch}-pc-windows-msvc.zip`,
-              `Get-FileHash target/release/libdenort-${buildItem.arch}-pc-windows-msvc.zip -Algorithm SHA256 | Format-List > target/release/libdenort-${buildItem.arch}-pc-windows-msvc.zip.sha256sum`,
-              // QuickJS denort/libdenort for `deno compile --engine quickjs`
-              // (see the linux note).
-              "try {",
-              "  Move-Item target/release/denort.exe target/release/denort.v8.exe",
-              "  Move-Item target/release/denort.dll target/release/denort.v8.dll",
-              // Both packages produce denort.pdb on Windows. Building them in
-              // one Cargo invocation lets their linkers race to write it.
-              `  cargo build --release --locked -p denort --no-default-features --features quickjs`,
-              '  if ($LASTEXITCODE -ne 0) { throw "QuickJS denort build failed" }',
-              `  cargo build --release --locked -p denort_desktop --no-default-features --features quickjs`,
-              '  if ($LASTEXITCODE -ne 0) { throw "QuickJS denort_desktop build failed" }',
-              `  Compress-Archive -CompressionLevel Optimal -Force -Path target/release/denort.exe -DestinationPath target/release/denort-quickjs-${buildItem.arch}-pc-windows-msvc.zip`,
-              `  Get-FileHash target/release/denort-quickjs-${buildItem.arch}-pc-windows-msvc.zip -Algorithm SHA256 | Format-List > target/release/denort-quickjs-${buildItem.arch}-pc-windows-msvc.zip.sha256sum`,
-              `  Compress-Archive -CompressionLevel Optimal -Force -Path target/release/denort.dll -DestinationPath target/release/libdenort-quickjs-${buildItem.arch}-pc-windows-msvc.zip`,
-              `  Get-FileHash target/release/libdenort-quickjs-${buildItem.arch}-pc-windows-msvc.zip -Algorithm SHA256 | Format-List > target/release/libdenort-quickjs-${buildItem.arch}-pc-windows-msvc.zip.sha256sum`,
-              "} finally {",
-              "  if (Test-Path target/release/denort.v8.exe) { Move-Item -Force target/release/denort.v8.exe target/release/denort.exe }",
-              "  if (Test-Path target/release/denort.v8.dll) { Move-Item -Force target/release/denort.v8.dll target/release/denort.dll }",
-              "}",
-              `target/release/deno.exe -A tools/release/create_symcache.ts target/release/deno-${buildItem.arch}-pc-windows-msvc.symcache`,
-            ],
-          },
-          {
-            name: "Build bsdiff helper",
-            if: isDenoland.and(isTag),
-            run: [
-              "cargo build --release -p bsdiff_helper",
-            ],
-          },
-          {
-            name: "Generate delta patch (linux)",
-            if: isLinux.and(isDenoland).and(isTag),
-            run: [
-              `TARGET="${buildItem.arch}-unknown-linux-gnu"`,
-              'PREV_VERSION=$(curl -sf https://dl.deno.land/release-latest.txt | tr -d "v\\n") || true',
-              'if [ -z "$PREV_VERSION" ]; then echo "No previous version found, skipping delta"; exit 0; fi',
-              'echo "Generating delta from $PREV_VERSION for $TARGET"',
-              'curl -fSL -o prev.zip "https://github.com/denoland/deno/releases/download/v${PREV_VERSION}/deno-${TARGET}.zip" || { echo "Previous release not found, skipping delta"; exit 0; }',
-              "unzip -o prev.zip -d prev/",
-              './target/release/bsdiff_helper prev/deno target/release/deno "target/release/deno-${TARGET}.from-${PREV_VERSION}.bsdiff"',
-              'cd target/release && shasum -a 256 "deno-${TARGET}.from-${PREV_VERSION}.bsdiff" > "deno-${TARGET}.from-${PREV_VERSION}.bsdiff.sha256sum"',
-            ],
-          },
-          {
-            name: "Generate delta patch (mac)",
-            if: isMacos.and(isDenoland).and(isTag),
-            run: [
-              `TARGET="${buildItem.arch}-apple-darwin"`,
-              'PREV_VERSION=$(curl -sf https://dl.deno.land/release-latest.txt | tr -d "v\\n") || true',
-              'if [ -z "$PREV_VERSION" ]; then echo "No previous version found, skipping delta"; exit 0; fi',
-              'echo "Generating delta from $PREV_VERSION for $TARGET"',
-              'curl -fSL -o prev.zip "https://github.com/denoland/deno/releases/download/v${PREV_VERSION}/deno-${TARGET}.zip" || { echo "Previous release not found, skipping delta"; exit 0; }',
-              "unzip -o prev.zip -d prev/",
-              './target/release/bsdiff_helper prev/deno target/release/deno "target/release/deno-${TARGET}.from-${PREV_VERSION}.bsdiff"',
-              'cd target/release && shasum -a 256 "deno-${TARGET}.from-${PREV_VERSION}.bsdiff" > "deno-${TARGET}.from-${PREV_VERSION}.bsdiff.sha256sum"',
-            ],
-          },
-          {
-            name: "Generate delta patch (windows)",
-            if: isWindows.and(isDenoland).and(isTag),
-            shell: "pwsh",
-            run: [
-              `$Target = "${buildItem.arch}-pc-windows-msvc"`,
-              '$PrevVersion = (Invoke-RestMethod https://dl.deno.land/release-latest.txt).Trim() -replace "^v", ""',
-              'if (-not $PrevVersion) { Write-Host "No previous version found, skipping delta"; exit 0 }',
-              'Write-Host "Generating delta from $PrevVersion for $Target"',
-              'try { Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/download/v$PrevVersion/deno-$Target.zip" -OutFile prev.zip } catch { Write-Host "Previous release not found, skipping delta"; exit 0 }',
-              "Remove-Item -Recurse -Force prev -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Path prev | Out-Null",
-              "Expand-Archive -Force -Path prev.zip -DestinationPath prev",
-              '& .\\target\\release\\bsdiff_helper.exe "prev\\deno.exe" "target\\release\\deno.exe" "target\\release\\deno-$Target.from-$PrevVersion.bsdiff"',
-              'Get-FileHash "target\\release\\deno-$Target.from-$PrevVersion.bsdiff" -Algorithm SHA256 | Format-List > "target\\release\\deno-$Target.from-$PrevVersion.bsdiff.sha256sum"',
-            ],
-          },
-          step({
-            name: "Upload canary to dl.deno.land",
-            if: isDenoland.and(isMainBranch),
-            env: S3Envs,
-            run: [
-              'aws s3 sync ./target/release/ s3://dl-deno-land/canary/$(git rev-parse HEAD)/ --exclude "*" --include "*.zip"',
-              'aws s3 sync ./target/release/ s3://dl-deno-land/canary/$(git rev-parse HEAD)/ --exclude "*" --include "*.sha256sum"',
-              'aws s3 sync ./target/release/ s3://dl-deno-land/canary/$(git rev-parse HEAD)/ --exclude "*" --include "*.symcache"',
-              "echo ${{ github.sha }} > canary-latest.txt",
-              'aws s3 cp canary-latest.txt s3://dl-deno-land/canary-$(rustc -vV | sed -n "s|host: ||p")-latest.txt',
-              "rm canary-latest.txt",
-            ],
-          }),
-        );
-        const packagesToBuild = ["deno", "denort", "test_server"]
-          .map((name) => `-p ${name}`).join(" ");
-        const binsToBuild = ["deno", "denort", "test_server"]
-          .map((name) => `--bin ${name}`).join(" ");
-        const cargoBuildReleaseCommand =
-          `cargo build${buildStdArgs} --release --locked ${packagesToBuild} ${binsToBuild} --features=${panicTraceFeatures}`;
-        const cargoBuildReleaseStep = step
-          .if(
-            isRelease.and(isDenoland.or(buildItem.use_sysroot)),
-          )
-          .dependsOn(
-            installLldStep,
-            installDenoStep,
-            restoreCacheStep,
-            installRustStep,
-            sysRootStep,
-          )(
-            {
-              // do this on PRs as well as main so that PRs can use the cargo build cache from main
-              name: "Configure canary build",
-              if: isNotTag,
-              run: 'echo "DENO_CANARY=true" >> $GITHUB_ENV',
-            },
-            ...(usesFramePointerPanicTrace
-              ? [{
-                name: "Configure frame-pointer panic traces",
-                run: [
-                  // `build-std` is unstable, but keeping Deno's pinned stable
-                  // compiler plus this narrow opt-in is preferable to moving
-                  // release builds to a separate nightly toolchain.
-                  'echo "RUSTC_BOOTSTRAP=1" >> "$GITHUB_ENV"',
-                  // `RUSTFLAGS` is a multi-line value, but cargo splits it on
-                  // spaces only (trimming each piece), so a newline is not a
-                  // separator. Append on the same line as the tail of the
-                  // existing value, otherwise the added flags fuse into one
-                  // bogus token.
-                  "{",
-                  '  echo "RUSTFLAGS<<__DENO_RUSTFLAGS"',
-                  '  echo "$RUSTFLAGS -C force-frame-pointers=yes -C force-unwind-tables=no -C link-arg=-Wl,--no-eh-frame-hdr"',
-                  '  echo "__DENO_RUSTFLAGS"',
-                  '} >> "$GITHUB_ENV"',
-                ],
-              }]
-              : []),
-            {
-              name: "Build release",
-              env: {
-                DENO_SNAPSHOT_MINIFY_SOURCES: "1",
-              },
-              run: [
-                // output fs space before and after building
-                "df -h",
-                cargoBuildReleaseCommand,
-                // Build the desktop runtime shared library (libdenort cdylib) for
-                // laufey-based desktop apps. It is a separate invocation, but
-                // still needs the frame-pointer standard library before its
-                // unwind sections can be removed during packaging.
-                `cargo build${buildStdArgs} --release --locked -p denort_desktop`,
-                "df -h",
-              ],
-            },
-            ...(usesStartupOrder
-              ? [{
-                name: "Trace startup order",
-                if: runStartupOrder,
-                run: rawBuildItem.os === "macos"
-                  ? [
-                    "cp -p target/release/deno target/release/deno-before-startup-order",
-                    "target/release/deno run -A tools/startup_order/generate_macos_function_orderfile.ts \\",
-                    "  --binary $GITHUB_WORKSPACE/target/release/deno-before-startup-order \\",
-                    `  --output $GITHUB_WORKSPACE/${startupOrderPath} \\`,
-                    "  --repeats 3 \\",
-                    "  --workload-profile run-first",
-                  ]
-                  : [
-                    "cp -p target/release/deno target/release/deno-before-startup-order",
-                    "target/release/deno run -A tools/startup_order/generate_linux_function_orderfile.ts \\",
-                    "  --binary $GITHUB_WORKSPACE/target/release/deno-before-startup-order \\",
-                    `  --output $GITHUB_WORKSPACE/${startupOrderPath} \\`,
-                    "  --repeats 3 \\",
-                    "  --workload-profile run-first",
-                  ],
-                env: { NO_COLOR: 1 },
-              }, {
-                name: "Relink release deno with startup order",
-                if: runStartupOrder,
-                run: cargoBuildReleaseCommand,
-                env: {
-                  DENO_SNAPSHOT_MINIFY_SOURCES: "1",
-                  DENO_USE_STARTUP_ORDER: "1",
-                  DENO_STARTUP_ORDER_FILE:
-                    `\${{ github.workspace }}/${startupOrderPath}`,
-                },
-              }, {
-                name: "Verify startup order",
-                if: runStartupOrder,
-                run: [
-                  "target/release/deno run -A tools/startup_order/verify_orderfile.ts \\",
-                  "  --baseline-binary target/release/deno-before-startup-order \\",
-                  "  --binary target/release/deno \\",
-                  `  --order ${startupOrderPath} \\`,
-                  `  --output ${startupOrderPath}.verify.json`,
-                ],
-                env: { NO_COLOR: 1 },
-              }, {
-                name: "Upload startup order",
-                uses: "actions/upload-artifact@v6",
-                if: runStartupOrder.and(conditions.status.always()),
-                with: {
-                  name: `startup-order-${profileName}`,
-                  path: [
-                    startupOrderPath,
-                    `${startupOrderPath}.json`,
-                    ...(rawBuildItem.os === "linux"
-                      ? [`${startupOrderPath}.starts.json`]
-                      : []),
-                    `${startupOrderPath}.verify.json`,
-                  ].join("\n"),
-                  "retention-days": 7,
-                  "if-no-files-found": "warn",
-                },
-              }]
-              : []),
-            {
-              name: "Check release snapshot flags",
-              if: isLinux,
-              run: [
-                "if strings target/release/deno | grep -F -- '--no-lazy --no-lazy-eval --no-lazy-streaming'; then",
-                '  echo "release deno binary contains eager snapshot flags"',
-                "  exit 1",
-                "fi",
-              ],
-            },
-            {
-              // Eager bootstrap modules must lazy-load node:/heavy closures via
-              // core.createLazyLoader, never a static `import`. A static import
-              // pulls the module's whole transitive closure into the startup
-              // snapshot (e.g. `import "node:buffer"` dragged ~22 node internal
-              // modules / ~700 SFIs in). Keep them out.
-              name: "Check eager bootstrap does not static-import node:",
-              if: isLinux,
-              run: [
-                "if grep -rEn '^import .* from \"node:' runtime/js/; then",
-                '  echo "eager bootstrap statically imports a node: module — use core.createLazyLoader so it stays out of the startup snapshot"',
-                "  exit 1",
-                "fi",
-              ],
-            },
-            {
-              name: "Generate symcache",
-              run: [
-                "target/release/deno -A tools/release/create_symcache.ts ./deno.symcache",
-                "du -h deno.symcache",
-                "du -h target/release/deno",
-              ],
-              env: { NO_COLOR: 1 },
-            },
-            preRelease,
-            {
-              name: "Build product size info",
-              if: isMainOrTag,
-              run: [
-                `du -hd1 "./target/${buildItem.profile}"`,
-                `du -ha  "./target/${buildItem.profile}/deno"`,
-                `du -ha  "./target/${buildItem.profile}/denort"`,
-              ],
-            },
-          );
-        const cargoBuildStep = step
-          .dependsOn(
-            installLldStep,
-            restoreCacheStep,
-            installRustStep,
-            sysRootStep,
-          )
-          .comesAfter(tarSourcePublishStep)(
-            {
-              name: "Build debug",
-              if: isDebug,
-              run:
-                `cargo build --locked ${packagesToBuild} ${binsToBuild} --features=deno/panic-trace`,
-              env: { CARGO_PROFILE_DEV_DEBUG: 0 },
-            },
-            {
-              // The rest of CI only exercises the default v8 backend. Make sure the
-              // experimental QuickJS backend (the v8x crate's quickjs engine)
-              // keeps compiling for the deno + denort binaries so `deno compile`
-              // and the desktop runtime don't silently regress (notably the
-              // mutually-exclusive v8/quickjs feature guard). A `check` is enough to
-              // catch feature/build-script breakage and does not clobber the v8
-              // binary this job produces.
-              name: "Check QuickJS backend (deno + denort)",
-              if: isDebug.and(
-                isLinux.and(buildItem.arch.equals("x86_64")).or(
-                  isMacos.and(buildItem.arch.equals("aarch64")),
-                ),
-              ),
-              run:
-                `cargo check --locked -p deno -p denort --no-default-features --features quickjs`,
-              env: { CARGO_PROFILE_DEV_DEBUG: 0 },
-            },
-            cargoBuildReleaseStep,
-            {
-              // Run a minimal check to ensure that binary is not corrupted, regardless
-              // of our build mode
-              name: "Check deno binary",
-              run:
-                `target/${buildItem.profile}/deno eval "console.log(1+2)" | grep 3`,
-              env: { NO_COLOR: 1 },
-            },
-            {
-              // Verify that the binary actually works in the Ubuntu-16.04 sysroot.
-              name: "Check deno binary (in sysroot)",
-              if: buildItem.use_sysroot,
-              run:
-                `sudo chroot /sysroot "$(pwd)/target/${buildItem.profile}/deno" --version`,
-            },
-            denoArtifact.upload(),
-            denortArtifact.upload(),
-            testServerArtifact.upload(),
-          );
 
         const shouldPublishCondition = isRelease.and(isDenoland)
           .and(isTag);
@@ -1323,29 +843,15 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             ],
             if: buildItem.os.equals("macos"),
           },
-          step({
-            name: "Log versions",
-            run: [
-              "echo '*** Python'",
-              "command -v python && python --version || echo 'No python found or bad executable'",
-              "echo '*** Rust'",
-              "command -v rustc && rustc --version || echo 'No rustc found or bad executable'",
-              "echo '*** Cargo'",
-              "command -v cargo && cargo --version || echo 'No cargo found or bad executable'",
-              "echo '*** Deno'",
-              "command -v deno && deno --version || echo 'No deno found or bad executable'",
-              "echo '*** Node'",
-              "command -v node && node --version || echo 'No node found or bad executable'",
-              "echo '*** Installed packages'",
-              "command -v dpkg && dpkg -l || echo 'No dpkg found or bad executable'",
-            ],
-          }).comesAfter(
-            installDenoStep,
-            installNodeStep,
-            installPythonStep,
-            installRustStep,
-          ),
-          cargoBuildStep,
+          restoreCacheStep,
+          ...build({
+            release: isRelease,
+            platform,
+            arch,
+            useSysroot: buildItem.use_sysroot,
+            traceStartupOrder: isMainOrTag.or(hasCiFullLabel),
+          }).getAll(),
+          ...(isRelease ? sign({ platform, arch }).getAll() : []),
           publishStep,
           saveCacheStep.if(buildItem.save_cache),
         );
