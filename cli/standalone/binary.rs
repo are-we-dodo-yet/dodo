@@ -459,6 +459,14 @@ impl<'a> DenoCompileBinaryWriter<'a> {
         format!("Could not find denort at '{}'", path.to_string_lossy())
       });
     }
+    if let Some(path) =
+      get_native_binary_path("DENORT_NATIVE_BIN", compile_flags)
+    {
+      log::debug!("Resolved denort: {}", path.to_string_lossy());
+      return std::fs::read(&path).with_context(|| {
+        format!("Could not find denort at '{}'", path.to_string_lossy())
+      });
+    }
 
     let target = resolve_compile_target(compile_flags);
     let binary_name =
@@ -517,6 +525,14 @@ impl<'a> DenoCompileBinaryWriter<'a> {
           path.to_string_lossy()
         );
       }
+      log::debug!("Resolved libdenort: {}", path.to_string_lossy());
+      return std::fs::read(&path).with_context(|| {
+        format!("Could not find libdenort at '{}'", path.to_string_lossy())
+      });
+    }
+    if let Some(path) =
+      get_native_binary_path("DENORT_DESKTOP_NATIVE_BIN", compile_flags)
+    {
       log::debug!("Resolved libdenort: {}", path.to_string_lossy());
       return std::fs::read(&path).with_context(|| {
         format!("Could not find libdenort at '{}'", path.to_string_lossy())
@@ -1808,6 +1824,18 @@ fn get_dev_binary_path() -> Option<OsString> {
       }
     })
   })
+}
+
+fn get_native_binary_path(
+  env_var: &str,
+  compile_flags: &CompileFlags,
+) -> Option<OsString> {
+  if compile_flags.engine != JavaScriptEngine::V8
+    || resolve_compile_target(compile_flags) != env!("TARGET")
+  {
+    return None;
+  }
+  env::var_os(env_var).filter(|path| !path.is_empty())
 }
 
 fn get_libdenort_path(deno_exe: PathBuf) -> Option<OsString> {
