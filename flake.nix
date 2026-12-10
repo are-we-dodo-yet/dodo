@@ -14,9 +14,11 @@
     };
     crane.url = "github:ipetkov/crane";
     laufey = {
-      url = "github:are-we-dodo-yet/laufey/3b286491a2caa81a5ae369840663990729a052f1";
+      url = "github:are-we-dodo-yet/laufey/3e9714b241a290bbab1108e8b249e2d7b009416c";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
       inputs.rust-overlay.follows = "rust-overlay";
+      inputs.crane.follows = "crane";
     };
   };
 
@@ -153,8 +155,8 @@
             RUSTY_V8_ARCHIVE = rustyV8;
 
             outputHashes = {
-              "git+https://github.com/are-we-dodo-yet/laufey?rev=3b286491a2caa81a5ae369840663990729a052f1#3b286491a2caa81a5ae369840663990729a052f1" =
-                "sha256-+Q6WXo9Zs7hayC8aio4GfFvTyQcJ6phf1o8s9DCagcg=";
+              "git+https://github.com/are-we-dodo-yet/laufey?rev=3e9714b241a290bbab1108e8b249e2d7b009416c#3e9714b241a290bbab1108e8b249e2d7b009416c" =
+                "sha256-jkqXKqeWpqDKFTmYGkCaK+xAUFWngBPe+pc8wzLMrc0=";
               "git+https://github.com/are-we-dodo-yet/denokv#2da66c0ee618d9558a23da86348db12dd5da273d" =
                 "sha256-Y+eehqBLA9PGscAg47gm1RAZniciWSElZteZiJrCO/M=";
               "git+https://github.com/are-we-dodo-yet/dprint-plugin-json?rev=68efb846b4951e47aa8ba3324a260cffaa830313#68efb846b4951e47aa8ba3324a260cffaa830313" =
