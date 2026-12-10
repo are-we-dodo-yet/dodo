@@ -120,6 +120,12 @@ pub fn maybe_rewrite_node_arg0(args: Vec<OsString>) -> Vec<OsString> {
     }
   };
 
+  if parsed.options.print_version {
+    let version = format!("v{}\n", deno_lib::version::NODE_VERSION);
+    deno_print::drop_write_stdout(version.as_bytes());
+    deno_runtime::exit(0);
+  }
+
   let options = node_shim::TranslateOptions::for_node_cli();
   let result = node_shim::translate_to_deno_args(parsed, &options);
 

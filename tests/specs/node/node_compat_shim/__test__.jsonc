@@ -1,5 +1,8 @@
 {
   "tempDir": true,
+  "envs": {
+    "DENO_NODE_SHIM_ACTIVE": ""
+  },
   "tests": {
     // With no real `node` on PATH, Deno provides itself as `node`, so a native
     // PATH-based spawn of `node` succeeds.
@@ -26,6 +29,18 @@
       "if": "unix",
       "args": "run -A real_node_not_shadowed.mjs",
       "output": "real_node_not_shadowed.out"
+    },
+    "node_version": {
+      "if": "unix",
+      "args": "run -A node_version.mjs",
+      "envs": {
+        "PATH": ""
+      },
+      "output": "node_version.out"
+    },
+    "exec_path_version": {
+      "args": "run -A node_version.mjs exec_path",
+      "output": "node_version.out"
     }
   }
 }
