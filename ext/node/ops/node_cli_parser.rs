@@ -244,7 +244,10 @@ mod tests {
   fn test_translate_version() {
     let parsed = parse_args(svec!["--version"]).unwrap();
     let result = translate_to_deno_args(parsed, false, true);
-    assert_eq!(result.deno_args, svec!["--version"]);
+    assert_eq!(
+      result.deno_args,
+      svec!["eval", "--no-config", "console.log(process.version)"]
+    );
   }
 
   #[test]

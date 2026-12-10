@@ -3518,7 +3518,9 @@ pub fn translate_to_deno_args(
     if options.use_node_subcommand {
       deno_args.push("node".to_string());
     }
-    deno_args.push("--version".to_string());
+    deno_args.push("eval".to_string());
+    deno_args.push("--no-config".to_string());
+    deno_args.push("console.log(process.version)".to_string());
     return result;
   }
 
@@ -3872,6 +3874,29 @@ mod tests {
   fn test_basic_parsing() {
     let result = parse_args(svec!["--version"]).unwrap();
     assert!(result.options.print_version);
+  }
+
+  #[test]
+  fn test_version_translates_to_node_version() {
+    let print_node_version =
+      svec!["eval", "--no-config", "console.log(process.version)"];
+    for flag in ["--version", "-v"] {
+      let translate = |options: &TranslateOptions| {
+        translate_to_deno_args(parse_args(svec![flag]).unwrap(), options)
+          .deno_args
+      };
+      let mut with_arg0 = svec!["node"];
+      with_arg0.extend(print_node_version.clone());
+      assert_eq!(translate(&TranslateOptions::for_node_cli()), with_arg0);
+      assert_eq!(
+        translate(&TranslateOptions::for_child_process()),
+        print_node_version
+      );
+      assert_eq!(
+        translate(&TranslateOptions::for_shell_command()),
+        print_node_version
+      );
+    }
   }
 
   #[test]
