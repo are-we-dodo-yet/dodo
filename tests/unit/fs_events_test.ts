@@ -1,6 +1,12 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
-import { assert, assertEquals, assertThrows, delay } from "./test_util.ts";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertThrows,
+  delay,
+} from "./test_util.ts";
 
 // TODO(ry) Add more tests to specify format.
 
@@ -575,6 +581,65 @@ Deno.test(
         assert(event.paths[0].includes("real.txt"));
         break;
       }
+    }
+  },
+);
+
+Deno.test(
+  {
+    ignore: Deno.build.os !== "linux" || Deno.uid() === 0,
+    permissions: { read: true, write: true },
+  },
+  async function watchFsChildErrorOnlyReachesCoveringWatcher() {
+    const otherDir = await makeTempDir();
+    const rootDir = await makeTempDir();
+    const lockedDir = rootDir + "/locked";
+    Deno.mkdirSync(lockedDir);
+    Deno.chmodSync(lockedDir, 0o000);
+    try {
+      using otherWatcher = Deno.watchFs(otherDir);
+      using rootWatcher = Deno.watchFs(rootDir);
+      await assertRejects(
+        () => rootWatcher[Symbol.asyncIterator]().next(),
+        Deno.errors.PermissionDenied,
+      );
+      Deno.writeFileSync(otherDir + "/file.txt", new Uint8Array([1]));
+      const { value } = await otherWatcher[Symbol.asyncIterator]().next();
+      assertEquals(value?.kind, "create");
+    } finally {
+      Deno.chmodSync(lockedDir, 0o755);
+    }
+  },
+);
+
+Deno.test(
+  { permissions: { read: true, write: true } },
+  async function watchFsClosingNonRecursiveKeepsRecursiveOnSamePath() {
+    const testDir = await makeTempDir();
+    Deno.mkdirSync(testDir + "/sub");
+    using recursive = Deno.watchFs(testDir, { recursive: true });
+    Deno.watchFs(testDir, { recursive: false }).close();
+    await delay(100);
+
+    const iterator = recursive[Symbol.asyncIterator]();
+    const seen = (async () => {
+      while (true) {
+        const { value, done } = await iterator.next();
+        if (done) return "closed";
+        if (value.paths.some((path) => path.endsWith("nested.txt"))) {
+          return "seen";
+        }
+      }
+    })();
+    Deno.writeFileSync(testDir + "/sub/nested.txt", new Uint8Array([1]));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), 2000);
+    });
+    try {
+      assertEquals(await Promise.race([seen, timeout]), "seen");
+    } finally {
+      clearTimeout(timer);
     }
   },
 );
