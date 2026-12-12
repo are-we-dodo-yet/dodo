@@ -41,6 +41,7 @@ members = [
   "ext/web",
   "ext/webgpu",
   "ext/webidl",
+  "ext/webrtc",
   "ext/websocket",
   "ext/webstorage",
   "libs/cache_dir",
@@ -139,6 +140,7 @@ deno_tls = { version = "0.246.0", path = "./ext/tls" }
 deno_web = { version = "0.290.0", path = "./ext/web" }
 deno_webgpu = { version = "0.226.0", path = "./ext/webgpu" }
 deno_webidl = { version = "0.259.0", path = "./ext/webidl" }
+deno_webrtc = { version = "0.1.0", path = "./ext/webrtc" }
 deno_websocket = { version = "0.264.0", path = "./ext/websocket" }
 deno_webstorage = { version = "0.254.0", path = "./ext/webstorage" }
 denort_helper = { version = "0.57.0", path = "./ext/rt_helper" }
@@ -293,6 +295,7 @@ regex = "^1.7.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "gzip", "brotli", "socks", "json", "http2"] }
 rpm = { version = "0.30.2", default-features = false, features = ["payload", "zstd-compression"] }
 rstest = "0"
+rtci-host = "0.6"
 rusqlite = { version = "0.41.1", features = ["unlock_notify", "bundled", "session", "modern_sqlite", "limits", "backup", "fallible_uint"] } # "modern_sqlite": need sqlite >= 3.49.0 for some db configs; "fallible_uint": ToSql for u64/usize (needed when crates like deno_cache are published/built standalone, not just feature-unified via denokv_sqlite)
 rustls = { version = "0.23.46", default-features = false, features = ["logging", "std", "tls12", "aws_lc_rs"] }
 rustls-native-certs = "0.8.5"

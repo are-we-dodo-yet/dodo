@@ -22,6 +22,7 @@ import {
   op_proto_set_attempted,
   op_set_format_exception_callback,
   op_snapshot_options,
+  op_webrtc_data_globals,
   op_worker_close,
   op_worker_get_type,
   op_worker_maybe_wait_for_debugger,
@@ -119,7 +120,9 @@ const {
   QuotaExceededError,
 } = core.loadExtScript("ext:deno_web/01_dom_exception.js");
 import {
+  loadEncodedTransform,
   unstableForWindowOrWorkerGlobalScope,
+  webrtcGlobalNames,
   windowOrWorkerGlobalScope,
 } from "ext:runtime/98_global_scope_shared.js";
 import {
@@ -283,6 +286,9 @@ function postMessage(message, transferOrOptions = undefined) {
 
 let isClosing = false;
 let globalDispatchEvent;
+// The key of an RTCRtpScriptTransform's message to its worker
+// (ext/webrtc's 03_encoded_transform.js TRANSFORM_KEY).
+const RTC_TRANSFORM_KEY = "__denoRtcRtpScriptTransform";
 let closeOnIdle;
 
 function hasMessageEventListener() {
@@ -307,6 +313,16 @@ function dispatchWorkerMessage(data) {
     });
     event.setIsTrusted(errorEvent, true);
     globalDispatchEvent(errorEvent);
+    return;
+  }
+
+  // An RTCRtpScriptTransform made for this worker: `rtctransform`, not
+  // `message` (ext/webrtc's 03_encoded_transform.js).
+  if (
+    message !== null && typeof message === "object" &&
+    ObjectHasOwn(message, RTC_TRANSFORM_KEY) &&
+    loadEncodedTransform().receiveTransform(message, globalDispatchEvent)
+  ) {
     return;
   }
 
@@ -541,6 +557,12 @@ core.registerErrorBuilder(
     return new DOMException(msg, "InvalidAccessError");
   },
 );
+core.registerErrorBuilder(
+  "DOMExceptionInvalidModificationError",
+  function DOMExceptionInvalidModificationError(msg) {
+    return new DOMException(msg, "InvalidModificationError");
+  },
+);
 
 function runtimeStart(
   denoVersion,
@@ -629,6 +651,15 @@ function dispatchUnloadEvent() {
 let hasBootstrapped = false;
 // Set up global properties shared by main and worker runtime.
 core.defineGlobalProperties(globalThis, windowOrWorkerGlobalScope);
+// The WebRTC interface objects of each realm, made data properties at bootstrap.
+const webrtcWindowGlobals = webrtcGlobalNames({
+  ...windowOrWorkerGlobalScope,
+  ...mainRuntimeGlobalProperties,
+});
+const webrtcWorkerGlobals = webrtcGlobalNames({
+  ...windowOrWorkerGlobalScope,
+  ...workerRuntimeGlobalProperties,
+});
 
 // Set up global properties shared by main and worker runtime that are exposed
 // by unstable features if those are enabled.
@@ -1083,6 +1114,7 @@ function bootstrapMainRuntime(runtimeOptions, warmup = false) {
     // `Object.defineProperty(this, undefined, ...)` which fails because the
     // global `undefined` is non-configurable on `globalThis`.
     core.defineGlobalProperties(globalThis, mainRuntimeGlobalProperties);
+    op_webrtc_data_globals(globalThis, webrtcWindowGlobals);
     ObjectDefineProperties(globalThis, {
       // TODO(bartlomieju): in the future we might want to change the
       // behavior of setting `name` to actually update the process name.
@@ -1251,6 +1283,7 @@ function bootstrapWorkerRuntime(
       delete workerRuntimeGlobalProperties["self"];
     }
     ObjectDefineProperties(globalThis, workerRuntimeGlobalProperties);
+    op_webrtc_data_globals(globalThis, webrtcWorkerGlobals);
     ObjectDefineProperties(globalThis, {
       name: core.propWritable(name),
       // TODO(bartlomieju): should be readonly?
@@ -1275,7 +1308,12 @@ function bootstrapWorkerRuntime(
     core.wrapConsole(globalThis.console, core.v8Console);
 
     event.defineEventHandler(globalThis, "message");
+    // HTML's DedicatedWorkerGlobalScope `onmessageerror`: a message that
+    // fails to deserialize here (dispatchWorkerMessage) fires `messageerror`,
+    // such as an RTCCertificate, which is not exposed in a worker.
+    event.defineEventHandler(globalThis, "messageerror");
     event.defineEventHandler(globalThis, "error", undefined, true);
+    event.defineEventHandler(globalThis, "rtctransform");
 
     // `Deno.exit()` closes the worker using the internal worker close
     // operation. Setting an exit code using an op in worker context is a no-op.

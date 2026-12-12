@@ -8,6 +8,7 @@ use arc_swap::ArcSwap;
 use deno_runtime::deno_telemetry;
 use deno_runtime::deno_telemetry::OtelConfig;
 use deno_runtime::deno_telemetry::OtelConsoleConfig;
+use deno_runtime::deno_webrtc;
 
 struct CliLoggerInner {
   otel_console_config: OtelConsoleConfig,
@@ -26,8 +27,33 @@ impl CliLogger {
   }
 }
 
+/// The WebRTC engine's records (the `rtci` and `rtci_*` crates) are shown at
+/// the level `Deno.webrtc.setLogLevel` sets (off by default), whatever
+/// `DENO_LOG` says, each prefixed with its level and source.
+fn engine_enabled(metadata: &log::Metadata) -> bool {
+  metadata.level() <= deno_webrtc::engine_log_level()
+}
+
+fn write_engine_record(record: &log::Record) {
+  let mut target = record.target().to_string();
+  if let Some(line_no) = record.line() {
+    target.push(':');
+    target.push_str(&line_no.to_string());
+  }
+  let _ = writeln!(
+    std::io::stderr().lock(),
+    "{} RS - {} - {}",
+    record.level(),
+    target,
+    record.args()
+  );
+}
+
 impl log::Log for CliLogger {
   fn enabled(&self, metadata: &log::Metadata) -> bool {
+    if deno_webrtc::is_engine_log_target(metadata.target()) {
+      return engine_enabled(metadata);
+    }
     self.inner.load().logger.enabled(metadata)
   }
 
@@ -35,12 +61,21 @@ impl log::Log for CliLogger {
     if self.enabled(record.metadata()) {
       (self.on_log_start)();
 
-      match self.inner.load().otel_console_config {
-        OtelConsoleConfig::Ignore => {
+      let engine = deno_webrtc::is_engine_log_target(record.target());
+      let write = |record: &log::Record| {
+        if engine {
+          write_engine_record(record);
+        } else {
           self.inner.load().logger.log(record);
         }
+      };
+
+      match self.inner.load().otel_console_config {
+        OtelConsoleConfig::Ignore => {
+          write(record);
+        }
         OtelConsoleConfig::Capture => {
-          self.inner.load().logger.log(record);
+          write(record);
           deno_telemetry::handle_log(record);
         }
         OtelConsoleConfig::Replace => {
@@ -153,4 +188,39 @@ pub fn init(options: InitLoggingOptions) {
 
   let _ = log::set_logger(cli_logger);
   log::set_max_level(cli_logger.filter());
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn engine_records_follow_the_webrtc_log_level() {
+    let record = |target: &'static str, level| {
+      log::Metadata::builder().target(target).level(level).build()
+    };
+    assert!(deno_webrtc::is_engine_log_target("rtci_ice::agent"));
+    assert!(deno_webrtc::is_engine_log_target("rtci::peer_connection"));
+    assert!(!deno_webrtc::is_engine_log_target("rtcp_like"));
+    assert!(!deno_webrtc::is_engine_log_target("deno_webrtc::peer"));
+    assert!(!engine_enabled(&record(
+      "rtci_ice::agent",
+      log::Level::Error
+    )));
+    deno_webrtc::set_engine_log_level("debug").unwrap();
+    assert!(engine_enabled(&record(
+      "rtci_ice::agent",
+      log::Level::Debug
+    )));
+    assert!(!engine_enabled(&record(
+      "rtci_ice::agent",
+      log::Level::Trace
+    )));
+    deno_webrtc::set_engine_log_level("off").unwrap();
+    assert!(!engine_enabled(&record(
+      "rtci_ice::agent",
+      log::Level::Error
+    )));
+    assert!(deno_webrtc::set_engine_log_level("loud").is_err());
+  }
 }
