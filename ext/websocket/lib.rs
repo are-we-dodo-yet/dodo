@@ -1012,7 +1012,13 @@ pub async fn op_ws_next_event(
   let writer = RcRef::map(&resource, |r| &r.ws_write);
   let mut sender = move |frame| {
     let writer = writer.clone();
-    async move { writer.borrow_mut().await.write_frame(frame).await }
+    async move {
+      let mut ws = writer.borrow_mut().await;
+      if ws.is_closed() {
+        return Ok(());
+      }
+      ws.write_frame(frame).await
+    }
   };
   let cancel = resource.read_cancel.clone();
   loop {
