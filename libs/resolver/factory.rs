@@ -16,6 +16,7 @@ use deno_config::deno_json::MinimumDependencyAgeConfig;
 use deno_config::deno_json::NewestDependencyDate;
 use deno_config::deno_json::NodeModulesDirMode;
 use deno_config::deno_json::NodeModulesLinkerMode;
+use deno_config::deno_json::PackageNamePatterns;
 use deno_config::workspace::FolderConfigs;
 use deno_config::workspace::VendorEnablement;
 use deno_config::workspace::WorkspaceDirectory;
@@ -1352,19 +1353,9 @@ fn split_minimum_dependency_age_excludes(
   exclude: &[String],
   scheme: &str,
 ) -> (BTreeSet<PackageName>, Vec<PackageName>) {
-  let mut exact = BTreeSet::new();
-  let mut prefixes = Vec::new();
-  for entry in exclude.iter().filter_map(|v| v.strip_prefix(scheme)) {
-    match entry.strip_suffix('*') {
-      // an empty prefix (from an invalid entry like `npm:*` that a config
-      // diagnostic warns about) would exclude every package
-      Some(prefix) if !prefix.is_empty() => prefixes.push(prefix.into()),
-      Some(_) => {}
-      None => {
-        exact.insert(entry.into());
-      }
-    }
-  }
+  let PackageNamePatterns { exact, prefixes } = PackageNamePatterns::new(
+    exclude.iter().filter_map(|v| v.strip_prefix(scheme)),
+  );
   (exact, prefixes)
 }
 

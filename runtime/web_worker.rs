@@ -644,6 +644,7 @@ impl WebWorker {
       startup_snapshot: options.startup_snapshot,
       residual_lazy_js_sources: options.residual_lazy_js_sources,
       residual_lazy_esm_sources: options.residual_lazy_esm_sources,
+      trailing_external_references: Vec::new(),
       create_params: options.create_params,
       shared_array_buffer_store: services.shared_array_buffer_store,
       compiled_wasm_module_store: services.compiled_wasm_module_store,

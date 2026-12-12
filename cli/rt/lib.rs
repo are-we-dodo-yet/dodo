@@ -23,6 +23,7 @@ pub mod file_system;
 pub mod hmr;
 mod node;
 pub mod run;
+mod stripped_sources;
 
 pub fn unstable_exit_cb(feature: &str, api_name: &str) {
   log::error!(

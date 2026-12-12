@@ -138,6 +138,7 @@ pub(crate) struct ModuleMap {
   /// Tracks module IDs currently being evaluated via `op_import_sync` to
   /// detect require() cycles that V8's module status alone cannot catch.
   pub(crate) import_sync_eval_stack: RefCell<Vec<ModuleId>>,
+  wasm_snapshot_bytes: RefCell<HashMap<String, v8::Global<v8::Uint8Array>>>,
 }
 
 struct LoadingInternalModulesGuard<'a> {
@@ -252,7 +253,15 @@ impl ModuleMap {
       data: Default::default(),
       loading_internal_modules: Default::default(),
       import_sync_eval_stack: Default::default(),
+      wasm_snapshot_bytes: Default::default(),
     }
+  }
+
+  pub(crate) fn take_wasm_snapshot_bytes(
+    &self,
+    name: &str,
+  ) -> Option<v8::Global<v8::Uint8Array>> {
+    self.wasm_snapshot_bytes.borrow_mut().remove(name)
   }
 
   pub(crate) fn set_loading_internal_modules(&self, value: bool) {
