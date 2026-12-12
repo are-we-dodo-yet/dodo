@@ -27,9 +27,10 @@ impl CliLogger {
   }
 }
 
-/// The WebRTC engine's records (the `rtci` and `rtci_*` crates) are shown at
-/// the level `Deno.webrtc.setLogLevel` sets (off by default), whatever
-/// `DENO_LOG` says, each prefixed with its level and source.
+/// The WebRTC engine's records (the `dodo_webrtc_*` crates other than
+/// `dodo_webrtc_host`) are shown at the level `Deno.webrtc.setLogLevel` sets
+/// (off by default), whatever `DENO_LOG` says, each prefixed with its level
+/// and source.
 fn engine_enabled(metadata: &log::Metadata) -> bool {
   metadata.level() <= deno_webrtc::engine_log_level()
 }
@@ -199,26 +200,29 @@ mod tests {
     let record = |target: &'static str, level| {
       log::Metadata::builder().target(target).level(level).build()
     };
-    assert!(deno_webrtc::is_engine_log_target("rtci_ice::agent"));
-    assert!(deno_webrtc::is_engine_log_target("rtci::peer_connection"));
+    assert!(deno_webrtc::is_engine_log_target("dodo_webrtc_ice::agent"));
+    assert!(deno_webrtc::is_engine_log_target(
+      "dodo_webrtc_engine::peer_connection"
+    ));
     assert!(!deno_webrtc::is_engine_log_target("rtcp_like"));
     assert!(!deno_webrtc::is_engine_log_target("deno_webrtc::peer"));
+    assert!(!deno_webrtc::is_engine_log_target("dodo_webrtc_host::peer"));
     assert!(!engine_enabled(&record(
-      "rtci_ice::agent",
+      "dodo_webrtc_ice::agent",
       log::Level::Error
     )));
     deno_webrtc::set_engine_log_level("debug").unwrap();
     assert!(engine_enabled(&record(
-      "rtci_ice::agent",
+      "dodo_webrtc_ice::agent",
       log::Level::Debug
     )));
     assert!(!engine_enabled(&record(
-      "rtci_ice::agent",
+      "dodo_webrtc_ice::agent",
       log::Level::Trace
     )));
     deno_webrtc::set_engine_log_level("off").unwrap();
     assert!(!engine_enabled(&record(
-      "rtci_ice::agent",
+      "dodo_webrtc_ice::agent",
       log::Level::Error
     )));
     assert!(deno_webrtc::set_engine_log_level("loud").is_err());

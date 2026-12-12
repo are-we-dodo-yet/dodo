@@ -9,24 +9,29 @@
 //! milliseconds and the same way every time.
 
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
 use sansio::Protocol;
+use shared::TaggedBytesMut;
+use shared::TransportContext;
 use shared::error::Result;
-use shared::{TaggedBytesMut, TransportContext};
 
+use crate::peer_connection::RTCPeerConnection;
+use crate::peer_connection::RTCPeerConnectionBuilder;
 use crate::peer_connection::configuration::media_engine::MediaEngine;
-use crate::peer_connection::configuration::setting_engine::{
-  SettingEngine, SettingEngineBuilder,
-};
+use crate::peer_connection::configuration::setting_engine::SettingEngine;
+use crate::peer_connection::configuration::setting_engine::SettingEngineBuilder;
 use crate::peer_connection::event::RTCPeerConnectionEvent;
-use crate::peer_connection::message::{RTCMessage, TaggedRTCMessage};
+use crate::peer_connection::message::RTCMessage;
+use crate::peer_connection::message::TaggedRTCMessage;
 use crate::peer_connection::state::RTCPeerConnectionState;
-use crate::peer_connection::transport::{
-  CandidateConfig, CandidateHostConfig, RTCDtlsRole, RTCIceCandidate,
-};
-use crate::peer_connection::{RTCPeerConnection, RTCPeerConnectionBuilder};
-use crate::rtp_transceiver::{RTCRtpSenderId, SSRC};
+use crate::peer_connection::transport::CandidateConfig;
+use crate::peer_connection::transport::CandidateHostConfig;
+use crate::peer_connection::transport::RTCDtlsRole;
+use crate::peer_connection::transport::RTCIceCandidate;
+use crate::rtp_transceiver::RTCRtpSenderId;
+use crate::rtp_transceiver::SSRC;
 
 /// The address the offering side's host candidate names.
 pub(crate) const OFFERER_ADDR: &str = "127.0.0.1:41000";
