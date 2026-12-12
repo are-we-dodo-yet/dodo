@@ -545,6 +545,12 @@ pub struct DefaultInterceptorOptions {
   /// a capacity collapse (see the setting). `true` in the `StrictRfc` behaviour profile. See
   /// [`RtcpSessionBuilder::with_report_from_every_ssrc`](interceptor::RtcpSessionBuilder::with_report_from_every_ssrc).
   pub rtcp_report_from_every_ssrc: bool,
+  /// Whether incoming RTCP packets whose sender SSRC equals one of this endpoint's own SSRCs
+  /// trigger RFC 3550 section 8.2 collision resolution (sending BYE and moving the local SSRC).
+  /// `true` by default (`Rfc` and `StrictRfc`); `false` in `Chrome` (matching libwebrtc, which
+  /// never rotates SDP-signalled SSRCs on incoming RTCP, required for LiveKit server v1.14.0).
+  /// See [`RtcpSessionBuilder::with_rtcp_ssrc_collision_detection`](interceptor::RtcpSessionBuilder::with_rtcp_ssrc_collision_detection).
+  pub rtcp_ssrc_collision_detection: bool,
   /// The most local SSRCs whose reports one compound RTCP packet carries: `None` (the
   /// default, in every behaviour profile) aggregates every SSRC whose report fits the MTU
   /// (RFC 8108 section 5.3); `Some(2)` or `Some(1)` is for a session whose peers predate RFC
@@ -835,6 +841,10 @@ impl std::fmt::Debug for DefaultInterceptorOptions {
         &self.rtcp_report_from_every_ssrc,
       )
       .field(
+        "rtcp_ssrc_collision_detection",
+        &self.rtcp_ssrc_collision_detection,
+      )
+      .field(
         "rtcp_report_aggregation_limit",
         &self.rtcp_report_aggregation_limit,
       )
@@ -944,6 +954,7 @@ impl DefaultInterceptorOptions {
       rtcp_immediate_congestion_feedback: true,
       rtcp_max_feedback_delay: None,
       rtcp_report_from_every_ssrc: false,
+      rtcp_ssrc_collision_detection: true,
       rtcp_report_aggregation_limit: None,
       twcc_rereport_received: false,
       gcc_threshold_time_base: interceptor::ThresholdTimeBase::Arrival,
@@ -1064,6 +1075,7 @@ impl DefaultInterceptorOptions {
       )
       .with_max_feedback_delay(self.rtcp_max_feedback_delay)
       .with_report_from_every_ssrc(self.rtcp_report_from_every_ssrc)
+      .with_rtcp_ssrc_collision_detection(self.rtcp_ssrc_collision_detection)
       .with_report_aggregation_limit(self.rtcp_report_aggregation_limit)
       .with_congestion_feedback_in_budget(
         self.rtcp_congestion_feedback_in_budget,
@@ -1223,6 +1235,7 @@ fn matches_rfc_base_default_chain_options(
       == d.rtcp_immediate_congestion_feedback
     && options.rtcp_max_feedback_delay == d.rtcp_max_feedback_delay
     && options.rtcp_report_from_every_ssrc == d.rtcp_report_from_every_ssrc
+    && options.rtcp_ssrc_collision_detection == d.rtcp_ssrc_collision_detection
     && options.rtcp_report_aggregation_limit == d.rtcp_report_aggregation_limit
     && options.twcc_rereport_received == d.twcc_rereport_received
     && options.gcc_threshold_time_base == d.gcc_threshold_time_base

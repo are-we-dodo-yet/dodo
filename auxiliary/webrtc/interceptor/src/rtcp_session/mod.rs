@@ -412,6 +412,7 @@ pub struct RtcpSessionBuilder {
   cname: Option<String>,
   point_to_point: Option<bool>,
   report_from_every_ssrc: bool,
+  rtcp_ssrc_collision_detection: bool,
   report_aggregation_limit: Option<usize>,
   immediate_congestion_feedback: bool,
   congestion_feedback_in_budget: bool,
@@ -438,6 +439,7 @@ impl Default for RtcpSessionBuilder {
       cname: None,
       point_to_point: None,
       report_from_every_ssrc: false,
+      rtcp_ssrc_collision_detection: true,
       report_aggregation_limit: None,
       immediate_congestion_feedback: true,
       congestion_feedback_in_budget: false,
@@ -545,6 +547,19 @@ impl RtcpSessionBuilder {
   /// under the cap 24 kbit/s lower and three times as many calls took over 20 s to recover.
   pub fn with_report_from_every_ssrc(mut self, every: bool) -> Self {
     self.report_from_every_ssrc = every;
+    self
+  }
+
+  /// Whether incoming RTCP packets whose sender SSRC matches one of this endpoint's own SSRCs
+  /// trigger RFC 3550 section 8.2 collision resolution (sending BYE and moving the local SSRC).
+  ///
+  /// Default `true` (RFC 3550 section 8.2). Set `false` (the `Chrome` behaviour profile,
+  /// matching libwebrtc `modules/rtp_rtcp/source/rtcp_receiver.cc::ParseCompoundPacket`) to
+  /// interoperate with SFUs such as LiveKit server v1.14.0 that stamp the publisher's media
+  /// SSRC as `SenderSSRC` on upstream Receiver Reports and Extended Reports. Incoming RTP
+  /// packets carrying a local SSRC are still detected as collisions.
+  pub fn with_rtcp_ssrc_collision_detection(mut self, detect: bool) -> Self {
+    self.rtcp_ssrc_collision_detection = detect;
     self
   }
 
@@ -742,6 +757,7 @@ impl RtcpSessionBuilder {
       cname: template.cname.clone(),
       point_to_point: template.point_to_point,
       report_from_every_ssrc: template.report_from_every_ssrc,
+      rtcp_ssrc_collision_detection: template.rtcp_ssrc_collision_detection,
       report_aggregation_limit: template.report_aggregation_limit,
       immediate_congestion_feedback: template.immediate_congestion_feedback,
       congestion_feedback_in_budget: template.congestion_feedback_in_budget,
@@ -787,6 +803,7 @@ impl RtcpSessionBuilder {
       cname: template.cname.clone(),
       point_to_point: template.point_to_point,
       report_from_every_ssrc: template.report_from_every_ssrc,
+      rtcp_ssrc_collision_detection: template.rtcp_ssrc_collision_detection,
       report_aggregation_limit: template.report_aggregation_limit,
       immediate_congestion_feedback: template.immediate_congestion_feedback,
       congestion_feedback_in_budget: template.congestion_feedback_in_budget,
@@ -817,6 +834,7 @@ impl RtcpSessionBuilder {
       cname: self.cname.clone(),
       point_to_point: self.point_to_point,
       report_from_every_ssrc: self.report_from_every_ssrc,
+      rtcp_ssrc_collision_detection: self.rtcp_ssrc_collision_detection,
       report_aggregation_limit: self.report_aggregation_limit,
       immediate_congestion_feedback: self.immediate_congestion_feedback,
       congestion_feedback_in_budget: self.congestion_feedback_in_budget,
@@ -860,6 +878,7 @@ impl RtcpSessionBuilder {
       cname: template.cname.clone(),
       point_to_point: template.point_to_point,
       report_from_every_ssrc: template.report_from_every_ssrc,
+      rtcp_ssrc_collision_detection: template.rtcp_ssrc_collision_detection,
       report_aggregation_limit: template.report_aggregation_limit,
       immediate_congestion_feedback: template.immediate_congestion_feedback,
       congestion_feedback_in_budget: template.congestion_feedback_in_budget,
@@ -897,6 +916,7 @@ impl RtcpSessionBuilder {
       cname,
       point_to_point: self.point_to_point,
       report_from_every_ssrc: self.report_from_every_ssrc,
+      rtcp_ssrc_collision_detection: self.rtcp_ssrc_collision_detection,
       report_aggregation_limit: self.report_aggregation_limit,
       random: self.random,
 
@@ -1218,6 +1238,7 @@ pub struct RtcpSessionInterceptor {
   cname_bytes: bytes::Bytes,
   point_to_point: Option<bool>,
   report_from_every_ssrc: bool,
+  rtcp_ssrc_collision_detection: bool,
   /// [`RtcpSessionBuilder::with_report_aggregation_limit`]: at least one.
   report_aggregation_limit: Option<usize>,
   random: Box<dyn RtcpRandom>,
@@ -2602,11 +2623,14 @@ impl RtcpSessionInterceptor {
       let (sender, _) = sender_and_media(packet.as_ref());
       if let Some(sender) = sender {
         if self.local_index(sender).is_some() {
-          // RFC 3550 8.2: RTCP from another source under one of our SSRCs.
-          self.collision(now, sender);
-          continue;
+          if self.rtcp_ssrc_collision_detection {
+            // RFC 3550 8.2: RTCP from another source under one of our SSRCs.
+            self.collision(now, sender);
+            continue;
+          }
+        } else {
+          self.heard(now, sender, false);
         }
-        self.heard(now, sender, false);
       }
 
       // RFC 6051 section 3.2: "a media source that understands the RTCP-SR-REQ packet
@@ -2630,6 +2654,9 @@ impl RtcpSessionInterceptor {
       } else if let Some(rr) = any.downcast_ref::<ReceiverReport>() {
         self.observe_report_blocks(now, &rr.reports);
       } else if let Some(xr) = any.downcast_ref::<ExtendedReport>() {
+        if self.local_index(xr.sender_ssrc).is_some() {
+          continue;
+        }
         for block in &xr.reports {
           // RFC 7164 section 5: a receiver reference time from near a leap second is
           // not used either; the DLRR block keeps answering the last one before it.
@@ -4892,10 +4919,13 @@ impl RtcpSessionInterceptor {
             rep_len += 1;
           }
           if self.local_index(sr.ssrc).is_some() {
-            self.collision(now, sr.ssrc);
-            return;
+            if self.rtcp_ssrc_collision_detection {
+              self.collision(now, sr.ssrc);
+              return;
+            }
+          } else {
+            self.heard(now, sr.ssrc, false);
           }
-          self.heard(now, sr.ssrc, false);
           if let Some(remote) = self.remotes.get_mut(&sr.ssrc)
             && !near_leap_second(sr.ntp_time)
           {
@@ -4939,10 +4969,13 @@ impl RtcpSessionInterceptor {
             rep_len += 1;
           }
           if self.local_index(ssrc).is_some() {
-            self.collision(now, ssrc);
-            return;
+            if self.rtcp_ssrc_collision_detection {
+              self.collision(now, ssrc);
+              return;
+            }
+          } else {
+            self.heard(now, ssrc, false);
           }
-          self.heard(now, ssrc, false);
           crate::rtcp_wire::for_each_report_block(sub, |rb| {
             if rb.last_sender_report == 0 {
               return;
@@ -4968,7 +5001,9 @@ impl RtcpSessionInterceptor {
             return;
           };
           if self.local_index(sender_ssrc).is_some() {
-            self.collision(now, sender_ssrc);
+            if self.rtcp_ssrc_collision_detection {
+              self.collision(now, sender_ssrc);
+            }
             return;
           }
           self.heard(now, sender_ssrc, false);
@@ -5000,10 +5035,12 @@ impl RtcpSessionInterceptor {
           // Transport-layer feedback (e.g. RFC 8888 CCFB): record sender SSRC as heard.
           if let Some(sender_ssrc) = crate::rtcp_wire::parse_ssrc(sub.body) {
             if self.local_index(sender_ssrc).is_some() {
-              self.collision(now, sender_ssrc);
-              return;
+              if self.rtcp_ssrc_collision_detection {
+                self.collision(now, sender_ssrc);
+              }
+            } else {
+              self.heard(now, sender_ssrc, false);
             }
-            self.heard(now, sender_ssrc, false);
           }
         }
         _ => {}
@@ -5838,5 +5875,116 @@ mod tests {
         "sending {sending}"
       );
     }
+  }
+
+  /// With `rtcp_ssrc_collision_detection` off (libwebrtc / `BehaviourProfile::Chrome`),
+  /// incoming RTCP Receiver Reports and Extended Reports that stamp the local media SSRC as
+  /// `SenderSSRC` (as LiveKit server v1.14.0 does) do not trigger RFC 3550 section 8.2
+  /// collision migration on either the parsed or raw fast path, while incoming RTP carrying
+  /// a local SSRC still reports a collision.
+  #[test]
+  fn disabling_rtcp_ssrc_collision_detection_ignores_self_addressed_rr_and_xr()
+  {
+    use shared::marshal::Marshal;
+
+    let drain_events =
+      |session: &mut RtcpSessionInterceptor| -> Vec<RtcpSessionEvent> {
+        let mut events = Vec::new();
+        while let Some(pkt) = session.poll_read() {
+          if let Some(ev) = pkt.message.custom::<RtcpSessionEvent>() {
+            events.push(ev.clone());
+          }
+        }
+        events
+      };
+
+    let base = Instant::now();
+    let stream = StreamInfo {
+      ssrc: 100,
+      clock_rate: 90_000,
+      mime_type: "video/VP8".to_owned(),
+      ..Default::default()
+    };
+
+    // Parsed RTCP path.
+    let mut session = RtcpSessionBuilder::new()
+      .with_rtcp_ssrc_collision_detection(false)
+      .build();
+    session.bind_local_stream(&stream);
+    session.control(base, &RtcpSessionControl::Start);
+    session
+      .handle_read(TaggedPacket {
+        now: base,
+        transport: TransportContext::default(),
+        message: AttributedPacket::new(Packet::Rtcp(vec![
+          Box::new(ReceiverReport {
+            ssrc: 100,
+            ..Default::default()
+          }),
+          Box::new(ExtendedReport {
+            sender_ssrc: 100,
+            reports: vec![],
+          }),
+        ])),
+      })
+      .unwrap();
+    let events = drain_events(&mut session);
+    assert!(
+      events
+        .iter()
+        .all(|ev| !matches!(ev, RtcpSessionEvent::SsrcCollision { .. })),
+      "parsed RTCP under local SSRC must not collide when disabled: {events:?}"
+    );
+
+    // Raw fast path (`on_read_raw_rtcp_direct`).
+    let mut raw = Vec::new();
+    let rr_bytes = ReceiverReport {
+      ssrc: 100,
+      ..Default::default()
+    }
+    .marshal()
+    .unwrap();
+    let xr_bytes = ExtendedReport {
+      sender_ssrc: 100,
+      reports: vec![],
+    }
+    .marshal()
+    .unwrap();
+    raw.extend_from_slice(&rr_bytes);
+    raw.extend_from_slice(&xr_bytes);
+    let _ = session.on_read_raw_rtcp_direct(base, &raw);
+    let raw_events = drain_events(&mut session);
+    assert!(
+      raw_events
+        .iter()
+        .all(|ev| !matches!(ev, RtcpSessionEvent::SsrcCollision { .. })),
+      "raw RTCP under local SSRC must not collide when disabled: {raw_events:?}"
+    );
+
+    // Incoming RTP under our own SSRC still triggers collision detection.
+    session
+      .handle_read(TaggedPacket {
+        now: base,
+        transport: TransportContext::default(),
+        message: AttributedPacket::new(Packet::Rtp(rtp::Packet {
+          header: rtp::header::Header {
+            version: 2,
+            ssrc: 100,
+            payload_type: 96,
+            sequence_number: 1,
+            ..Default::default()
+          },
+          payload: vec![0u8; 16].into(),
+        })),
+      })
+      .unwrap();
+    let rtp_events = drain_events(&mut session);
+    assert!(
+      rtp_events.iter().any(|ev| matches!(
+        ev,
+        RtcpSessionEvent::SsrcCollision { ssrc: 100, .. }
+      )),
+      "RTP under local SSRC must still report collision: {rtp_events:?}"
+    );
   }
 }

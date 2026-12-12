@@ -1191,6 +1191,18 @@ governed_behaviours! {
         read: |o: &DefaultInterceptorOptions| o.rtcp_report_from_every_ssrc,
     },
     {
+        id: "rtcp.ssrc-collision-detection",
+        setting: "DefaultInterceptorOptions::rtcp_ssrc_collision_detection",
+        clause: "RFC 3550 8.2",
+        rfc: true => "true",
+        chrome: false => "false",
+        strict_rfc: true => "true",
+        chrome_source: "libwebrtc modules/rtp_rtcp/source/rtcp_receiver.cc::ParseCompoundPacket @ a222406d: incoming RTCP packets whose sender SSRC equals a local send SSRC never trigger RFC 3550 section 8.2 SSRC collision resolution or BYE (WebRTC SSRCs are SDP-signalled); required for LiveKit server v1.14.0, which stamps the publisher's media SSRC as SenderSSRC in upstream ReceiverReport and ExtendedReport packets",
+        evidence: Source,
+        apply_interceptors: |o: &mut DefaultInterceptorOptions, v| o.rtcp_ssrc_collision_detection = v,
+        read: |o: &DefaultInterceptorOptions| o.rtcp_ssrc_collision_detection,
+    },
+    {
         id: "twcc.rereport-received",
         setting: "DefaultInterceptorOptions::twcc_rereport_received",
         clause: "draft-holmer-rmcat-transport-wide-cc-extensions-01 3.1.1",
