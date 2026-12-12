@@ -459,6 +459,14 @@ impl<'a> DenoCompileBinaryWriter<'a> {
         format!("Could not find denort at '{}'", path.to_string_lossy())
       });
     }
+    if let Some(path) =
+      get_native_binary_path("DENORT_NATIVE_BIN", compile_flags)
+    {
+      log::debug!("Resolved denort: {}", path.to_string_lossy());
+      return std::fs::read(&path).with_context(|| {
+        format!("Could not find denort at '{}'", path.to_string_lossy())
+      });
+    }
 
     let target = resolve_compile_target(compile_flags);
     let binary_name =
@@ -517,6 +525,14 @@ impl<'a> DenoCompileBinaryWriter<'a> {
           path.to_string_lossy()
         );
       }
+      log::debug!("Resolved libdenort: {}", path.to_string_lossy());
+      return std::fs::read(&path).with_context(|| {
+        format!("Could not find libdenort at '{}'", path.to_string_lossy())
+      });
+    }
+    if let Some(path) =
+      get_native_binary_path("DENORT_DESKTOP_NATIVE_BIN", compile_flags)
+    {
       log::debug!("Resolved libdenort: {}", path.to_string_lossy());
       return std::fs::read(&path).with_context(|| {
         format!("Could not find libdenort at '{}'", path.to_string_lossy())
@@ -1106,6 +1122,30 @@ impl<'a> DenoCompileBinaryWriter<'a> {
       .map(|s| root_dir_url.specifier_key(&s).into_owned())
       .collect::<Vec<_>>();
 
+    let app_name = resolve_app_name(
+      compile_flags,
+      display_output_filename,
+      self.is_desktop,
+    )?;
+    let app_id = if self.is_desktop {
+      let identifier = match self.cli_options.sub_command() {
+        crate::args::DenoSubcommand::Desktop(desktop_flags) => {
+          desktop_flags.identifier.clone()
+        }
+        _ => None,
+      }
+      .or_else(|| {
+        self
+          .cli_options
+          .start_dir
+          .to_desktop_config()
+          .ok()
+          .and_then(|config| config.app.as_ref()?.identifier.clone())
+      });
+      crate::tools::desktop::windows_app_id(identifier.as_deref(), &app_name)
+    } else {
+      None
+    };
     let metadata = Metadata {
       argv: compile_flags.args.clone(),
       seed: self.cli_options.seed(),
@@ -1200,11 +1240,8 @@ impl<'a> DenoCompileBinaryWriter<'a> {
       // Resolving here keeps the identity stable even if the binary is later
       // renamed. The name is already validated in `write_bin` (via
       // `resolve_app_name`).
-      app_name: Some(resolve_app_name(
-        compile_flags,
-        display_output_filename,
-        self.is_desktop,
-      )?),
+      app_name: Some(app_name),
+      app_id,
       app_version: self
         .cli_options
         .workspace()
@@ -1787,6 +1824,18 @@ fn get_dev_binary_path() -> Option<OsString> {
       }
     })
   })
+}
+
+fn get_native_binary_path(
+  env_var: &str,
+  compile_flags: &CompileFlags,
+) -> Option<OsString> {
+  if compile_flags.engine != JavaScriptEngine::V8
+    || resolve_compile_target(compile_flags) != env!("TARGET")
+  {
+    return None;
+  }
+  env::var_os(env_var).filter(|path| !path.is_empty())
 }
 
 fn get_libdenort_path(deno_exe: PathBuf) -> Option<OsString> {

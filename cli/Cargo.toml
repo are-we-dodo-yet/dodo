@@ -142,6 +142,7 @@ import_map.workspace = true
 indexmap.workspace = true
 jsonc-parser = { workspace = true, features = ["cst", "serde"] }
 keyring = { workspace = true, features = ["v1"] }
+laufey-bundle.workspace = true
 lax-css.workspace = true
 lax-markup.workspace = true
 lax-sql.workspace = true
