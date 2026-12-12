@@ -2,7 +2,7 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 //! The engine's sockets and name lookups ([`NetIo`]): delegates sockets to
-//! `rtci-host`'s [`PlainNetIo`] and name resolution to `deno_net`.
+//! `dodo_webrtc_host`'s [`PlainNetIo`] and name resolution to `deno_net`.
 //!
 //! The engine asks its gate ([`crate::gate::PermissionsGate`]) first; each
 //! call that creates a socket or resolves a name carries the
@@ -12,11 +12,11 @@ use std::io;
 use std::net::IpAddr;
 use std::net::SocketAddr;
 
-use rtci_host::GateToken;
-use rtci_host::LocalBoxFuture;
-use rtci_host::NetIo;
-use rtci_host::PlainNetIo;
-use rtci_host::UdpOpts;
+use dodo_webrtc_host::GateToken;
+use dodo_webrtc_host::LocalBoxFuture;
+use dodo_webrtc_host::NetIo;
+use dodo_webrtc_host::PlainNetIo;
+use dodo_webrtc_host::UdpOpts;
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 use tokio::net::UdpSocket;

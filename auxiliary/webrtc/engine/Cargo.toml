@@ -1,0 +1,64 @@
+[package]
+name = "dodo_webrtc_engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_engine"
+path = "src/lib.rs"
+
+[features]
+default = ["crypto-aws-lc-rs"]
+pem = ["dtls/pem"]
+"chrome-defaults" = []
+"performance-defaults" = []
+deterministic = ["shared/deterministic", "crypto/deterministic"]
+"crypto-aws-lc-rs" = [
+  "crypto/crypto-aws-lc-rs",
+  "dtls/crypto-aws-lc-rs",
+  "rustls/aws-lc-rs",
+  "rcgen/aws_lc_rs",
+  "ice/crypto-aws-lc-rs",
+  "stun/crypto-aws-lc-rs",
+  "srtp/crypto-aws-lc-rs",
+  "turn/crypto-aws-lc-rs",
+  "sframe/crypto-aws-lc-rs",
+]
+
+[dependencies]
+base64 = { version = "0.22.1" }
+bytes = { version = "1.12.0" }
+crypto = { path = "../crypto", package = "dodo_webrtc_crypto", default-features = false }
+datachannel = { path = "../datachannel", package = "dodo_webrtc_datachannel" }
+dtls = { path = "../dtls", package = "dodo_webrtc_dtls", default-features = false }
+hex = { version = "0.4.3" }
+ice = { path = "../ice", package = "dodo_webrtc_ice", default-features = false }
+interceptor = { path = "../interceptor", package = "dodo_webrtc_interceptor" }
+log = { version = "0.4.33" }
+mdns = { path = "../mdns", package = "dodo_webrtc_mdns" }
+media = { path = "../media", package = "dodo_webrtc_media" }
+pem = { version = "3.0.3" }
+rand = { version = "0.10.1" }
+rcgen = { version = "0.14.8", features = ["pem"], default-features = false }
+rtcp = { path = "../rtcp", package = "dodo_webrtc_rtcp" }
+rtp = { path = "../rtp", package = "dodo_webrtc_rtp" }
+rustc-hash = { version = "2" }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
+sansio = { version = "1" }
+sctp = { path = "../sctp", package = "dodo_webrtc_sctp" }
+sdp = { path = "../sdp", package = "dodo_webrtc_sdp" }
+serde = { version = "1.0.228", features = ["derive"] }
+sframe = { path = "../sframe", package = "dodo_webrtc_sframe", default-features = false }
+shared = { path = "../shared", package = "dodo_webrtc_shared", default-features = false, features = ["marshal", "replay"] }
+srtp = { path = "../srtp", package = "dodo_webrtc_srtp", default-features = false }
+stun = { path = "../stun", package = "dodo_webrtc_stun", default-features = false }
+turn = { path = "../turn", package = "dodo_webrtc_turn", default-features = false }
+unicase = { version = "2.8" }
+url = { version = "2.5.0" }
+x509-parser = { version = "0.16.0" }
+zeroize = { version = "1.8.2", features = ["derive"] }
+
+[lints.rust]
+unexpected_cfgs = "allow"

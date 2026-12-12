@@ -4089,7 +4089,7 @@ dependencies = [
  "deno_net",
  "deno_permissions",
  "deno_tls",
- "rtci-host",
+ "dodo_webrtc_host",
  "rustls",
  "serde",
  "serde_json",
@@ -4617,6 +4617,290 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "wtf8",
+]
+
+[[package]]
+name = "dodo_webrtc_crypto"
+version = "0.1.0"
+dependencies = [
+ "aes 0.8.4",
+ "aes 0.9.4",
+ "aws-lc-rs",
+ "ccm 0.5.0",
+ "ccm 0.6.1",
+ "ctr 0.10.1",
+ "ctr 0.9.2",
+ "dodo_webrtc_shared",
+ "md-5 0.10.6",
+ "num-bigint 0.4.8",
+ "rand 0.10.4",
+ "sha1 0.11.0",
+ "subtle",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "dodo_webrtc_datachannel"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "dodo_webrtc_sctp",
+ "dodo_webrtc_shared",
+ "log",
+ "sansio",
+]
+
+[[package]]
+name = "dodo_webrtc_dtls"
+version = "0.1.0"
+dependencies = [
+ "bytecheck",
+ "byteorder",
+ "bytes",
+ "der-parser 9.0.0",
+ "dodo_webrtc_crypto",
+ "dodo_webrtc_shared",
+ "log",
+ "pem 3.0.6",
+ "rcgen",
+ "rkyv",
+ "rustls",
+ "rustls-webpki",
+ "x509-parser 0.16.0",
+ "zeroize",
+]
+
+[[package]]
+name = "dodo_webrtc_engine"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "dodo_webrtc_crypto",
+ "dodo_webrtc_datachannel",
+ "dodo_webrtc_dtls",
+ "dodo_webrtc_ice",
+ "dodo_webrtc_interceptor",
+ "dodo_webrtc_mdns",
+ "dodo_webrtc_media",
+ "dodo_webrtc_rtcp",
+ "dodo_webrtc_rtp",
+ "dodo_webrtc_sctp",
+ "dodo_webrtc_sdp",
+ "dodo_webrtc_sframe",
+ "dodo_webrtc_shared",
+ "dodo_webrtc_srtp",
+ "dodo_webrtc_stun",
+ "dodo_webrtc_turn",
+ "hex",
+ "log",
+ "pem 3.0.6",
+ "rand 0.10.4",
+ "rcgen",
+ "rustc-hash 2.1.3",
+ "rustls",
+ "sansio",
+ "serde",
+ "unicase",
+ "url",
+ "x509-parser 0.16.0",
+ "zeroize",
+]
+
+[[package]]
+name = "dodo_webrtc_host"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "bytes",
+ "deno_unsync",
+ "dodo_webrtc_engine",
+ "libc",
+ "log",
+ "netif",
+ "quinn-udp",
+ "rustls",
+ "rustls-tokio-stream",
+ "serde",
+ "serde_json",
+ "socket2 0.5.10",
+ "tokio",
+ "tokio-util",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "dodo_webrtc_ice"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "crc 3.4.0",
+ "dodo_webrtc_crypto",
+ "dodo_webrtc_mdns",
+ "dodo_webrtc_shared",
+ "dodo_webrtc_stun",
+ "log",
+ "sansio",
+ "serde",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "dodo_webrtc_interceptor"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "dodo_webrtc_interceptor_derive",
+ "dodo_webrtc_rtcp",
+ "dodo_webrtc_rtp",
+ "dodo_webrtc_shared",
+ "log",
+ "rand 0.10.4",
+ "sansio",
+]
+
+[[package]]
+name = "dodo_webrtc_interceptor_derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "dodo_webrtc_mdns"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "dodo_webrtc_shared",
+ "log",
+ "sansio",
+ "socket2 0.6.5",
+]
+
+[[package]]
+name = "dodo_webrtc_media"
+version = "0.1.0"
+dependencies = [
+ "byteorder",
+ "bytes",
+ "dodo_webrtc_rtp",
+ "dodo_webrtc_shared",
+ "rand 0.10.4",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dodo_webrtc_rtcp"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "dodo_webrtc_shared",
+]
+
+[[package]]
+name = "dodo_webrtc_rtp"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "dodo_webrtc_shared",
+ "memchr",
+ "rand 0.10.4",
+ "serde",
+]
+
+[[package]]
+name = "dodo_webrtc_sctp"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "crc32c",
+ "dodo_webrtc_crypto",
+ "dodo_webrtc_shared",
+ "log",
+ "rand 0.10.4",
+ "rustc-hash 2.1.3",
+ "slab",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dodo_webrtc_sdp"
+version = "0.1.0"
+dependencies = [
+ "dodo_webrtc_shared",
+ "rand 0.10.4",
+ "url",
+]
+
+[[package]]
+name = "dodo_webrtc_sframe"
+version = "0.1.0"
+dependencies = [
+ "dodo_webrtc_crypto",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "dodo_webrtc_shared"
+version = "0.1.0"
+dependencies = [
+ "bitflags 1.3.2",
+ "bytes",
+ "libc",
+ "nix 0.31.4",
+ "rand 0.10.4",
+ "serde",
+ "substring",
+ "thiserror 2.0.21",
+ "url",
+ "winapi",
+]
+
+[[package]]
+name = "dodo_webrtc_srtp"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "dodo_webrtc_crypto",
+ "dodo_webrtc_rtcp",
+ "dodo_webrtc_rtp",
+ "dodo_webrtc_shared",
+ "zeroize",
+]
+
+[[package]]
+name = "dodo_webrtc_stun"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "crc 3.4.0",
+ "dodo_webrtc_crypto",
+ "dodo_webrtc_shared",
+ "lazy_static",
+ "precis-profiles",
+ "rand 0.10.4",
+ "sansio",
+ "url",
+]
+
+[[package]]
+name = "dodo_webrtc_turn"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "dodo_webrtc_crypto",
+ "dodo_webrtc_shared",
+ "dodo_webrtc_stun",
+ "log",
+ "sansio",
 ]
 
 [[package]]
@@ -9555,326 +9839,6 @@ dependencies = [
  "rustc_version",
  "syn 2.0.119",
  "unicode-ident",
-]
-
-[[package]]
-name = "rtci"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "606e80741a88ed23a3e31397bb73fb172b375e370ba1c026983ee6fc1e614777"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "hex",
- "log",
- "pem 3.0.6",
- "rand 0.10.4",
- "rcgen",
- "rtci-crypto",
- "rtci-datachannel",
- "rtci-dtls",
- "rtci-ice",
- "rtci-interceptor",
- "rtci-mdns",
- "rtci-media",
- "rtci-rtcp",
- "rtci-rtp",
- "rtci-sctp",
- "rtci-sdp",
- "rtci-sframe",
- "rtci-shared",
- "rtci-srtp",
- "rtci-stun",
- "rtci-turn",
- "rustc-hash 2.1.3",
- "rustls",
- "sansio",
- "serde",
- "unicase",
- "url",
- "x509-parser 0.16.0",
- "zeroize",
-]
-
-[[package]]
-name = "rtci-crypto"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "273096049d25da54cf73d4f8e1b6106a3398deca9db4b18d4945e5f22d490fa3"
-dependencies = [
- "aes 0.8.4",
- "aes 0.9.4",
- "aws-lc-rs",
- "ccm 0.5.0",
- "ccm 0.6.1",
- "ctr 0.10.1",
- "ctr 0.9.2",
- "md-5 0.10.6",
- "num-bigint 0.4.8",
- "rand 0.10.4",
- "sha1 0.11.0",
- "subtle",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "rtci-datachannel"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "165e9ee2b450ca015cd067c62409e48d71ceb781a8369f8caee42d054de151c0"
-dependencies = [
- "bytes",
- "log",
- "rtci-sctp",
- "rtci-shared",
- "sansio",
-]
-
-[[package]]
-name = "rtci-dtls"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b6ae83590465b7ba97f009848addee3ff47d1cf3d282f5aa48fc4451f734572"
-dependencies = [
- "bytecheck",
- "byteorder",
- "bytes",
- "der-parser 9.0.0",
- "log",
- "pem 3.0.6",
- "rcgen",
- "rkyv",
- "rtci-crypto",
- "rtci-shared",
- "rustls",
- "x509-parser 0.16.0",
- "zeroize",
-]
-
-[[package]]
-name = "rtci-host"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34fe7817521fe53a865f62847bf52f77cbb40ab40f8e43d62d7016d19aab2771"
-dependencies = [
- "aws-lc-rs",
- "bytes",
- "deno_unsync",
- "libc",
- "log",
- "netif",
- "quinn-udp",
- "rtci",
- "rustls",
- "rustls-tokio-stream",
- "serde",
- "serde_json",
- "socket2 0.5.10",
- "tokio",
- "tokio-util",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "rtci-ice"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a4816b939fd1dd48ef9cce4d1778305b3056635edccfd22fa321054e80aff55"
-dependencies = [
- "bytes",
- "crc 3.4.0",
- "log",
- "rtci-crypto",
- "rtci-mdns",
- "rtci-shared",
- "rtci-stun",
- "sansio",
- "serde",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "rtci-interceptor"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05798a07dfe786fd5559bca78a3c08bd0a57887f38d472b41eabf11d6161cc8f"
-dependencies = [
- "bytes",
- "log",
- "rand 0.10.4",
- "rtci-interceptor-derive",
- "rtci-rtcp",
- "rtci-rtp",
- "rtci-shared",
- "sansio",
-]
-
-[[package]]
-name = "rtci-interceptor-derive"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95ed5e6522ebf527f5399b3c93411ee5d1775ae437217f67fa414fd779398294"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "rtci-mdns"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e2b25f2c39e445393f5e79de06ab7e7d39c2ae97e914e6ac3f1a17b616a157f"
-dependencies = [
- "bytes",
- "log",
- "rtci-shared",
- "sansio",
- "socket2 0.6.5",
-]
-
-[[package]]
-name = "rtci-media"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "853ea5df3487f6de288fb46b856cf0026cf363dba4ce854c105b545151e96020"
-dependencies = [
- "byteorder",
- "bytes",
- "rand 0.10.4",
- "rtci-rtp",
- "rtci-shared",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rtci-rtcp"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02686c28e9e0da234cfbbf7b0a3afccd5837b37ca7738a56925a1f967aaad8c5"
-dependencies = [
- "bytes",
- "rtci-shared",
-]
-
-[[package]]
-name = "rtci-rtp"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e06814c6a3ca565c3ce1b84816a199cba08aef730418a718e0b75da727d7d8d"
-dependencies = [
- "bytes",
- "memchr",
- "rand 0.10.4",
- "rtci-shared",
- "serde",
-]
-
-[[package]]
-name = "rtci-sctp"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a2e705312de946e499bf063cc6af07ef03cc6040bf9cc74bc753ba24dab2771"
-dependencies = [
- "bytes",
- "crc32c",
- "log",
- "rand 0.10.4",
- "rtci-crypto",
- "rtci-shared",
- "rustc-hash 2.1.3",
- "slab",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rtci-sdp"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a0e27b7992314b7038806fc91c203b3fecd97cd925a2f057564174768297aa7"
-dependencies = [
- "rand 0.10.4",
- "rtci-shared",
- "url",
-]
-
-[[package]]
-name = "rtci-sframe"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8bde6ff263c1a7978d06ede106ccb80f21004a8095c1a821f41fae5c72748d54"
-dependencies = [
- "rtci-crypto",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "rtci-shared"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3825f8706deaf01215d032b23cf24b61517cf6bb6b1812af97e099a7793bce22"
-dependencies = [
- "bitflags 1.3.2",
- "bytes",
- "libc",
- "nix 0.31.4",
- "rand 0.10.4",
- "serde",
- "substring",
- "thiserror 2.0.21",
- "url",
- "winapi",
-]
-
-[[package]]
-name = "rtci-srtp"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ffb7f3c89fe9e8b009bcc89bb2699a734e0916ff75c27351c2ac5b49a4e41ae"
-dependencies = [
- "bytes",
- "rtci-crypto",
- "rtci-rtcp",
- "rtci-rtp",
- "rtci-shared",
- "zeroize",
-]
-
-[[package]]
-name = "rtci-stun"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "952b9555d3c741a56a0717ef760cd4cfd02961b3f93ab40793937e9800a123f1"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "crc 3.4.0",
- "lazy_static",
- "precis-profiles",
- "rand 0.10.4",
- "rtci-crypto",
- "rtci-shared",
- "sansio",
- "url",
-]
-
-[[package]]
-name = "rtci-turn"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "353d0f1ebea4811bf235cf5aee8633b78ddfb104ea529a63e8f200cb4be3ee35"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "log",
- "rtci-crypto",
- "rtci-shared",
- "rtci-stun",
- "sansio",
 ]
 
 [[package]]

@@ -1,0 +1,414 @@
+//! The `m=` media description.
+//!
+//! One [`MediaDescription`](crate::description::media::MediaDescription) is a media type, a transport port and protocol, a list of formats,
+//! and the attributes that describe them. For RTP media the formats are payload types, and
+//! [`MediaDescription::codecs`](crate::description::media::MediaDescription::codecs) assembles them into [`Codec`](crate::util::Codec)s by joining the
+//! `a=rtpmap`, `a=fmtp` and `a=rtcp-fb` attributes that belong to each.
+//!
+//! [`RangedPort`](crate::description::media::RangedPort) exists because a media section may claim consecutive ports (`<port>/<count>`),
+//! which RTP/RTCP without multiplexing needs.
+use std::collections::HashMap;
+use std::fmt;
+
+use url::Url;
+
+use crate::attribute::RtcpFb;
+use crate::attribute::RtcpFbPayloadType;
+use crate::attribute::TypedAttribute;
+use crate::description::common::*;
+use crate::description::session::ATTR_KEY_FMTP;
+use crate::description::session::ATTR_KEY_RTCP_FB;
+use crate::description::session::ATTR_KEY_RTPMAP;
+use crate::extmap::*;
+use crate::util::Codec;
+use crate::util::merge_codecs;
+use crate::util::parse_fmtp;
+use crate::util::parse_rtpmap;
+
+/// Constants for extmap key
+pub const EXT_MAP_VALUE_TRANSPORT_CC_KEY: u16 = 3;
+/// The transport-wide congestion control header-extension URI.
+pub const EXT_MAP_VALUE_TRANSPORT_CC_URI: &str =
+  "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01";
+
+fn ext_map_uri() -> HashMap<u16, &'static str> {
+  let mut m = HashMap::new();
+  m.insert(
+    EXT_MAP_VALUE_TRANSPORT_CC_KEY,
+    EXT_MAP_VALUE_TRANSPORT_CC_URI,
+  );
+  m
+}
+
+/// MediaDescription represents a media type.
+///
+/// ## Specifications
+///
+/// * [RFC 4566 §5.14]
+///
+/// [RFC 4566 §5.14]: https://tools.ietf.org/html/rfc4566#section-5.14
+#[derive(Debug, Default, Clone)]
+pub struct MediaDescription {
+  /// `m=<media> <port>/<number of ports> <proto> <fmt> ...`
+  ///
+  /// <https://tools.ietf.org/html/rfc4566#section-5.14>
+  pub media_name: MediaName,
+
+  /// `i=<session description>`
+  ///
+  /// <https://tools.ietf.org/html/rfc4566#section-5.4>
+  pub media_title: Option<Information>,
+
+  /// `c=<nettype> <addrtype> <connection-address>`, each of the media description's
+  /// connection lines in order: none (the session-level one applies), one, or several
+  /// (RFC 8866 section 5.7: "Multiple addresses or "c=" lines MAY be specified on a
+  /// per-media basis", for layered multicast).
+  ///
+  /// <https://www.rfc-editor.org/rfc/rfc8866#section-5.7>
+  pub connection_information: Vec<ConnectionInformation>,
+
+  /// `b=<bwtype>:<bandwidth>`
+  ///
+  /// <https://tools.ietf.org/html/rfc4566#section-5.8>
+  pub bandwidth: Vec<Bandwidth>,
+
+  /// Obsolete. RFC 8866 section 5.12: a `k=` line "MUST NOT be included in an SDP
+  /// description and MUST be discarded if received". The parser never sets this field
+  /// and nothing writes it; it is kept so that code naming it still builds.
+  pub encryption_key: Option<EncryptionKey>,
+
+  /// Attributes are the primary means for extending SDP.  Attributes may
+  /// be defined to be used as "session-level" attributes, "media-level"
+  /// attributes, or both.
+  ///
+  /// <https://tools.ietf.org/html/rfc4566#section-5.12>
+  pub attributes: Vec<Attribute>,
+}
+
+impl MediaDescription {
+  /// Returns whether an attribute exists
+  pub fn has_attribute(&self, key: &str) -> bool {
+    self.attributes.iter().any(|a| a.key == key)
+  }
+
+  /// attribute returns the value of an attribute and if it exists
+  pub fn attribute(&self, key: &str) -> Option<Option<&str>> {
+    for a in &self.attributes {
+      if a.key == key {
+        return Some(a.value.as_ref().map(|s| s.as_ref()));
+      }
+    }
+    None
+  }
+
+  /// The codecs this media section offers, keyed by payload type.
+  ///
+  /// Assembled from the `a=rtpmap`, `a=fmtp` and `a=rtcp-fb` attributes. An
+  /// `a=rtcp-fb:*` line (RFC 4585 section 4.2: "applies to all formats") adds its
+  /// feedback type to every codec of the section, in the place the line has among the
+  /// other `a=rtcp-fb` lines.
+  ///
+  /// A line that does not parse is left out, so that one bad codec line does not take
+  /// the others with it; [`MediaDescription::rtpmaps`], [`MediaDescription::fmtps`] and
+  /// [`MediaDescription::rtcp_fbs`] report such a line as an error instead.
+  pub fn codecs(&self) -> HashMap<u8, Codec> {
+    let mut codecs: HashMap<u8, Codec> = HashMap::new();
+    let mut feedback: Vec<RtcpFb> = Vec::new();
+
+    for a in &self.attributes {
+      let (name, Some(value)) = a.parts() else {
+        continue;
+      };
+      match name {
+        ATTR_KEY_RTPMAP => {
+          if let Ok(codec) = parse_rtpmap(value) {
+            merge_codecs(codec, &mut codecs);
+          }
+        }
+        ATTR_KEY_FMTP => {
+          if let Ok(codec) = parse_fmtp(value) {
+            merge_codecs(codec, &mut codecs);
+          }
+        }
+        ATTR_KEY_RTCP_FB => {
+          if let Ok(fb) = RtcpFb::parse(value) {
+            feedback.push(fb);
+          }
+        }
+        _ => {}
+      }
+    }
+
+    // Feedback is applied once every codec is known: a wildcard line reaches the
+    // codecs whose rtpmap follows it too.
+    for fb in &feedback {
+      let targets: Vec<u8> = match fb.payload_type {
+        RtcpFbPayloadType::PayloadType(pt) => vec![pt],
+        RtcpFbPayloadType::All => {
+          let mut all: Vec<u8> = codecs.keys().copied().collect();
+          for format in &self.media_name.formats {
+            if let Ok(pt) = format.parse::<u8>()
+              && pt <= 127
+              && !all.contains(&pt)
+            {
+              all.push(pt);
+            }
+          }
+          all
+        }
+      };
+      for payload_type in targets {
+        merge_codecs(
+          Codec {
+            payload_type,
+            rtcp_feedback: vec![fb.feedback()],
+            ..Default::default()
+          },
+          &mut codecs,
+        );
+      }
+    }
+
+    codecs
+  }
+
+  /// The value of the first `b=` line of `kind`, in the unit of that modifier.
+  pub fn bandwidth_of(&self, kind: BandwidthKind) -> Option<u64> {
+    find_bandwidth(&self.bandwidth, kind)
+  }
+
+  crate::attribute::common_accessors!();
+  crate::attribute::media_accessors!();
+
+  /// new_jsep_media_description creates a new MediaName with
+  /// some settings that are required by the JSEP spec.
+  pub fn new_jsep_media_description(
+    codec_type: String,
+    _codec_prefs: Vec<&str>,
+  ) -> Self {
+    MediaDescription {
+      media_name: MediaName {
+        media: codec_type,
+        port: RangedPort {
+          value: 9,
+          range: None,
+        },
+        protos: vec![
+          "UDP".to_string(),
+          "TLS".to_string(),
+          "RTP".to_string(),
+          "SAVPF".to_string(),
+        ],
+        formats: vec![],
+      },
+      media_title: None,
+      connection_information: vec![ConnectionInformation {
+        network_type: "IN".to_string(),
+        address_type: "IP4".to_string(),
+        address: Some(Address {
+          address: "0.0.0.0".to_string(),
+          ttl: None,
+          range: None,
+        }),
+      }],
+      bandwidth: vec![],
+      encryption_key: None,
+      attributes: vec![],
+    }
+  }
+
+  /// with_property_attribute adds a property attribute 'a=key' to the media description
+  pub fn with_property_attribute(mut self, key: String) -> Self {
+    self.attributes.push(Attribute::new(key, None));
+    self
+  }
+
+  /// with_value_attribute adds a value attribute 'a=key:value' to the media description
+  pub fn with_value_attribute(mut self, key: String, value: String) -> Self {
+    self.attributes.push(Attribute::new(key, Some(value)));
+    self
+  }
+
+  /// with_fingerprint adds a fingerprint to the media description
+  pub fn with_fingerprint(self, algorithm: String, value: String) -> Self {
+    self
+      .with_value_attribute("fingerprint".to_owned(), algorithm + " " + &value)
+  }
+
+  /// with_ice_credentials adds ICE credentials to the media description
+  pub fn with_ice_credentials(
+    self,
+    username: String,
+    password: String,
+  ) -> Self {
+    self
+      .with_value_attribute("ice-ufrag".to_string(), username)
+      .with_value_attribute("ice-pwd".to_string(), password)
+  }
+
+  /// with_codec adds codec information to the media description
+  pub fn with_codec(
+    mut self,
+    payload_type: u8,
+    name: String,
+    clockrate: u32,
+    channels: u16,
+    fmtp: String,
+  ) -> Self {
+    self.media_name.formats.push(payload_type.to_string());
+    let rtpmap = if channels > 0 {
+      format!("{payload_type} {name}/{clockrate}/{channels}")
+    } else {
+      format!("{payload_type} {name}/{clockrate}")
+    };
+
+    if !fmtp.is_empty() {
+      self
+        .with_value_attribute("rtpmap".to_string(), rtpmap)
+        .with_value_attribute(
+          "fmtp".to_string(),
+          format!("{payload_type} {fmtp}"),
+        )
+    } else {
+      self.with_value_attribute("rtpmap".to_string(), rtpmap)
+    }
+  }
+
+  /// with_media_source adds the source attributes of one SSRC to the media description:
+  /// `a=ssrc:<ssrc> cname:<cname>` (RFC 5576 section 6.1) and
+  /// `a=ssrc:<ssrc> msid:<stream id> <track id>`.
+  ///
+  /// These are the two registered source attributes WebRTC endpoints read. The Plan B
+  /// leftovers `mslabel` and `label`, which this used to write as well, were never
+  /// registered (RFC 5576 section 4.1: source attributes are registered ones).
+  pub fn with_media_source(
+    self,
+    ssrc: u32,
+    cname: String,
+    stream_id: String,
+    track_id: String,
+  ) -> Self {
+    self
+      .with_value_attribute("ssrc".to_string(), format!("{ssrc} cname:{cname}"))
+      .with_value_attribute(
+        "ssrc".to_string(),
+        format!("{ssrc} msid:{stream_id} {track_id}"),
+      )
+  }
+
+  /// with_candidate adds an ICE candidate to the media description
+  /// Deprecated: use WithICECandidate instead
+  pub fn with_candidate(self, value: String) -> Self {
+    self.with_value_attribute("candidate".to_string(), value)
+  }
+
+  /// Appends an `a=extmap` header-extension declaration.
+  pub fn with_extmap(self, e: ExtMap) -> Self {
+    self.with_property_attribute(e.marshal())
+  }
+
+  /// with_transport_cc_extmap adds an extmap to the media description
+  pub fn with_transport_cc_extmap(self) -> Self {
+    let uri = {
+      let m = ext_map_uri();
+      if let Some(uri_str) = m.get(&EXT_MAP_VALUE_TRANSPORT_CC_KEY) {
+        Url::parse(uri_str).ok()
+      } else {
+        None
+      }
+    };
+
+    let e = ExtMap {
+      value: EXT_MAP_VALUE_TRANSPORT_CC_KEY,
+      uri,
+      ..Default::default()
+    };
+
+    self.with_extmap(e)
+  }
+}
+
+/// RangedPort supports special format for the media field "m=" port value. If
+/// it may be necessary to specify multiple transport ports, the protocol allows
+/// to write it as: `<port>/<number of ports>` where number of ports is a an
+/// offsetting range.
+#[derive(Debug, Default, Clone)]
+pub struct RangedPort {
+  /// The first port number.
+  pub value: isize,
+  /// How many consecutive ports the media uses, for `<port>/<count>` form.
+  pub range: Option<isize>,
+}
+
+impl fmt::Display for RangedPort {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    if let Some(range) = self.range {
+      write!(f, "{}/{}", self.value, range)
+    } else {
+      write!(f, "{}", self.value)
+    }
+  }
+}
+
+/// MediaName describes the "m=" field storage structure.
+#[derive(Debug, Default, Clone)]
+pub struct MediaName {
+  /// The media type: `audio`, `video`, or `application` for data channels.
+  pub media: String,
+  /// The transport port, possibly a range.
+  pub port: RangedPort,
+  /// The transport protocol tokens, such as `UDP`, `TLS`, `RTP`, `SAVPF`.
+  pub protos: Vec<String>,
+  /// The payload types (for RTP media) or format tokens this section offers.
+  pub formats: Vec<String>,
+}
+
+impl fmt::Display for MediaName {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "{} {}", self.media, self.port)?;
+
+    let mut first = true;
+    for part in &self.protos {
+      if first {
+        first = false;
+        write!(f, " {part}")?;
+      } else {
+        write!(f, "/{part}")?;
+      }
+    }
+
+    for part in &self.formats {
+      write!(f, " {part}")?;
+    }
+
+    Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::MediaDescription;
+
+  #[test]
+  fn test_attribute_missing() {
+    let media_description = MediaDescription::default();
+
+    assert_eq!(media_description.attribute("recvonly"), None);
+  }
+
+  #[test]
+  fn test_attribute_present_with_no_value() {
+    let media_description = MediaDescription::default()
+      .with_property_attribute("recvonly".to_owned());
+
+    assert_eq!(media_description.attribute("recvonly"), Some(None));
+  }
+
+  #[test]
+  fn test_attribute_present_with_value() {
+    let media_description = MediaDescription::default()
+      .with_value_attribute("ptime".to_owned(), "1".to_owned());
+
+    assert_eq!(media_description.attribute("ptime"), Some(Some("1")));
+  }
+}

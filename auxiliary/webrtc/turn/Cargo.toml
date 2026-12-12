@@ -1,0 +1,27 @@
+[package]
+name = "dodo_webrtc_turn"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_turn"
+path = "src/lib.rs"
+
+[features]
+default = ["crypto-aws-lc-rs", "server"]
+server = []
+"crypto-aws-lc-rs" = ["crypto/crypto-aws-lc-rs", "stun/crypto-aws-lc-rs"]
+
+[dependencies]
+base64 = { version = "0.22.1" }
+bytes = { version = "1.12.0" }
+crypto = { path = "../crypto", package = "dodo_webrtc_crypto", default-features = false }
+log = { version = "0.4.33" }
+sansio = { version = "1" }
+shared = { path = "../shared", package = "dodo_webrtc_shared", default-features = false, features = [] }
+stun = { path = "../stun", package = "dodo_webrtc_stun", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = "allow"

@@ -1,0 +1,34 @@
+[package]
+name = "dodo_webrtc_dtls"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_dtls"
+path = "src/lib.rs"
+
+[features]
+default = ["crypto-aws-lc-rs"]
+"crypto-aws-lc-rs" = ["crypto/crypto-aws-lc-rs", "rustls/aws-lc-rs", "rcgen/aws_lc_rs"]
+pem = []
+
+[dependencies]
+bytecheck = { version = "0.8" }
+byteorder = { version = "1.5.0" }
+bytes = { version = "1.12.0" }
+crypto = { path = "../crypto", package = "dodo_webrtc_crypto", default-features = false }
+der-parser = { version = "9.0.0" }
+log = { version = "0.4.33" }
+pem = { version = "3.0.3" }
+rcgen = { version = "0.14.8", features = ["pem"], default-features = false }
+rkyv = { version = "0.8.17" }
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+shared = { path = "../shared", package = "dodo_webrtc_shared", default-features = false, features = ["replay"] }
+webpki = { package = "rustls-webpki", version = "0.103.16", default-features = false, features = ["alloc"], optional = true }
+x509-parser = { version = "0.16.0" }
+zeroize = { version = "1.8.2", features = ["derive"] }
+
+[lints.rust]
+unexpected_cfgs = "allow"

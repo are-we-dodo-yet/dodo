@@ -5,10 +5,10 @@
 //! `RTCSessionDescription`, `RTCIceCandidate` and their events, as globals
 //!.
 //!
-//! The protocol stack (ICE, DTLS, SCTP, the data channel protocol) is
-//! webrtc-rs's sans-I/O `rtci` engine, and the host around it (the sockets,
+//! The protocol stack (ICE, DTLS, SCTP, the data channel protocol) lives
+//! in-tree under `auxiliary/webrtc/`, and the host around it (the sockets,
 //! timers, STUN/TURN clients, ICE-TCP, mDNS and the media layer) is the
-//! `rtci-host` crate. This extension is `rtci-host`'s
+//! `dodo_webrtc_host` crate. This extension is `dodo_webrtc_host`'s
 //! front end A: the ops, their resources, the certificate store, the
 //! permission gate (`gate.rs`) and the kernel sandbox's routed sockets
 //! (`io.rs`). The JavaScript side is `00_frontend.js` over `01_webrtc.js` to
@@ -38,38 +38,38 @@ use deno_core::v8;
 use deno_net::DefaultTlsOptions;
 use deno_net::UnsafelyIgnoreCertificateErrors;
 use deno_permissions::PermissionsContainer;
-use rtci_host::CandidateArg;
-use rtci_host::CertificateInfo;
-use rtci_host::CertificateStore;
-use rtci_host::ConfigArg;
-use rtci_host::CreatedChannel;
-use rtci_host::DataChannelArg;
-use rtci_host::IceEvent;
-use rtci_host::IceServerArg;
-use rtci_host::IceServerSpec;
-use rtci_host::IceTransport;
-use rtci_host::JsEvent;
-use rtci_host::KeygenArg;
-use rtci_host::Network;
-use rtci_host::NetworkArg;
-use rtci_host::NetworkOptions;
-use rtci_host::Payload;
-use rtci_host::Peer;
-use rtci_host::PeerDescriptions;
-use rtci_host::PeerOptions;
-use rtci_host::SelectedPair;
-use rtci_host::media_types;
+use dodo_webrtc_host::CandidateArg;
+use dodo_webrtc_host::CertificateInfo;
+use dodo_webrtc_host::CertificateStore;
+use dodo_webrtc_host::ConfigArg;
+use dodo_webrtc_host::CreatedChannel;
+use dodo_webrtc_host::DataChannelArg;
+use dodo_webrtc_host::IceEvent;
+use dodo_webrtc_host::IceServerArg;
+use dodo_webrtc_host::IceServerSpec;
+use dodo_webrtc_host::IceTransport;
+use dodo_webrtc_host::JsEvent;
+use dodo_webrtc_host::KeygenArg;
+use dodo_webrtc_host::Network;
+use dodo_webrtc_host::NetworkArg;
+use dodo_webrtc_host::NetworkOptions;
+use dodo_webrtc_host::Payload;
+use dodo_webrtc_host::Peer;
+use dodo_webrtc_host::PeerDescriptions;
+use dodo_webrtc_host::PeerOptions;
+use dodo_webrtc_host::SelectedPair;
+use dodo_webrtc_host::media_types;
 
 mod gate;
 mod io;
 
+/// The engine's log level (`Deno.webrtc.setLogLevel`), which the runtime's
+/// logger applies to the in-tree WebRTC engine crates' records.
+pub use dodo_webrtc_host::engine_log_level;
+pub use dodo_webrtc_host::is_engine_log_target;
+pub use dodo_webrtc_host::set_engine_log_level;
 pub use gate::PermissionsGate;
 pub use io::DenoNetIo;
-/// The engine's log level (`Deno.webrtc.setLogLevel`), which the runtime's
-/// logger applies to the `rtci` crates' records.
-pub use rtci_host::engine_log_level;
-pub use rtci_host::is_engine_log_target;
-pub use rtci_host::set_engine_log_level;
 
 const API_NAME: &str = "RTCPeerConnection";
 
@@ -257,7 +257,7 @@ pub enum WebRtcError {
   #[class("NotCapable")]
   #[error("{0}")]
   Permission(String),
-  /// `rtci_host::ErrorKind::Internal`: a failure no W3C class fits.
+  /// `dodo_webrtc_host::ErrorKind::Internal`: a failure no W3C class fits.
   #[class(generic)]
   #[error("{0}")]
   Internal(String),
@@ -269,10 +269,10 @@ pub enum WebRtcError {
   Resource(#[from] deno_core::error::ResourceError),
 }
 
-/// Each `rtci-host` error kind as the class the extension throws.
-impl From<rtci_host::Error> for WebRtcError {
-  fn from(e: rtci_host::Error) -> Self {
-    use rtci_host::ErrorKind as K;
+/// Each `dodo_webrtc_host` error kind as the class the extension throws.
+impl From<dodo_webrtc_host::Error> for WebRtcError {
+  fn from(e: dodo_webrtc_host::Error) -> Self {
+    use dodo_webrtc_host::ErrorKind as K;
     let message = e.message;
     match e.kind {
       K::Type => Self::Type(message),
@@ -328,7 +328,7 @@ fn ice_server_specs(
   state: &OpState,
   servers: &[IceServerArg],
 ) -> Result<Vec<IceServerSpec>, WebRtcError> {
-  let specs = rtci_host::parse_ice_servers(servers)?;
+  let specs = dodo_webrtc_host::parse_ice_servers(servers)?;
   let mut permissions = state.borrow::<PermissionsContainer>().clone();
   for spec in &specs {
     permissions.check_net(&(spec.host.as_str(), Some(spec.port)), API_NAME)?;
@@ -341,7 +341,7 @@ fn tls_for(
   state: &OpState,
   specs: &[IceServerSpec],
 ) -> Result<Option<Arc<rustls::ClientConfig>>, WebRtcError> {
-  if rtci_host::needs_tls(specs) {
+  if dodo_webrtc_host::needs_tls(specs) {
     Ok(Some(tls_config(state)?))
   } else {
     Ok(None)
@@ -612,7 +612,7 @@ fn op_webrtc_dc_close(
 
 // --- RTCCertificate --------------------------------------------------------
 
-/// The `RTCCertificate`s of an isolate, by id (`rtci_host::CertificateStore`):
+/// The `RTCCertificate`s of an isolate, by id (`dodo_webrtc_host::CertificateStore`):
 /// an entry goes when its `RTCCertificate` is garbage collected (a
 /// `FinalizationRegistry` in `01_webrtc.js`); a connection keeps its own
 /// copy.
@@ -638,7 +638,7 @@ async fn op_webrtc_generate_certificate(
   expires_at_ms: f64,
 ) -> Result<CertificateInfo, WebRtcError> {
   let cert = tokio::task::spawn_blocking(move || {
-    rtci_host::generate_certificate(&alg, expires_at_ms)
+    dodo_webrtc_host::generate_certificate(&alg, expires_at_ms)
   })
   .await
   .map_err(|e| WebRtcError::Operation(e.to_string()))??;
@@ -654,7 +654,7 @@ fn op_webrtc_certificate_to_pem(
   id: u32,
 ) -> Result<String, WebRtcError> {
   let cert = certificate_store(state).get(id)?;
-  Ok(rtci_host::certificate_to_pem(&cert)?)
+  Ok(dodo_webrtc_host::certificate_to_pem(&cert)?)
 }
 
 #[op2]
@@ -663,7 +663,7 @@ fn op_webrtc_certificate_from_pem(
   state: &mut OpState,
   #[string] pem: String,
 ) -> Result<CertificateInfo, WebRtcError> {
-  let cert = rtci_host::certificate_from_pem(&pem)?;
+  let cert = dodo_webrtc_host::certificate_from_pem(&pem)?;
   Ok(certificate_store(state).insert(cert)?)
 }
 
@@ -914,7 +914,7 @@ fn op_webrtc_receiver_transform(
 /// (`DENO_FAKE_MEDIA_DEVICES=1`).
 #[op2(fast)]
 fn op_webrtc_fake_media_devices() -> bool {
-  rtci_host::fake_media_devices()
+  dodo_webrtc_host::fake_media_devices()
 }
 
 #[op2(fast)]

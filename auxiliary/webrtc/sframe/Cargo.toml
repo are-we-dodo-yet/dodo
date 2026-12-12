@@ -1,0 +1,22 @@
+[package]
+name = "dodo_webrtc_sframe"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_sframe"
+path = "src/lib.rs"
+
+[features]
+default = ["crypto-aws-lc-rs"]
+"crypto-aws-lc-rs" = ["crypto/crypto-aws-lc-rs"]
+
+[dependencies]
+crypto = { path = "../crypto", package = "dodo_webrtc_crypto", default-features = false }
+thiserror = { version = "2.0.18" }
+zeroize = { version = "1.8.2", features = ["derive"] }
+
+[lints.rust]
+unexpected_cfgs = "allow"

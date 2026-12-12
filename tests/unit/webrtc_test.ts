@@ -1698,9 +1698,9 @@ Deno.test("webrtcSetLogLevel", { permissions: { run: true } }, async () => {
     return new TextDecoder().decode(stderr);
   };
   const quiet = await run(null);
-  assert(!quiet.includes(" RS - rtc"), quiet);
+  assert(!quiet.includes(" RS - dodo_webrtc_"), quiet);
   const verbose = await run("trace");
-  assert(/^(TRACE|DEBUG|INFO) RS - rtc/m.test(verbose), verbose);
+  assert(/^(TRACE|DEBUG|INFO) RS - dodo_webrtc_/m.test(verbose), verbose);
 });
 
 // --- WPT parity -----------------------------------------

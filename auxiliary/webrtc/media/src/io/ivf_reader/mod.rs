@@ -1,0 +1,156 @@
+//! Reading IVF files.
+//!
+//! IVF is the minimal container the VPx and AV1 tools use: a 32-byte file header naming the codec
+//! and frame size, then a 12-byte header before each frame giving its length and timestamp.
+//! [`IVFReader`](crate::io::ivf_reader::IVFReader) yields one frame at a time, which is the unit an RTP payloader wants.
+
+use std::io::Read;
+
+use byteorder::LittleEndian;
+use byteorder::ReadBytesExt;
+use bytes::BytesMut;
+use shared::error::Error;
+use shared::error::Result;
+
+use crate::io::ResetFn;
+
+/// The four-byte signature every IVF file starts with.
+pub const IVF_FILE_HEADER_SIGNATURE: &[u8] = b"DKIF";
+/// The size of the IVF file header in bytes.
+pub const IVF_FILE_HEADER_SIZE: usize = 32;
+/// The size of each IVF frame header in bytes.
+pub const IVF_FRAME_HEADER_SIZE: usize = 12;
+
+/// IVFFileHeader 32-byte header for IVF files
+/// <https://wiki.multimedia.cx/index.php/IVF>
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
+pub struct IVFFileHeader {
+  /// Bytes 0–3: always `DKIF`.
+  pub signature: [u8; 4], // 0-3
+  /// Bytes 4–5: the format version, currently 0.
+  pub version: u16, // 4-5
+  /// Bytes 6–7: the header length, normally 32.
+  pub header_size: u16, // 6-7
+  /// Bytes 8–11: the codec FourCC, such as `VP80`, `VP90` or `AV01`.
+  pub four_cc: [u8; 4], // 8-11
+  /// Bytes 12–13: frame width in pixels.
+  pub width: u16, // 12-13
+  /// Bytes 14–15: frame height in pixels.
+  pub height: u16, // 14-15
+  /// Bytes 16–19: the timebase denominator — the frame rate's numerator, confusingly.
+  pub timebase_denominator: u32, // 16-19
+  /// Bytes 20–23: the timebase numerator.
+  pub timebase_numerator: u32, // 20-23
+  /// Bytes 24–27: the frame count, if the writer knew it.
+  pub num_frames: u32, // 24-27
+  /// Bytes 28–31: reserved.
+  pub unused: u32, // 28-31
+}
+
+/// IVFFrameHeader 12-byte header for IVF frames
+/// <https://wiki.multimedia.cx/index.php/IVF>
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
+pub struct IVFFrameHeader {
+  /// Bytes 0–3: the frame's payload length in bytes.
+  pub frame_size: u32, // 0-3
+  /// Bytes 4–11: the frame's presentation timestamp, in timebase units.
+  pub timestamp: u64, // 4-11
+}
+
+/// IVFReader is used to read IVF files and return frame payloads
+pub struct IVFReader<R: Read> {
+  reader: R,
+  bytes_read: usize,
+}
+
+impl<R: Read> IVFReader<R> {
+  /// new returns a new IVF reader and IVF file header
+  /// with an io.Reader input
+  pub fn new(reader: R) -> Result<(IVFReader<R>, IVFFileHeader)> {
+    let mut r = IVFReader {
+      reader,
+      bytes_read: 0,
+    };
+
+    let header = r.parse_file_header()?;
+
+    Ok((r, header))
+  }
+
+  /// reset_reader resets the internal stream of IVFReader. This is useful
+  /// for live streams, where the end of the file might be read without the
+  /// data being finished.
+  pub fn reset_reader(&mut self, mut reset: ResetFn<R>) {
+    self.reader = reset(self.bytes_read);
+  }
+
+  /// parse_next_frame reads from stream and returns IVF frame payload, header,
+  /// and an error if there is incomplete frame data.
+  /// Returns all nil values when no more frames are available.
+  pub fn parse_next_frame(&mut self) -> Result<(BytesMut, IVFFrameHeader)> {
+    let frame_size = self.reader.read_u32::<LittleEndian>()?;
+    let timestamp = self.reader.read_u64::<LittleEndian>()?;
+    let header = IVFFrameHeader {
+      frame_size,
+      timestamp,
+    };
+
+    // Read what is there rather than allocating the declared size first: a header can
+    // claim up to 4 GiB, and the buffer should grow only with bytes that actually arrive.
+    let mut frame = Vec::new();
+    (&mut self.reader)
+      .take(u64::from(header.frame_size))
+      .read_to_end(&mut frame)?;
+    if frame.len() != header.frame_size as usize {
+      return Err(
+        std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into(),
+      );
+    }
+    let payload = BytesMut::from(frame.as_slice());
+
+    self.bytes_read += IVF_FRAME_HEADER_SIZE + header.frame_size as usize;
+
+    Ok((payload, header))
+  }
+
+  /// parse_file_header reads 32 bytes from stream and returns
+  /// IVF file header. This is always called before parse_next_frame()
+  fn parse_file_header(&mut self) -> Result<IVFFileHeader> {
+    let mut signature = [0u8; 4];
+    let mut four_cc = [0u8; 4];
+
+    self.reader.read_exact(&mut signature)?;
+    let version = self.reader.read_u16::<LittleEndian>()?;
+    let header_size = self.reader.read_u16::<LittleEndian>()?;
+    self.reader.read_exact(&mut four_cc)?;
+    let width = self.reader.read_u16::<LittleEndian>()?;
+    let height = self.reader.read_u16::<LittleEndian>()?;
+    let timebase_denominator = self.reader.read_u32::<LittleEndian>()?;
+    let timebase_numerator = self.reader.read_u32::<LittleEndian>()?;
+    let num_frames = self.reader.read_u32::<LittleEndian>()?;
+    let unused = self.reader.read_u32::<LittleEndian>()?;
+
+    let header = IVFFileHeader {
+      signature,
+      version,
+      header_size,
+      four_cc,
+      width,
+      height,
+      timebase_denominator,
+      timebase_numerator,
+      num_frames,
+      unused,
+    };
+
+    if header.signature != IVF_FILE_HEADER_SIGNATURE {
+      return Err(Error::ErrSignatureMismatch);
+    } else if header.version != 0 {
+      return Err(Error::ErrUnknownIVFVersion);
+    }
+
+    self.bytes_read += IVF_FILE_HEADER_SIZE;
+
+    Ok(header)
+  }
+}

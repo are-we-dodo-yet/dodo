@@ -2,8 +2,8 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 //! Front end A's own tests: the error classes, and the gate and the routed
-//! sockets driving `rtci-host` together. The engine's tests live in
-//! `rtci-host`; the W3C behaviour is tested by tests/unit/webrtc_*.ts and
+//! sockets driving `dodo_webrtc_host` together. The W3C behaviour is tested by
+//! tests/unit/webrtc_*.ts and
 //! WPT.
 
 use std::rc::Rc;
@@ -14,13 +14,13 @@ use deno_permissions::Permissions;
 use deno_permissions::PermissionsContainer;
 use deno_permissions::PermissionsOptions;
 use deno_permissions::RuntimePermissionDescriptorParser;
-use rtci_host::ErrorKind;
-use rtci_host::JsEvent;
-use rtci_host::Network;
-use rtci_host::NetworkArg;
-use rtci_host::NetworkOptions;
-use rtci_host::Peer;
-use rtci_host::PeerOptions;
+use dodo_webrtc_host::ErrorKind;
+use dodo_webrtc_host::JsEvent;
+use dodo_webrtc_host::Network;
+use dodo_webrtc_host::NetworkArg;
+use dodo_webrtc_host::NetworkOptions;
+use dodo_webrtc_host::Peer;
+use dodo_webrtc_host::PeerOptions;
 
 use crate::DenoNetIo;
 use crate::PermissionsGate;
@@ -41,7 +41,7 @@ fn loopback_only() -> PermissionsGate {
 }
 
 fn class_of(kind: ErrorKind) -> String {
-  WebRtcError::from(rtci_host::Error::new(kind, "message"))
+  WebRtcError::from(dodo_webrtc_host::Error::new(kind, "message"))
     .get_class()
     .into_owned()
 }
@@ -69,7 +69,8 @@ fn error_kinds_keep_their_js_classes() {
   );
   assert_eq!(class_of(ErrorKind::NotCapable), "NotCapable");
   assert_eq!(class_of(ErrorKind::Internal), "Error");
-  let error = WebRtcError::from(rtci_host::Error::not_capable("refused"));
+  let error =
+    WebRtcError::from(dodo_webrtc_host::Error::not_capable("refused"));
   assert_eq!(error.get_message(), "refused");
 }
 
@@ -79,8 +80,8 @@ fn log_level_errors_are_type_errors() {
     crate::set_engine_log_level("loud").expect_err("not a level"),
   );
   assert_eq!(error.get_class(), "TypeError");
-  assert!(!crate::is_engine_log_target("rtci_host::peer"));
-  assert!(crate::is_engine_log_target("rtci_ice::agent"));
+  assert!(!crate::is_engine_log_target("dodo_webrtc_host::peer"));
+  assert!(crate::is_engine_log_target("dodo_webrtc_ice::agent"));
 }
 
 fn network_arg(json: serde_json::Value) -> NetworkOptions {
@@ -151,7 +152,7 @@ async fn refused_remote_candidate_is_a_not_capable_opdone() {
     Rc::new(DenoNetIo),
   )
   .unwrap();
-  let channel: rtci_host::DataChannelArg =
+  let channel: dodo_webrtc_host::DataChannelArg =
     serde_json::from_value(serde_json::json!({
       "label": "x",
       "ordered": true,

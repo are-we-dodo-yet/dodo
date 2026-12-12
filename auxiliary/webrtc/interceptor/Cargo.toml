@@ -1,0 +1,23 @@
+[package]
+name = "dodo_webrtc_interceptor"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_interceptor"
+path = "src/lib.rs"
+
+[dependencies]
+bytes = { version = "1.12.0" }
+interceptor-derive = { path = "../interceptor-derive", package = "dodo_webrtc_interceptor_derive" }
+log = { version = "0.4.33" }
+rand = { version = "0.10.1" }
+rtcp = { path = "../rtcp", package = "dodo_webrtc_rtcp" }
+rtp = { path = "../rtp", package = "dodo_webrtc_rtp" }
+sansio = { version = "1" }
+shared = { path = "../shared", package = "dodo_webrtc_shared", default-features = false, features = [] }
+
+[lints.rust]
+unexpected_cfgs = "allow"

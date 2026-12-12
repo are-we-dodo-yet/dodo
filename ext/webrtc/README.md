@@ -10,11 +10,9 @@ capture device or codec: a local track is a `Deno.webrtc.EncodedMediaTrack` the
 program feeds.
 
 The protocol stack (ICE, DTLS, SCTP, the data channel protocol, SRTP, RTP / RTCP
-and its interceptors) is the sans-I/O `rtci` crates from crates.io
-([Brainwires/rtci](https://github.com/Brainwires/rtci), our fork of webrtc-rs's
-`rtc`, synced with upstream). The host around it is the `rtci-host` crate
-([Brainwires/rtci-host](https://github.com/Brainwires/rtci-host)): the UDP
-sockets, the ICE-TCP connections (RFC 6544, on a
+and its interceptors) and its host I/O layer live in-tree under
+`auxiliary/webrtc/` (self-contained, with no external WebRTC crate
+dependencies): the UDP sockets, the ICE-TCP connections (RFC 6544, on a
 `Deno.webrtc.createNetwork({ tcpPort })` network), the mDNS socket that resolves
 (and, with `mdns: true`, publishes) `.local` host candidates, the timers, the
 STUN/TURN clients, the networks' shared sockets and the media layer. This crate

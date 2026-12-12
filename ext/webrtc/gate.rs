@@ -1,7 +1,7 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 // Copyright 2018-2026 the Deno authors. MIT license.
 
-//! The runtime's permissions as `rtci-host`'s net permission gate
+//! The runtime's permissions as `dodo_webrtc_host`'s net permission gate
 //! ([`NetGate`]). Every answer is synchronous ([`NetGate::decide`] always
 //! returns `Some`): the checks run on the isolate's thread, prompting there
 //! when the permission is `prompt`, so the engine never waits on an answer
@@ -23,11 +23,11 @@ use std::cell::RefCell;
 
 use deno_permissions::PermissionCheckError;
 use deno_permissions::PermissionsContainer;
-use rtci_host::Direction;
-use rtci_host::Host;
-use rtci_host::NetGate;
-use rtci_host::Reach;
-use rtci_host::Verdict;
+use dodo_webrtc_host::Direction;
+use dodo_webrtc_host::Host;
+use dodo_webrtc_host::NetGate;
+use dodo_webrtc_host::Reach;
+use dodo_webrtc_host::Verdict;
 
 use crate::API_NAME;
 
@@ -93,8 +93,8 @@ mod tests {
   use deno_permissions::Permissions;
   use deno_permissions::PermissionsOptions;
   use deno_permissions::RuntimePermissionDescriptorParser;
-  use rtci_host::Proto;
-  use rtci_host::ReachKind;
+  use dodo_webrtc_host::Proto;
+  use dodo_webrtc_host::ReachKind;
 
   use super::*;
 

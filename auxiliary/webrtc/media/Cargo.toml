@@ -1,0 +1,21 @@
+[package]
+name = "dodo_webrtc_media"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_media"
+path = "src/lib.rs"
+
+[dependencies]
+byteorder = { version = "1.5.0" }
+bytes = { version = "1.12.0" }
+rand = { version = "0.10.1" }
+rtp = { path = "../rtp", package = "dodo_webrtc_rtp" }
+shared = { path = "../shared", package = "dodo_webrtc_shared", default-features = false, features = [] }
+thiserror = { version = "2.0.18" }
+
+[lints.rust]
+unexpected_cfgs = "allow"

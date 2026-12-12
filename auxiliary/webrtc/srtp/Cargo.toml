@@ -1,0 +1,25 @@
+[package]
+name = "dodo_webrtc_srtp"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_srtp"
+path = "src/lib.rs"
+
+[features]
+default = ["crypto-aws-lc-rs"]
+"crypto-aws-lc-rs" = ["crypto/crypto-aws-lc-rs"]
+
+[dependencies]
+bytes = { version = "1.12.0" }
+crypto = { path = "../crypto", package = "dodo_webrtc_crypto", default-features = false }
+rtcp = { path = "../rtcp", package = "dodo_webrtc_rtcp" }
+rtp = { path = "../rtp", package = "dodo_webrtc_rtp" }
+shared = { path = "../shared", package = "dodo_webrtc_shared", default-features = false, features = ["marshal", "replay"] }
+zeroize = { version = "1.8.2", features = ["derive"] }
+
+[lints.rust]
+unexpected_cfgs = "allow"

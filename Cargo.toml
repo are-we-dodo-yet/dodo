@@ -11,6 +11,25 @@ members = [
   "auxiliary/graph",
   "auxiliary/lint",
   "auxiliary/media_type",
+  "auxiliary/webrtc/crypto",
+  "auxiliary/webrtc/datachannel",
+  "auxiliary/webrtc/dtls",
+  "auxiliary/webrtc/engine",
+  "auxiliary/webrtc/host",
+  "auxiliary/webrtc/ice",
+  "auxiliary/webrtc/interceptor",
+  "auxiliary/webrtc/interceptor-derive",
+  "auxiliary/webrtc/mdns",
+  "auxiliary/webrtc/media",
+  "auxiliary/webrtc/rtcp",
+  "auxiliary/webrtc/rtp",
+  "auxiliary/webrtc/sctp",
+  "auxiliary/webrtc/sdp",
+  "auxiliary/webrtc/sframe",
+  "auxiliary/webrtc/shared",
+  "auxiliary/webrtc/srtp",
+  "auxiliary/webrtc/stun",
+  "auxiliary/webrtc/turn",
   "cli",
   "cli/lib",
   "cli/rt",
@@ -227,6 +246,7 @@ criterion = "0.8"
 dashmap = "6.2.1"
 data-encoding = "2.3.3"
 data-url = "0.3.1"
+dodo_webrtc_host = { path = "./auxiliary/webrtc/host" }
 encoding_rs = "0.8.35"
 error_reporter = "1"
 fast-socks5 = "1.0.0"
@@ -295,7 +315,6 @@ regex = "^1.7.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "gzip", "brotli", "socks", "json", "http2"] }
 rpm = { version = "0.30.2", default-features = false, features = ["payload", "zstd-compression"] }
 rstest = "0"
-rtci-host = "0.6"
 rusqlite = { version = "0.41.1", features = ["unlock_notify", "bundled", "session", "modern_sqlite", "limits", "backup", "fallible_uint"] } # "modern_sqlite": need sqlite >= 3.49.0 for some db configs; "fallible_uint": ToSql for u64/usize (needed when crates like deno_cache are published/built standalone, not just feature-unified via denokv_sqlite)
 rustls = { version = "0.23.46", default-features = false, features = ["logging", "std", "tls12", "aws_lc_rs"] }
 rustls-native-certs = "0.8.5"
