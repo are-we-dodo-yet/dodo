@@ -152,6 +152,10 @@
                 "sha256-8fLlMUzXXBEeE9eQl/6CyAHkzAFUivwtqDKvjelwRQk=";
               "git+https://github.com/are-we-dodo-yet/lax?branch=push-xyvrpnyxxwsn#a1753cafa02a34f679eebbd9b1e2b28f728a794d" =
                 "sha256-Ts3Wsl7gPSQebM9gKScU9gqrkntO1QThTLNiWAgCzT4=";
+              "git+https://github.com/are-we-dodo-yet/tsrs?rev=573ddd60adb2242e5448ff8f351e7375df18ddaa#573ddd60adb2242e5448ff8f351e7375df18ddaa" =
+                "sha256-UEBzDDCmS6Edgp3bAmnVRsOmKmvU8LSBcztmhtkX4Ns=";
+              "git+https://github.com/Boshen/unicode-id-start?rev=4d4a4453dd04501056f1f6bbf959dd64189a2987#4d4a4453dd04501056f1f6bbf959dd64189a2987" =
+                "sha256-gv8+IDAXAqMZQ/3RlvKLU5f21jZLFaFf1g9MDw7ozaQ=";
             };
 
             preBuild = ''

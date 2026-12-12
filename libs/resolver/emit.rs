@@ -208,11 +208,8 @@ impl<TInNpmPackageChecker: InNpmPackageChecker, TSys: EmitterSys>
             .map(|r| r.text)
           }
         };
-        #[cfg(feature = "sync")]
         let transpiled_source =
           crate::rt::spawn_blocking(emit).await.unwrap()?;
-        #[cfg(not(feature = "sync"))]
-        let transpiled_source = emit()?;
         helper.post_emit_parsed_source(
           &specifier,
           &transpiled_source,

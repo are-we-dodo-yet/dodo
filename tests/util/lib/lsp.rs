@@ -83,6 +83,12 @@ pub struct LspResponseError {
   data: Option<Value>,
 }
 
+impl LspResponseError {
+  pub fn code(&self) -> i32 {
+    self.code
+  }
+}
+
 #[derive(Clone, Debug)]
 pub enum LspMessage {
   Notification(String, Option<Value>),
@@ -1312,15 +1318,48 @@ impl LspClient {
     &mut self,
     method: impl AsRef<str>,
     params: impl Serialize,
-  ) {
+  ) -> u64 {
+    let id = self.request_id;
     let value = json!({
       "jsonrpc": "2.0",
-      "id": self.request_id,
+      "id": id,
       "method": method.as_ref(),
       "params": params,
     });
     self.write(value);
     self.request_id += 1;
+    id
+  }
+
+  pub fn write_cancelled_request(
+    &mut self,
+    method: impl AsRef<str>,
+    params: impl Serialize,
+  ) -> u64 {
+    let id = self.request_id;
+    let messages = [
+      json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method.as_ref(),
+        "params": params,
+      }),
+      json!({
+        "jsonrpc": "2.0",
+        "method": "$/cancelRequest",
+        "params": { "id": id },
+      }),
+    ]
+    .iter()
+    .map(|value| {
+      let value_str = value.to_string();
+      format!("Content-Length: {}\r\n\r\n{}", value_str.len(), value_str)
+    })
+    .collect::<String>();
+    self.writer.write_all(messages.as_bytes()).unwrap();
+    self.writer.flush().unwrap();
+    self.request_id += 1;
+    id
   }
 
   fn write(&mut self, value: Value) {

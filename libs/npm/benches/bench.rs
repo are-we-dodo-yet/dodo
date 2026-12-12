@@ -6,10 +6,9 @@
   reason = "benchmark code"
 )]
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::Mutex;
 
 use deno_npm::registry::NpmPackageInfo;
 use deno_npm::registry::NpmRegistryApi;
@@ -119,7 +118,7 @@ mod resolution {
 }
 
 struct TargetFolderCachedRegistryApi {
-  data: Rc<RefCell<HashMap<String, Arc<NpmPackageInfo>>>>,
+  data: Arc<Mutex<HashMap<String, Arc<NpmPackageInfo>>>>,
 }
 
 impl Default for TargetFolderCachedRegistryApi {
@@ -131,13 +130,13 @@ impl Default for TargetFolderCachedRegistryApi {
   }
 }
 
-#[async_trait::async_trait(?Send)]
+#[async_trait::async_trait]
 impl NpmRegistryApi for TargetFolderCachedRegistryApi {
   async fn package_info(
     &self,
     name: &str,
   ) -> Result<Arc<NpmPackageInfo>, NpmRegistryPackageInfoLoadError> {
-    if let Some(data) = self.data.borrow_mut().get(name).cloned() {
+    if let Some(data) = self.data.lock().unwrap().get(name).cloned() {
       return Ok(data);
     }
     let file_path = packument_cache_filepath(name);
@@ -146,7 +145,8 @@ impl NpmRegistryApi for TargetFolderCachedRegistryApi {
     {
       self
         .data
-        .borrow_mut()
+        .lock()
+        .unwrap()
         .insert(name.to_string(), data.clone());
       return Ok(data);
     }
@@ -163,7 +163,8 @@ impl NpmRegistryApi for TargetFolderCachedRegistryApi {
     let data = serde_json::from_str::<Arc<NpmPackageInfo>>(&text).unwrap();
     self
       .data
-      .borrow_mut()
+      .lock()
+      .unwrap()
       .insert(name.to_string(), data.clone());
     Ok(data)
   }

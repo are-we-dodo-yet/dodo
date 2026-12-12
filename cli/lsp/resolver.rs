@@ -1,11 +1,16 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use dashmap::DashMap;
 use deno_ast::MediaType;
@@ -25,6 +30,8 @@ use deno_npm_installer::initializer::NpmResolverManagedSnapshotOption;
 use deno_npm_installer::lifecycle_scripts::NullLifecycleScriptsExecutor;
 use deno_npm_installer::package_json::NpmInstallDepsProvider;
 use deno_npm_installer::resolution::NpmResolutionInstaller;
+use deno_package_json::PackageJsonCacheResult;
+use deno_package_json::PackageJsonRc;
 use deno_path_util::url_to_file_path;
 use deno_resolver::DenoResolverOptions;
 use deno_resolver::NodeAndNpmResolvers;
@@ -60,9 +67,11 @@ use node_resolver::NodeResolverOptions;
 use node_resolver::PackageJson;
 use node_resolver::PackageJsonThreadLocalCache;
 use node_resolver::ResolutionMode;
+use node_resolver::cache::NodeResolutionCache;
 use node_resolver::cache::NodeResolutionSys;
 use node_resolver::cache::NodeResolutionThreadLocalCache;
 use once_cell::sync::Lazy;
+use sys_traits::FileType;
 
 use super::cache::LspCache;
 use super::documents::DocumentModule;
@@ -500,6 +509,17 @@ impl LspScopedResolver {
     )))
   }
 
+  pub fn deno_types_to_code_resolution(
+    &self,
+    specifier: &ModuleSpecifier,
+  ) -> Option<ModuleSpecifier> {
+    let dep_info = self.dep_info.lock();
+    dep_info
+      .deno_types_to_code_resolutions
+      .get(specifier)
+      .cloned()
+  }
+
   pub fn resource_url_to_configured_dep_key(
     &self,
     specifier: &Url,
@@ -512,17 +532,6 @@ impl LspScopedResolver {
 
   pub fn npm_reqs(&self) -> BTreeSet<PackageReq> {
     self.npm_installer_reqs.lock().clone()
-  }
-
-  pub fn deno_types_to_code_resolution(
-    &self,
-    specifier: &ModuleSpecifier,
-  ) -> Option<ModuleSpecifier> {
-    let dep_info = self.dep_info.lock();
-    dep_info
-      .deno_types_to_code_resolutions
-      .get(specifier)
-      .cloned()
   }
 
   pub fn in_node_modules(&self, specifier: &ModuleSpecifier) -> bool {
@@ -765,7 +774,6 @@ impl LspResolver {
 #[derive(Debug, Default, Clone)]
 pub struct ScopeDepInfo {
   pub deno_types_to_code_resolutions: HashMap<ModuleSpecifier, ModuleSpecifier>,
-  pub has_node_specifier: bool,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
@@ -1005,14 +1013,14 @@ impl<'a> ResolverFactory<'a> {
     let pkg_json_resolver = Arc::new(CliPackageJsonResolver::new(
       sys.clone(),
       // this should be ok because we handle clearing this cache often in the LSP
-      Some(Arc::new(PackageJsonThreadLocalCache)),
+      Some(Arc::new(LspPackageJsonCache)),
     ));
     Self {
       config_data,
       pkg_json_resolver,
       node_resolution_sys: NodeResolutionSys::new(
         sys.clone(),
-        Some(Arc::new(NodeResolutionThreadLocalCache)),
+        Some(Arc::new(LspNodeResolutionCache)),
       ),
       sys,
       services: Default::default(),
@@ -1645,9 +1653,91 @@ impl Drop for AddNpmReqsThread {
 static ADD_NPM_REQS_THREAD: Lazy<AddNpmReqsThread> =
   Lazy::new(AddNpmReqsThread::create);
 
+static RESOLUTION_CACHES_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+  static SEEN_RESOLUTION_CACHES_EPOCH: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn clear_resolution_caches() {
+  RESOLUTION_CACHES_EPOCH.fetch_add(1, Ordering::Relaxed);
+  sync_resolution_caches();
+}
+
+fn sync_resolution_caches() {
+  let epoch = RESOLUTION_CACHES_EPOCH.load(Ordering::Relaxed);
+  if SEEN_RESOLUTION_CACHES_EPOCH.replace(epoch) != epoch {
+    PackageJsonThreadLocalCache::clear();
+    NodeResolutionThreadLocalCache::clear();
+  }
+}
+
+#[derive(Debug)]
+struct LspPackageJsonCache;
+
+impl deno_package_json::PackageJsonCache for LspPackageJsonCache {
+  fn get(&self, path: &Path) -> PackageJsonCacheResult {
+    sync_resolution_caches();
+    PackageJsonThreadLocalCache.get(path)
+  }
+
+  fn set(&self, path: PathBuf, package_json: Option<PackageJsonRc>) {
+    sync_resolution_caches();
+    PackageJsonThreadLocalCache.set(path, package_json)
+  }
+}
+
+#[derive(Debug)]
+struct LspNodeResolutionCache;
+
+impl NodeResolutionCache for LspNodeResolutionCache {
+  fn get_canonicalized(
+    &self,
+    path: &Path,
+  ) -> Option<Result<PathBuf, std::io::Error>> {
+    sync_resolution_caches();
+    NodeResolutionThreadLocalCache.get_canonicalized(path)
+  }
+
+  fn set_canonicalized(&self, from: PathBuf, to: &std::io::Result<PathBuf>) {
+    sync_resolution_caches();
+    NodeResolutionThreadLocalCache.set_canonicalized(from, to)
+  }
+
+  fn get_file_type(&self, path: &Path) -> Option<Option<FileType>> {
+    sync_resolution_caches();
+    NodeResolutionThreadLocalCache.get_file_type(path)
+  }
+
+  fn set_file_type(&self, path: PathBuf, value: Option<FileType>) {
+    sync_resolution_caches();
+    NodeResolutionThreadLocalCache.set_file_type(path, value)
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn clearing_resolution_caches_reaches_other_threads() {
+    let path = PathBuf::from("/lsp_resolution_caches_test/index.d.ts");
+    let (set_tx, set_rx) = std::sync::mpsc::channel();
+    let (cleared_tx, cleared_rx) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn({
+      let path = path.clone();
+      move || {
+        LspNodeResolutionCache.set_file_type(path.clone(), None);
+        set_tx.send(()).unwrap();
+        cleared_rx.recv().unwrap();
+        LspNodeResolutionCache.get_file_type(&path)
+      }
+    });
+    set_rx.recv().unwrap();
+    clear_resolution_caches();
+    cleared_tx.send(()).unwrap();
+    assert_eq!(thread.join().unwrap(), None);
+  }
 
   #[test]
   fn test_redirect_resolver() {

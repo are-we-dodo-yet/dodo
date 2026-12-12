@@ -98,10 +98,7 @@ use crate::workspace::WorkspaceResolver;
 const DEFAULT_MINIMUM_DEPENDENCY_AGE_MINUTES: i64 = 1440;
 
 // todo(https://github.com/rust-lang/rust/issues/109737): remove once_cell after get_or_try_init is stabilized
-#[cfg(feature = "sync")]
 type Deferred<T> = once_cell::sync::OnceCell<T>;
-#[cfg(not(feature = "sync"))]
-type Deferred<T> = once_cell::unsync::OnceCell<T>;
 
 pub type DenoCjsModuleExportAnalyzerRc<TSys> = CjsModuleExportAnalyzerRc<
   DenoCjsCodeAnalyzer<TSys>,

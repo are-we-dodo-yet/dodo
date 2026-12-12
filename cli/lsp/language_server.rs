@@ -1,7 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
@@ -10,7 +9,6 @@ use std::collections::VecDeque;
 use std::env;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use dashmap::DashMap;
@@ -45,7 +43,6 @@ use deno_semver::jsr::JsrPackageReqReference;
 use indexmap::IndexSet;
 use log::error;
 use serde::Deserialize;
-use serde_json::from_value;
 use tokio::sync::OnceCell;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::UnboundedSender;
@@ -56,10 +53,7 @@ use tower_lsp_server::jsonrpc::Result as LspResult;
 use tower_lsp_server::ls_types::request::*;
 use tower_lsp_server::ls_types::*;
 
-use super::analysis::CodeActionData;
 use super::analysis::TsResponseImportMapper;
-use super::analysis::fix_ts_import_changes;
-use super::analysis::ts_changes_to_edit;
 use super::cache::LspCache;
 use super::capabilities;
 use super::capabilities::INFERRED_TYPE_CODE_ACTION_KIND;
@@ -91,11 +85,12 @@ use super::refactor;
 use super::registries::ModuleRegistry;
 use super::resolver::ImportMapHover;
 use super::resolver::LspResolver;
+use super::server::request_token;
 use super::test_code_actions::collect_test_code_actions;
 use super::testing;
 use super::text;
-use super::ts_server::TsServer;
-use super::tsc::ChangeKind;
+use super::tsrs::ChangeKind;
+use super::tsrs::TsServer;
 use super::urls::uri_to_file_path;
 use super::urls::uri_to_url;
 use super::urls::url_to_uri;
@@ -232,7 +227,7 @@ impl DidChangeBatchQueue {
 #[derive(Debug, Clone)]
 pub struct LanguageServer {
   client: Client,
-  pub inner: Rc<tokio::sync::RwLock<Inner>>,
+  pub inner: Arc<tokio::sync::RwLock<Inner>>,
   /// This is used to block out standard request handling until the complete
   /// user configuration has been fetched. This is done in the `initialized`
   /// handler which normally may occur concurrently with those other requests.
@@ -240,21 +235,19 @@ pub struct LanguageServer {
   /// `workspace/configuration` requests in the `initialize` handler. See:
   /// https://github.com/Microsoft/language-server-protocol/issues/567#issuecomment-2085131917
   init_flag: AsyncFlag,
-  did_change_batch_queue: RefCell<Option<Arc<DidChangeBatchQueue>>>,
+  did_change_batch_queue: Arc<Mutex<Option<Arc<DidChangeBatchQueue>>>>,
   performance: Arc<Performance>,
 }
 
 /// Snapshot of the state used by TSC.
 #[derive(Clone, Debug, Default)]
 pub struct StateSnapshot {
-  pub project_version: usize,
   pub config: Arc<Config>,
   pub compiler_options_resolver: Arc<LspCompilerOptionsResolver>,
   pub linter_resolver: Arc<LspLinterResolver>,
   pub document_modules: DocumentModules,
   pub resolver: Arc<LspResolver>,
   pub cache: Arc<LspCache>,
-  pub client_needs_file_uris_for_virtual_documents: bool,
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
@@ -384,7 +377,7 @@ impl LanguageServer {
     let performance = Arc::new(Performance::default());
     Self {
       client: client.clone(),
-      inner: Rc::new(tokio::sync::RwLock::new(Inner::new(
+      inner: Arc::new(tokio::sync::RwLock::new(Inner::new(
         client,
         performance.clone(),
       ))),
@@ -460,7 +453,7 @@ impl LanguageServer {
     let mark = self
       .performance
       .mark_with_args("lsp.cache", (&specifiers, &referrer));
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     let prepare_cache_result = self.inner.write().await.prepare_cache(
       specifiers,
       referrer,
@@ -483,7 +476,7 @@ impl LanguageServer {
         }
 
         // now get the lock back to update with the new information
-        *self.did_change_batch_queue.borrow_mut() = None;
+        *self.did_change_batch_queue.lock() = None;
         self.inner.write().await.post_cache().await;
         self.performance.measure(mark);
       }
@@ -497,10 +490,7 @@ impl LanguageServer {
     Ok(Some(json!(true)))
   }
 
-  pub async fn performance_request(
-    &self,
-    _token: CancellationToken,
-  ) -> LspResult<Option<Value>> {
+  pub async fn performance_request(&self) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     Ok(Some(self.inner.read().await.get_performance()))
   }
@@ -508,8 +498,8 @@ impl LanguageServer {
   pub async fn inferred_type(
     &self,
     params: Option<Value>,
-    token: CancellationToken,
   ) -> LspResult<Option<Value>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     match params.map(serde_json::from_value) {
       Some(Ok(params)) => Ok(Some(
@@ -531,10 +521,7 @@ impl LanguageServer {
     }
   }
 
-  pub async fn task_definitions(
-    &self,
-    _token: CancellationToken,
-  ) -> LspResult<Vec<TaskDefinition>> {
+  pub async fn task_definitions(&self) -> LspResult<Vec<TaskDefinition>> {
     self.init_flag.wait_raised().await;
     self.inner.read().await.task_definitions()
   }
@@ -542,7 +529,6 @@ impl LanguageServer {
   pub async fn test_run_request(
     &self,
     params: Option<Value>,
-    _token: CancellationToken,
   ) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     self.inner.read().await.test_run_request(params).await
@@ -551,7 +537,6 @@ impl LanguageServer {
   pub async fn test_run_cancel_request(
     &self,
     params: Option<Value>,
-    _token: CancellationToken,
   ) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     self.inner.read().await.test_run_cancel_request(params)
@@ -560,7 +545,6 @@ impl LanguageServer {
   pub async fn virtual_text_document(
     &self,
     params: Option<Value>,
-    _token: CancellationToken,
   ) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     match params.map(serde_json::from_value) {
@@ -612,7 +596,7 @@ impl LanguageServer {
         for (folder_uri, _) in folders.as_ref() {
           folder_settings.push((folder_uri.clone(), configs.next().unwrap()));
         }
-        *self.did_change_batch_queue.borrow_mut() = None;
+        *self.did_change_batch_queue.lock() = None;
         self
           .inner
           .write()
@@ -644,7 +628,7 @@ impl Inner {
       }),
     );
     let config = Config::default();
-    let ts_server = Arc::new(TsServer::new(performance.clone()));
+    let ts_server = Arc::new(TsServer::new());
     let initial_cwd = resolve_cwd(None).unwrap().into_owned();
 
     Self {
@@ -746,15 +730,12 @@ impl Inner {
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
   pub fn snapshot(&self) -> Arc<StateSnapshot> {
     Arc::new(StateSnapshot {
-      project_version: self.project_version,
       config: Arc::new(self.config.clone()),
       compiler_options_resolver: self.compiler_options_resolver.clone(),
       linter_resolver: self.linter_resolver.clone(),
       document_modules: self.document_modules.clone(),
       resolver: self.resolver.snapshot(),
       cache: Arc::new(self.cache.clone()),
-      client_needs_file_uris_for_virtual_documents: self
-        .client_needs_file_uris_for_virtual_documents,
     })
   }
 
@@ -786,11 +767,6 @@ impl Inner {
             .into()
           })
         });
-    {
-      let TsServer::Js(ts_server) = self.ts_server.as_ref();
-      ts_server
-        .set_tracing_enabled(tracing.as_ref().is_some_and(|t| t.enabled()));
-    }
     self._tracing = tracing.and_then(|conf| {
       if !conf.enabled() {
         return None;
@@ -909,10 +885,14 @@ impl Inner {
     if !exists_enabled_document {
       return;
     }
-    self.task_queue.queue_task(Box::new(|ls| {
+    let client_capabilities = self.config.client_capabilities.clone();
+    self.task_queue.queue_task(Box::new(move |ls| {
       spawn(async move {
         let register_options =
-          serde_json::to_value(semantic_tokens_registration_options()).unwrap();
+          serde_json::to_value(semantic_tokens_registration_options(
+            &client_capabilities,
+          ))
+          .unwrap();
         ls.client.when_outside_lsp_lock().register_capability(vec![Registration {
           id: "textDocument/semanticTokens".to_string(),
           method: "textDocument/semanticTokens".to_string(),
@@ -1035,11 +1015,6 @@ impl Inner {
       );
       diagnostics_server.start();
       self.diagnostics_server = Some(diagnostics_server);
-    }
-    {
-      let TsServer::Js(ts_server) = self.ts_server.as_ref();
-      ts_server
-        .set_inspector_server_addr(self.config.internal_inspect().to_address());
     }
 
     self.update_tracing();
@@ -1768,8 +1743,6 @@ impl Inner {
       project_changes.extend(server_doc_changes);
       self.project_changed(project_changes, ProjectScopesChange::None);
 
-      let TsServer::Js(ts_server) = self.ts_server.as_ref();
-      ts_server.cleanup_semantic_cache(self.snapshot()).await;
       self.send_diagnostics_update();
       if !self.is_using_push_based_diagnostics()
         && self.config.diagnostic_refresh_capable()
@@ -1810,8 +1783,6 @@ impl Inner {
       // bump the project version, refresh diagnostics, and clear stale TSC
       // script caches so dependents pick up the new state.
       self.project_changed(server_doc_changes, ProjectScopesChange::None);
-      let TsServer::Js(ts_server) = self.ts_server.as_ref();
-      ts_server.cleanup_semantic_cache(self.snapshot()).await;
       self.send_diagnostics_update();
       if !self.is_using_push_based_diagnostics()
         && self.config.diagnostic_refresh_capable()
@@ -1846,7 +1817,7 @@ impl Inner {
     };
     let response = self
       .ts_server
-      .provide_document_symbols(&module, self.snapshot(), token)
+      .provide_document_symbols(&module)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -2086,12 +2057,7 @@ impl Inner {
     } else {
       self
         .ts_server
-        .provide_hover(
-          &module,
-          params.text_document_position_params.position,
-          self.snapshot(),
-          token,
-        )
+        .provide_hover(&module, params.text_document_position_params.position)
         .await
         .map_err(|err| {
           if token.is_cancelled() {
@@ -2227,10 +2193,9 @@ impl Inner {
           .starts_with(kind.as_str())
       })
     }) {
-      let snapshot = self.snapshot();
       let response = self
         .ts_server
-        .provide_inferred_type(&module, params.range.start, snapshot, token)
+        .provide_inferred_type(&module, params.range.start)
         .await
         .map_err(|err| {
           if token.is_cancelled() {
@@ -2415,11 +2380,7 @@ impl Inner {
         &module,
         params.range,
         &params.context,
-        file_diagnostics,
-        !deno_actions.is_empty(),
-        self,
-        self.snapshot(),
-        token,
+        self.config.client_provided_organize_imports_capable(),
       )
       .await
       .map_err(|err| {
@@ -2434,6 +2395,48 @@ impl Inner {
         }
       })?
       .unwrap_or_default();
+    let ts_actions = ts_actions
+      .into_iter()
+      .filter(|action| {
+        let CodeActionOrCommand::CodeAction(code_action) = action else {
+          return true;
+        };
+        let Some(specifier) = code_action
+          .title
+          .strip_prefix("Add import from \"")
+          .and_then(|rest| rest.strip_suffix('"'))
+        else {
+          return true;
+        };
+        !deno_runtime::deno_node::is_builtin_node_module(specifier)
+      })
+      .map(|action| match &action {
+        CodeActionOrCommand::CodeAction(code_action)
+          if code_action.kind
+            == Some(CodeActionKind::SOURCE_ORGANIZE_IMPORTS) =>
+        {
+          action
+        }
+        _ => super::analysis::fix_import_specifiers(action, &module, self),
+      })
+      .collect::<Vec<_>>();
+    let ts_actions = {
+      let is_disabled = |action: &CodeActionOrCommand| matches!(action, CodeActionOrCommand::CodeAction(action) if action.disabled.is_some());
+      let is_common = |action: &CodeActionOrCommand| {
+        let CodeActionOrCommand::CodeAction(action) = action else {
+          return false;
+        };
+        let kind = action.kind.as_ref().map(|k| k.as_str()).unwrap_or_default();
+        kind.starts_with(refactor::EXTRACT_CONSTANT.kind.as_str())
+          || kind.starts_with(refactor::EXTRACT_FUNCTION.kind.as_str())
+      };
+      let (disabled, mut available): (Vec<_>, Vec<_>) =
+        ts_actions.into_iter().partition(is_disabled);
+      let (common, uncommon): (Vec<_>, Vec<_>) =
+        disabled.into_iter().partition(is_common);
+      available.extend(common.into_iter().chain(uncommon).take(5));
+      available
+    };
 
     let code_action_disabled_capable =
       self.config.code_action_disabled_capable();
@@ -2450,185 +2453,6 @@ impl Inner {
   }
 
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
-  async fn code_action_resolve(
-    &self,
-    params: CodeAction,
-    token: &CancellationToken,
-  ) -> LspResult<CodeAction> {
-    let mark = self
-      .performance
-      .mark_with_args("lsp.code_action_resolve", &params);
-    let TsServer::Js(ts_server) = self.ts_server.as_ref();
-    let (Some(kind), Some(data)) = (params.kind.clone(), params.data.clone())
-    else {
-      return Ok(params);
-    };
-    let result = if kind.as_str().starts_with(CodeActionKind::QUICKFIX.as_str())
-    {
-      let code_action_data: CodeActionData =
-        from_value(data).map_err(|err| {
-          error!("Unable to decode code action data: {:#}", err);
-          LspError::invalid_params("The CodeAction's data is invalid.")
-        })?;
-      let Some(document) = self.get_document(
-        &code_action_data.uri,
-        Enabled::Filter,
-        Exists::Enforce,
-        Diagnosable::Filter,
-      )?
-      else {
-        return Ok(params);
-      };
-      let Some(module) = self.get_primary_module(&document)? else {
-        return Ok(params);
-      };
-      let snapshot = self.snapshot();
-      let combined_code_actions = ts_server
-        .get_combined_code_fix(
-          snapshot.clone(),
-          &module,
-          &code_action_data.fix_id,
-          token,
-        )
-        .await
-        .map_err(|err| {
-          if token.is_cancelled() {
-            LspError::request_cancelled()
-          } else {
-            error!("Unable to get combined fix from TypeScript: {:#}", err);
-            LspError::internal_error()
-          }
-        })?;
-      if combined_code_actions.commands.is_some() {
-        error!("Deno does not support code actions with commands.");
-        return Err(LspError::invalid_request());
-      }
-
-      let changes = if code_action_data.fix_id == "fixMissingImport" {
-        fix_ts_import_changes(
-          &combined_code_actions.changes,
-          &module,
-          self,
-          token,
-        )
-        .map_err(|err| {
-          if token.is_cancelled() {
-            LspError::request_cancelled()
-          } else {
-            error!("Unable to fix import changes: {:#}", err);
-            LspError::internal_error()
-          }
-        })?
-      } else {
-        combined_code_actions.changes
-      };
-      let mut code_action = params;
-      code_action.edit =
-        ts_changes_to_edit(&changes, &module, self).map_err(|err| {
-          error!("Unable to convert changes to edits: {:#}", err);
-          LspError::internal_error()
-        })?;
-      code_action
-    } else if let Some(kind_suffix) = kind
-      .as_str()
-      .strip_prefix(CodeActionKind::REFACTOR.as_str())
-    {
-      let mut code_action = params;
-      let action_data: refactor::RefactorCodeActionData = from_value(data)
-        .map_err(|err| {
-          error!("Unable to decode code action data: {:#}", err);
-          LspError::invalid_params("The CodeAction's data is invalid.")
-        })?;
-      let Some(document) = self.get_document(
-        &action_data.uri,
-        Enabled::Filter,
-        Exists::Enforce,
-        Diagnosable::Filter,
-      )?
-      else {
-        return Ok(code_action);
-      };
-      let Some(module) = self.get_primary_module(&document)? else {
-        return Ok(code_action);
-      };
-      let snapshot = self.snapshot();
-      let refactor_edit_info = ts_server
-        .get_edits_for_refactor(
-          snapshot.clone(),
-          &module,
-          module.line_index.offset_tsc(action_data.range.start)?
-            ..module.line_index.offset_tsc(action_data.range.end)?,
-          action_data.refactor_name.clone(),
-          action_data.action_name.clone(),
-          token,
-        )
-        .await
-        .map_err(|err| {
-          if token.is_cancelled() {
-            LspError::request_cancelled()
-          } else {
-            error!(
-              "Unable to get refactor edit info from TypeScript: {:#}",
-              err
-            );
-            LspError::invalid_request()
-          }
-        });
-      match refactor_edit_info {
-        Ok(mut refactor_edit_info) => {
-          if kind_suffix == ".rewrite.function.returnType"
-            || kind_suffix == ".move.newFile"
-          {
-            refactor_edit_info.edits = fix_ts_import_changes(
-              &refactor_edit_info.edits,
-              &module,
-              self,
-              token,
-            )
-            .map_err(|err| {
-              if token.is_cancelled() {
-                LspError::request_cancelled()
-              } else {
-                error!("Unable to fix import changes: {:#}", err);
-                LspError::internal_error()
-              }
-            })?
-          }
-          code_action.command =
-            refactor_edit_info.to_rename_command(&module, &snapshot);
-          code_action.edit = refactor_edit_info
-            .to_workspace_edit(&module, &snapshot, token)
-            .map_err(|err| {
-              if token.is_cancelled() {
-                LspError::request_cancelled()
-              } else {
-                lsp_warn!("Unable to convert refactor edit info: {:#}", err);
-                LspError::internal_error()
-              }
-            })?;
-        }
-        Err(err) => {
-          if token.is_cancelled() {
-            return Err(LspError::request_cancelled());
-          } else {
-            lsp_warn!(
-              "Unable to get refactor edit info from TypeScript: {:#}\nCode action data: {:#}",
-              err,
-              json!(&action_data)
-            );
-          }
-        }
-      }
-      code_action
-    } else {
-      // The code action doesn't need to be resolved
-      params
-    };
-
-    self.performance.measure(mark);
-    Ok(result)
-  }
-
   pub fn get_ts_response_import_mapper(
     &self,
     module: &DocumentModule,
@@ -2637,10 +2461,6 @@ impl Inner {
       &self.document_modules,
       module.scope.clone(),
       &self.resolver,
-      {
-        let TsServer::Js(ts_server) = self.ts_server.as_ref();
-        ts_server.specifier_map.clone()
-      },
     )
   }
 
@@ -2691,7 +2511,7 @@ impl Inner {
     }
     let ts_code_lenses = self
       .ts_server
-      .provide_code_lenses(&module, &settings.code_lens, self.snapshot(), token)
+      .provide_code_lenses(&module)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -2724,8 +2544,10 @@ impl Inner {
     let mark = self
       .performance
       .mark_with_args("lsp.code_lens_resolve", &code_lens);
-    let result = if code_lens.data.is_some() {
-      code_lens::resolve_code_lens(code_lens, self, token)
+    let result = if code_lens.data.is_some() && code_lens.command.is_none() {
+      self
+        .ts_server
+        .resolve_code_lens(code_lens)
         .await
         .map_err(|err| {
           if token.is_cancelled() {
@@ -2736,9 +2558,7 @@ impl Inner {
           }
         })
     } else {
-      Err(LspError::invalid_params(
-        "Code lens is missing the \"data\" property.",
-      ))
+      Ok(code_lens)
     };
     self.performance.measure(mark);
     result
@@ -2770,8 +2590,6 @@ impl Inner {
       .provide_document_highlights(
         &module,
         params.text_document_position_params.position,
-        self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -2811,12 +2629,9 @@ impl Inner {
     let locations = self
       .ts_server
       .provide_references(
-        &document,
         &module,
         params.text_document_position.position,
         params.context,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -2857,8 +2672,6 @@ impl Inner {
       .provide_definition(
         &module,
         params.text_document_position_params.position,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -2870,7 +2683,7 @@ impl Inner {
         }
       })?;
     self.performance.measure(mark);
-    Ok(response)
+    Ok(response.map(|response| self.materialize_virtual_targets(response)))
   }
 
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
@@ -2899,8 +2712,6 @@ impl Inner {
       .provide_type_definition(
         &module,
         params.text_document_position_params.position,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -2912,7 +2723,76 @@ impl Inner {
         }
       })?;
     self.performance.measure(mark);
-    Ok(response)
+    Ok(response.map(|response| self.materialize_virtual_targets(response)))
+  }
+
+  fn materialize_virtual_targets(
+    &self,
+    mut response: GotoDefinitionResponse,
+  ) -> GotoDefinitionResponse {
+    if !self.client_needs_file_uris_for_virtual_documents {
+      return response;
+    }
+    match &mut response {
+      GotoDefinitionResponse::Scalar(location) => {
+        if let Some(uri) = self.virtual_document_file_uri(&location.uri) {
+          location.uri = uri;
+        }
+      }
+      GotoDefinitionResponse::Array(locations) => {
+        for location in locations {
+          if let Some(uri) = self.virtual_document_file_uri(&location.uri) {
+            location.uri = uri;
+          }
+        }
+      }
+      GotoDefinitionResponse::Link(links) => {
+        for link in links {
+          if let Some(uri) = self.virtual_document_file_uri(&link.target_uri) {
+            link.target_uri = uri;
+          }
+        }
+      }
+    }
+    response
+  }
+
+  fn virtual_document_file_uri(&self, uri: &Uri) -> Option<Uri> {
+    if !uri.scheme().as_str().eq_ignore_ascii_case("deno") {
+      return None;
+    }
+    let document = self.document_modules.documents.get(uri)?;
+    let checksum = deno_lib::util::checksum::r#gen(&[uri.as_str().as_bytes()]);
+    let file_name = uri
+      .path()
+      .as_str()
+      .rsplit('/')
+      .next()
+      .map(|name| {
+        name
+          .chars()
+          .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+              c
+            } else {
+              '_'
+            }
+          })
+          .collect::<String>()
+      })
+      .filter(|name| !name.is_empty())
+      .unwrap_or_else(|| "mod.ts".to_string());
+    let file_path = self
+      .cache
+      .deno_dir()
+      .root
+      .join("lsp")
+      .join("virtual_documents")
+      .join(checksum)
+      .join(file_name);
+    std::fs::create_dir_all(file_path.parent()?).ok()?;
+    std::fs::write(&file_path, document.text().as_bytes()).ok()?;
+    url_to_uri(&Url::from_file_path(file_path).ok()?).ok()
   }
 
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
@@ -2992,9 +2872,6 @@ impl Inner {
           &module,
           params.text_document_position.position,
           params.context.as_ref(),
-          self,
-          self.snapshot(),
-          token,
         )
         .await
         .map_err(|err| {
@@ -3004,7 +2881,10 @@ impl Inner {
             error!("Unable to get completions from TypeScript: {:#}", err);
             LspError::internal_error()
           }
-        })?;
+        })?
+        .map(|response| {
+          super::analysis::fix_import_specifiers(response, &module, self)
+        });
     }
     self.performance.measure(mark);
     Ok(response)
@@ -3037,7 +2917,7 @@ impl Inner {
           ..params
         });
       }
-      CompletionItemData::TsJs(data) => &data.uri,
+      CompletionItemData::Tsrs(data) => &data.uri,
     };
     let Some(document) = self.get_document(
       uri,
@@ -3053,7 +2933,7 @@ impl Inner {
     };
     let item = self
       .ts_server
-      .resolve_completion_item(&module, params, data, self.snapshot(), token)
+      .resolve_completion_item(&module, params, data)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3066,7 +2946,7 @@ impl Inner {
           LspError::internal_error()
         }
       })?;
-    Ok(item)
+    Ok(super::analysis::fix_import_specifiers(item, &module, self))
   }
 
   async fn diagnostic(
@@ -3234,11 +3114,8 @@ impl Inner {
     let implementations = self
       .ts_server
       .provide_implementations(
-        &document,
         &module,
         params.text_document_position_params.position,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3276,7 +3153,7 @@ impl Inner {
     };
     let folding_ranges = self
       .ts_server
-      .provide_folding_range(&module, self.snapshot(), token)
+      .provide_folding_range(&module)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3313,13 +3190,7 @@ impl Inner {
     };
     let incoming_calls = self
       .ts_server
-      .provide_call_hierarchy_incoming_calls(
-        &document,
-        &module,
-        &params.item,
-        &self.snapshot(),
-        token,
-      )
+      .provide_call_hierarchy_incoming_calls(&module, &params.item)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3356,12 +3227,7 @@ impl Inner {
     };
     let outgoing_calls = self
       .ts_server
-      .provide_call_hierarchy_outgoing_calls(
-        &module,
-        &params.item,
-        &self.snapshot(),
-        token,
-      )
+      .provide_call_hierarchy_outgoing_calls(&module, &params.item)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3401,8 +3267,6 @@ impl Inner {
       .provide_prepare_call_hierarchy(
         &module,
         params.text_document_position_params.position,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3439,13 +3303,9 @@ impl Inner {
     let workspace_edit = self
       .ts_server
       .provide_rename(
-        &document,
         &module,
         params.text_document_position.position,
         &params.new_name,
-        self,
-        &self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3483,12 +3343,7 @@ impl Inner {
     };
     let selection_ranges = self
       .ts_server
-      .provide_selection_ranges(
-        &module,
-        &params.positions,
-        self.snapshot(),
-        token,
-      )
+      .provide_selection_ranges(&module, &params.positions)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3523,9 +3378,14 @@ impl Inner {
     let Some(module) = self.get_primary_module(&document)? else {
       return Ok(None);
     };
+    if let Some(tokens) = module.semantic_tokens_full.get() {
+      self.performance.measure(mark);
+      return Ok(Some(SemanticTokensResult::Tokens(tokens.clone())));
+    }
+    let request_mark = self.performance.mark("tsrs.request.semanticTokens");
     let result = self
       .ts_server
-      .provide_semantic_tokens_full(&module, self.snapshot(), token)
+      .provide_semantic_tokens_full(&module)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3535,6 +3395,10 @@ impl Inner {
           LspError::invalid_request()
         }
       })?;
+    self.performance.measure(request_mark);
+    if let Some(SemanticTokensResult::Tokens(tokens)) = &result {
+      let _ = module.semantic_tokens_full.set(tokens.clone());
+    }
     self.performance.measure(mark);
     Ok(result)
   }
@@ -3560,14 +3424,15 @@ impl Inner {
     let Some(module) = self.get_primary_module(&document)? else {
       return Ok(None);
     };
+    if let Some(tokens) = module.semantic_tokens_full.get() {
+      let tokens = super::tsrs::tokens_within_range(tokens, params.range);
+      self.performance.measure(mark);
+      return Ok(Some(SemanticTokensRangeResult::Tokens(tokens)));
+    }
+    let request_mark = self.performance.mark("tsrs.request.semanticTokens");
     let result = self
       .ts_server
-      .provide_semantic_tokens_range(
-        &module,
-        params.range,
-        self.snapshot(),
-        token,
-      )
+      .provide_semantic_tokens_range(&module, params.range)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3580,6 +3445,7 @@ impl Inner {
           LspError::invalid_request()
         }
       })?;
+    self.performance.measure(request_mark);
     self.performance.measure(mark);
     Ok(result)
   }
@@ -3611,8 +3477,6 @@ impl Inner {
         &module,
         params.text_document_position_params.position,
         params.context.as_ref(),
-        self.snapshot(),
-        token,
       )
       .await
       .map_err(|err| {
@@ -3633,12 +3497,9 @@ impl Inner {
     params: RenameFilesParams,
     token: &CancellationToken,
   ) -> LspResult<Option<WorkspaceEdit>> {
-    if !self.ts_server.is_started() {
-      return Ok(None);
-    }
-    self
+    let mut workspace_edit = self
       .ts_server
-      .provide_will_rename_files(&params.files, self, self.snapshot(), token)
+      .provide_will_rename_files(&params.files)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3650,7 +3511,64 @@ impl Inner {
           );
           LspError::internal_error()
         }
+      })?;
+    let renames = params
+      .files
+      .iter()
+      .filter_map(|file| {
+        Some((
+          uri_to_url(&file.old_uri.parse::<Uri>().ok()?),
+          uri_to_url(&file.new_uri.parse::<Uri>().ok()?),
+        ))
       })
+      .collect::<Vec<_>>();
+    let new_file_hints = renames
+      .iter()
+      .map(|(_, new)| new.clone())
+      .collect::<Vec<_>>();
+    let document_changes = workspace_edit
+      .as_mut()
+      .and_then(|edit| edit.document_changes.as_mut());
+    if let Some(tower_lsp_server::ls_types::DocumentChanges::Edits(edits)) =
+      document_changes
+    {
+      for edit in edits {
+        let Ok(Some(document)) = self.get_document(
+          &edit.text_document.uri,
+          Enabled::Filter,
+          Exists::Filter,
+          Diagnosable::Filter,
+        ) else {
+          continue;
+        };
+        if let Some(open) = document.open() {
+          edit.text_document.version = Some(open.version);
+        }
+        let Ok(Some(module)) = self.get_primary_module(&document) else {
+          continue;
+        };
+        let import_mapper = self.get_ts_response_import_mapper(&module);
+        for text_edit in &mut edit.edits {
+          let tower_lsp_server::ls_types::OneOf::Left(text_edit) = text_edit
+          else {
+            continue;
+          };
+          if let Some(new_specifier) = import_mapper.check_unresolved_specifier(
+            &text_edit.new_text,
+            renames
+              .iter()
+              .find(|(old, _)| old == &*module.specifier)
+              .map(|(_, new)| new)
+              .unwrap_or(&module.specifier),
+            module.resolution_mode,
+            &new_file_hints,
+          ) {
+            text_edit.new_text = new_specifier;
+          }
+        }
+      }
+    }
+    Ok(workspace_edit)
   }
 
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]
@@ -3659,13 +3577,10 @@ impl Inner {
     params: WorkspaceSymbolParams,
     token: &CancellationToken,
   ) -> LspResult<Option<Vec<SymbolInformation>>> {
-    if !self.ts_server.is_started() {
-      return Ok(None);
-    }
     let mark = self.performance.mark_with_args("lsp.symbol", &params);
     let symbol_information = self
       .ts_server
-      .provide_workspace_symbol(&params.query, &self.snapshot(), token)
+      .provide_workspace_symbol(&params.query)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -3726,11 +3641,10 @@ impl Inner {
   }
 }
 
-impl LanguageServer {
-  pub async fn execute_command(
+impl tower_lsp_server::LanguageServer for LanguageServer {
+  async fn execute_command(
     &self,
     params: ExecuteCommandParams,
-    _token: CancellationToken,
   ) -> LspResult<Option<Value>> {
     self.init_flag.wait_raised().await;
     if params.command == "deno.cache" {
@@ -3749,21 +3663,21 @@ impl LanguageServer {
         .cache(specifiers, referrer, options.force_global_cache)
         .await
     } else if params.command == "deno.reloadImportRegistries" {
-      *self.did_change_batch_queue.borrow_mut() = None;
+      *self.did_change_batch_queue.lock() = None;
       self.inner.write().await.reload_import_registries().await
     } else {
       Ok(None)
     }
   }
 
-  pub async fn initialize(
+  async fn initialize(
     &self,
     params: InitializeParams,
   ) -> LspResult<InitializeResult> {
     self.inner.write().await.initialize(params)
   }
 
-  pub async fn initialized(&self, _: InitializedParams) {
+  async fn initialized(&self, _: InitializedParams) {
     self.refresh_configuration().await;
     let (registrations, http_client) = {
       let mut inner = self.inner.write().await;
@@ -3810,20 +3724,20 @@ impl LanguageServer {
     lsp_log!("Server ready.");
   }
 
-  pub fn shutdown(&self) -> LspResult<()> {
+  async fn shutdown(&self) -> LspResult<()> {
     Ok(())
   }
 
-  pub async fn did_open(&self, params: DidOpenTextDocumentParams) {
+  async fn did_open(&self, params: DidOpenTextDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.did_open(params);
   }
 
-  pub async fn did_change(&self, params: DidChangeTextDocumentParams) {
+  async fn did_change(&self, params: DidChangeTextDocumentParams) {
     self.init_flag.wait_raised().await;
     let (batch_queue, token) = {
-      let existing = self.did_change_batch_queue.borrow_mut().take();
+      let existing = self.did_change_batch_queue.lock().take();
       let batch_queue = existing
         .filter(|q| q.uri == params.text_document.uri)
         .unwrap_or_else(|| {
@@ -3833,7 +3747,7 @@ impl LanguageServer {
         version: params.text_document.version,
         content_changes: params.content_changes,
       });
-      *self.did_change_batch_queue.borrow_mut() = Some(batch_queue.clone());
+      *self.did_change_batch_queue.lock() = Some(batch_queue.clone());
       (batch_queue, token)
     };
     tokio::select! {
@@ -3845,47 +3759,41 @@ impl LanguageServer {
     }
   }
 
-  pub async fn did_save(&self, params: DidSaveTextDocumentParams) {
+  async fn did_save(&self, params: DidSaveTextDocumentParams) {
     self.init_flag.wait_raised().await;
     self.inner.read().await.did_save(params).await;
   }
 
-  pub async fn did_close(&self, params: DidCloseTextDocumentParams) {
+  async fn did_close(&self, params: DidCloseTextDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.did_close(params);
   }
 
-  pub async fn notebook_did_open(&self, params: DidOpenNotebookDocumentParams) {
+  async fn notebook_did_open(&self, params: DidOpenNotebookDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.notebook_did_open(params)
   }
 
-  pub async fn notebook_did_change(
-    &self,
-    params: DidChangeNotebookDocumentParams,
-  ) {
+  async fn notebook_did_change(&self, params: DidChangeNotebookDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.notebook_did_change(params)
   }
 
-  pub async fn notebook_did_save(&self, params: DidSaveNotebookDocumentParams) {
+  async fn notebook_did_save(&self, params: DidSaveNotebookDocumentParams) {
     self.init_flag.wait_raised().await;
     self.inner.read().await.notebook_did_save(params).await
   }
 
-  pub async fn notebook_did_close(
-    &self,
-    params: DidCloseNotebookDocumentParams,
-  ) {
+  async fn notebook_did_close(&self, params: DidCloseNotebookDocumentParams) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self.inner.write().await.notebook_did_close(params)
   }
 
-  pub async fn did_change_configuration(
+  async fn did_change_configuration(
     &self,
     params: DidChangeConfigurationParams,
   ) {
@@ -3894,7 +3802,7 @@ impl LanguageServer {
       .performance
       .mark_with_args("lsp.did_change_configuration", &params);
     self.refresh_configuration().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self
       .inner
       .write()
@@ -3904,12 +3812,12 @@ impl LanguageServer {
     self.performance.measure(mark);
   }
 
-  pub async fn did_change_watched_files(
+  async fn did_change_watched_files(
     &self,
     params: DidChangeWatchedFilesParams,
   ) {
     self.init_flag.wait_raised().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self
       .inner
       .write()
@@ -3918,7 +3826,7 @@ impl LanguageServer {
       .await;
   }
 
-  pub async fn did_change_workspace_folders(
+  async fn did_change_workspace_folders(
     &self,
     params: DidChangeWorkspaceFoldersParams,
   ) {
@@ -3926,14 +3834,14 @@ impl LanguageServer {
     let mark = self
       .performance
       .mark_with_args("lsp.did_change_workspace_folders", &params);
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self
       .inner
       .write()
       .await
       .pre_did_change_workspace_folders(params);
     self.refresh_configuration().await;
-    *self.did_change_batch_queue.borrow_mut() = None;
+    *self.did_change_batch_queue.lock() = None;
     self
       .inner
       .write()
@@ -3943,11 +3851,11 @@ impl LanguageServer {
     self.performance.measure(mark);
   }
 
-  pub async fn document_symbol(
+  async fn document_symbol(
     &self,
     params: DocumentSymbolParams,
-    token: CancellationToken,
   ) -> LspResult<Option<DocumentSymbolResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -3957,70 +3865,50 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn formatting(
+  async fn formatting(
     &self,
     params: DocumentFormattingParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<TextEdit>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.formatting(params, &token).await
   }
 
-  pub async fn hover(
-    &self,
-    params: HoverParams,
-    token: CancellationToken,
-  ) -> LspResult<Option<Hover>> {
+  async fn hover(&self, params: HoverParams) -> LspResult<Option<Hover>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.hover(params, &token).await
   }
 
-  pub async fn inlay_hint(
+  async fn inlay_hint(
     &self,
     params: InlayHintParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<InlayHint>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.inlay_hint(params, &token).await
   }
 
-  pub async fn code_action(
+  async fn code_action(
     &self,
     params: CodeActionParams,
-    token: CancellationToken,
   ) -> LspResult<Option<CodeActionResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.code_action(params, &token).await
   }
 
-  pub async fn code_action_resolve(
-    &self,
-    params: CodeAction,
-    token: CancellationToken,
-  ) -> LspResult<CodeAction> {
-    self.init_flag.wait_raised().await;
-    self
-      .inner
-      .read()
-      .await
-      .code_action_resolve(params, &token)
-      .await
-  }
-
-  pub async fn code_lens(
+  async fn code_lens(
     &self,
     params: CodeLensParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<CodeLens>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.code_lens(params, &token).await
   }
 
-  pub async fn code_lens_resolve(
-    &self,
-    params: CodeLens,
-    token: CancellationToken,
-  ) -> LspResult<CodeLens> {
+  async fn code_lens_resolve(&self, params: CodeLens) -> LspResult<CodeLens> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4030,11 +3918,11 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn document_highlight(
+  async fn document_highlight(
     &self,
     params: DocumentHighlightParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<DocumentHighlight>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4044,20 +3932,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn references(
+  async fn references(
     &self,
     params: ReferenceParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<Location>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.references(params, &token).await
   }
 
-  pub async fn goto_definition(
+  async fn goto_definition(
     &self,
     params: GotoDefinitionParams,
-    token: CancellationToken,
   ) -> LspResult<Option<GotoDefinitionResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4067,11 +3955,11 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn goto_type_definition(
+  async fn goto_type_definition(
     &self,
     params: GotoTypeDefinitionParams,
-    token: CancellationToken,
   ) -> LspResult<Option<GotoTypeDefinitionResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4081,20 +3969,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn completion(
+  async fn completion(
     &self,
     params: CompletionParams,
-    token: CancellationToken,
   ) -> LspResult<Option<CompletionResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.completion(params, &token).await
   }
 
-  pub async fn completion_resolve(
+  async fn completion_resolve(
     &self,
     params: CompletionItem,
-    token: CancellationToken,
   ) -> LspResult<CompletionItem> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4104,20 +3992,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn diagnostic(
+  async fn diagnostic(
     &self,
     params: DocumentDiagnosticParams,
-    token: CancellationToken,
   ) -> LspResult<DocumentDiagnosticReportResult> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.diagnostic(params, &token).await
   }
 
-  pub async fn goto_implementation(
+  async fn goto_implementation(
     &self,
     params: GotoImplementationParams,
-    token: CancellationToken,
   ) -> LspResult<Option<GotoImplementationResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4127,38 +4015,38 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn folding_range(
+  async fn folding_range(
     &self,
     params: FoldingRangeParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<FoldingRange>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.folding_range(params, &token).await
   }
 
-  pub async fn incoming_calls(
+  async fn incoming_calls(
     &self,
     params: CallHierarchyIncomingCallsParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<CallHierarchyIncomingCall>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.incoming_calls(params, &token).await
   }
 
-  pub async fn outgoing_calls(
+  async fn outgoing_calls(
     &self,
     params: CallHierarchyOutgoingCallsParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<CallHierarchyOutgoingCall>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.outgoing_calls(params, &token).await
   }
 
-  pub async fn prepare_call_hierarchy(
+  async fn prepare_call_hierarchy(
     &self,
     params: CallHierarchyPrepareParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<CallHierarchyItem>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4168,20 +4056,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn rename(
+  async fn rename(
     &self,
     params: RenameParams,
-    token: CancellationToken,
   ) -> LspResult<Option<WorkspaceEdit>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.rename(params, &token).await
   }
 
-  pub async fn selection_range(
+  async fn selection_range(
     &self,
     params: SelectionRangeParams,
-    token: CancellationToken,
   ) -> LspResult<Option<Vec<SelectionRange>>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4191,11 +4079,11 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn semantic_tokens_full(
+  async fn semantic_tokens_full(
     &self,
     params: SemanticTokensParams,
-    token: CancellationToken,
   ) -> LspResult<Option<SemanticTokensResult>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4205,11 +4093,11 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn semantic_tokens_range(
+  async fn semantic_tokens_range(
     &self,
     params: SemanticTokensRangeParams,
-    token: CancellationToken,
   ) -> LspResult<Option<SemanticTokensRangeResult>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4219,20 +4107,20 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn signature_help(
+  async fn signature_help(
     &self,
     params: SignatureHelpParams,
-    token: CancellationToken,
   ) -> LspResult<Option<SignatureHelp>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self.inner.read().await.signature_help(params, &token).await
   }
 
-  pub async fn will_rename_files(
+  async fn will_rename_files(
     &self,
     params: RenameFilesParams,
-    token: CancellationToken,
   ) -> LspResult<Option<WorkspaceEdit>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
     self
       .inner
@@ -4242,13 +4130,14 @@ impl LanguageServer {
       .await
   }
 
-  pub async fn symbol(
+  async fn symbol(
     &self,
     params: WorkspaceSymbolParams,
-    token: CancellationToken,
-  ) -> LspResult<Option<Vec<SymbolInformation>>> {
+  ) -> LspResult<Option<WorkspaceSymbolResponse>> {
+    let token = request_token();
     self.init_flag.wait_raised().await;
-    self.inner.read().await.symbol(params, &token).await
+    let symbols = self.inner.read().await.symbol(params, &token).await?;
+    Ok(symbols.map(WorkspaceSymbolResponse::Flat))
   }
 }
 
@@ -4475,8 +4364,6 @@ impl Inner {
     self.resolver.did_cache();
     self.refresh_dep_info();
     self.project_changed(vec![], ProjectScopesChange::Config);
-    let TsServer::Js(ts_server) = self.ts_server.as_ref();
-    ts_server.cleanup_semantic_cache(self.snapshot()).await;
     self.send_diagnostics_update();
     if !self.is_using_push_based_diagnostics()
       && self.config.diagnostic_refresh_capable()
@@ -4633,7 +4520,7 @@ impl Inner {
     }
     let inlay_hints = self
       .ts_server
-      .provide_inlay_hint(&module, params.range, &self.snapshot(), token)
+      .provide_inlay_hint(&module, params.range)
       .await
       .map_err(|err| {
         if token.is_cancelled() {
@@ -4801,10 +4688,9 @@ impl Inner {
     let Some(module) = self.get_primary_module(&document)? else {
       return Ok(None);
     };
-    let snapshot = self.snapshot();
     let response = self
       .ts_server
-      .provide_inferred_type(&module, params.position, snapshot, token)
+      .provide_inferred_type(&module, params.position)
       .await
       .map_err(|err| {
         if token.is_cancelled() {

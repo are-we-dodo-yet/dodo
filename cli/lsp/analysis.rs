@@ -1,25 +1,19 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
-use std::str::FromStr;
 use std::sync::Arc;
 
 use deno_ast::SourceRange;
 use deno_ast::SourceTextInfo;
 use deno_core::ModuleSpecifier;
-use deno_core::anyhow::anyhow;
 use deno_core::error::AnyError;
-use deno_core::resolve_url;
 use deno_core::serde::Deserialize;
 use deno_core::serde::Serialize;
 use deno_core::serde_json;
-use deno_core::serde_json::json;
 use deno_core::url::Url;
-use deno_error::JsErrorBox;
 use deno_lint::diagnostic::LintDiagnosticRange;
 use deno_npm::NpmPackageId;
 use deno_path_util::url_to_file_path;
@@ -45,45 +39,15 @@ use tokio_util::sync::CancellationToken;
 use tower_lsp_server::ls_types as lsp;
 use tower_lsp_server::ls_types::Position;
 use tower_lsp_server::ls_types::Range;
-use tower_lsp_server::ls_types::Uri;
 
 use super::diagnostics::DiagnosticSource;
 use super::documents::DocumentModule;
 use super::documents::DocumentModules;
 use super::language_server;
 use super::resolver::LspResolver;
-use super::tsc;
 use crate::args::jsr_url;
-use crate::lsp::urls::uri_to_url;
 use crate::tools::lint::CliLinter;
 use crate::util::path::relative_specifier;
-
-/// Diagnostic error codes which actually are the same, and so when grouping
-/// fixes we treat them the same.
-static FIX_ALL_ERROR_CODES: Lazy<HashMap<&'static str, &'static str>> =
-  Lazy::new(|| ([("2339", "2339"), ("2345", "2339")]).into_iter().collect());
-
-/// Fixes which help determine if there is a preferred fix when there are
-/// multiple fixes available.
-static PREFERRED_FIXES: Lazy<HashMap<&'static str, (u32, bool)>> =
-  Lazy::new(|| {
-    ([
-      ("annotateWithTypeFromJSDoc", (1, false)),
-      ("constructorForDerivedNeedSuperCall", (1, false)),
-      ("extendsInterfaceBecomesImplements", (1, false)),
-      ("awaitInSyncFunction", (1, false)),
-      ("classIncorrectlyImplementsInterface", (3, false)),
-      ("classDoesntImplementInheritedAbstractMember", (3, false)),
-      ("unreachableCode", (1, false)),
-      ("unusedIdentifier", (1, false)),
-      ("forgottenThisPropertyAccess", (1, false)),
-      ("spelling", (2, false)),
-      ("addMissingAwait", (1, false)),
-      ("fixImport", (0, true)),
-    ])
-    .into_iter()
-    .collect()
-  });
 
 static IMPORT_SPECIFIER_RE: Lazy<Regex> = lazy_regex::lazy_regex!(
   r#"\sfrom\s+["']([^"']*)["']|import\s*\(\s*["']([^"']*)["']\s*\)"#
@@ -226,14 +190,6 @@ pub fn get_lint_references(
   )
 }
 
-fn code_as_string(code: &Option<lsp::NumberOrString>) -> String {
-  match code {
-    Some(lsp::NumberOrString::String(str)) => str.clone(),
-    Some(lsp::NumberOrString::Number(num)) => num.to_string(),
-    _ => "".to_string(),
-  }
-}
-
 /// Given a specifier and a referring specifier, determine if a value in the
 /// import map could be used as an import specifier that resolves using the
 /// import map.
@@ -341,7 +297,6 @@ pub struct TsResponseImportMapper<'a> {
   scope: Option<Arc<ModuleSpecifier>>,
   maybe_import_map: Option<&'a ImportMap>,
   resolver: &'a LspResolver,
-  tsc_specifier_map: Arc<tsc::TscSpecifierMap>,
 }
 
 impl<'a> TsResponseImportMapper<'a> {
@@ -349,7 +304,6 @@ impl<'a> TsResponseImportMapper<'a> {
     document_modules: &'a DocumentModules,
     scope: Option<Arc<ModuleSpecifier>>,
     resolver: &'a LspResolver,
-    tsc_specifier_map: Arc<tsc::TscSpecifierMap>,
   ) -> Self {
     let maybe_import_map = resolver
       .get_scoped_resolver(scope.as_deref())
@@ -360,7 +314,6 @@ impl<'a> TsResponseImportMapper<'a> {
       scope,
       maybe_import_map,
       resolver,
-      tsc_specifier_map,
     }
   }
 
@@ -644,7 +597,6 @@ impl<'a> TsResponseImportMapper<'a> {
           NodeResolutionKind::Types,
         )
         .ok()
-        .and_then(|s| self.tsc_specifier_map.normalize(s.as_str()).ok())
         .filter(|s| {
           new_file_hints.contains(s)
             || self
@@ -660,35 +612,6 @@ impl<'a> TsResponseImportMapper<'a> {
       }
     }
     None
-  }
-
-  pub fn is_valid_import(
-    &self,
-    specifier_text: &str,
-    referrer: &ModuleSpecifier,
-    resolution_mode: ResolutionMode,
-  ) -> bool {
-    self
-      .resolver
-      .get_scoped_resolver(self.scope.as_deref())
-      .as_cli_resolver()
-      .resolve(
-        specifier_text,
-        referrer,
-        deno_graph::Position::zeroed(),
-        resolution_mode,
-        NodeResolutionKind::Types,
-      )
-      .ok()
-      .filter(|s| {
-        let specifier = self
-          .tsc_specifier_map
-          .normalize(s.as_str())
-          .map(Cow::Owned)
-          .unwrap_or(Cow::Borrowed(s));
-        !specifier.as_str().contains("/node_modules/")
-      })
-      .is_some()
   }
 }
 
@@ -759,440 +682,215 @@ fn try_reverse_map_package_json_exports(
   try_reverse_map_package_json_exports_inner(root_path, target_path, exports)
 }
 
-/// For a set of tsc changes, can them for any that contain something that looks
-/// like an import and rewrite the import specifier to include the extension
-pub fn fix_ts_import_changes(
-  changes: &[tsc::FileTextChanges],
+fn fix_import_specifiers_in_value(
+  value: &mut serde_json::Value,
   module: &DocumentModule,
-  language_server: &language_server::Inner,
-  token: &CancellationToken,
-) -> Result<Vec<tsc::FileTextChanges>, AnyError> {
-  let mut r = Vec::new();
-  let new_file_hints = changes
-    .iter()
-    .filter(|c| c.is_new_file.unwrap_or(false))
-    .filter_map(|c| resolve_url(&c.file_name).ok())
-    .collect::<Vec<_>>();
-  for change in changes {
-    if token.is_cancelled() {
-      return Err(anyhow!("request cancelled"));
-    }
-    let is_new_file = change.is_new_file.unwrap_or(false);
-    let Ok(target_specifier) = resolve_url(&change.file_name) else {
-      continue;
-    };
-    let target_module = if is_new_file {
-      None
-    } else {
-      let Some(target_module) =
-        language_server.document_modules.module_for_specifier(
-          &target_specifier,
-          module.scope.as_deref(),
-          Some(&module.compiler_options_key),
-        )
-      else {
-        continue;
-      };
-      Some(target_module)
-    };
-    let resolution_mode = target_module
-      .as_ref()
-      .map(|m| m.resolution_mode)
-      .unwrap_or(ResolutionMode::Import);
-    let import_mapper = language_server.get_ts_response_import_mapper(module);
-    let mut text_changes = Vec::new();
-    for text_change in &change.text_changes {
-      let lines = text_change.new_text.split('\n');
-      let new_lines: Vec<String> = lines
-        .map(|line| {
-          // This assumes that there's only one import per line.
-          if let Some(captures) = IMPORT_SPECIFIER_RE.captures(line) {
-            let specifier =
-              captures.iter().skip(1).find_map(|s| s).unwrap().as_str();
+  import_mapper: &TsResponseImportMapper,
+) {
+  match value {
+    serde_json::Value::Object(map) => {
+      for (key, item) in map.iter_mut() {
+        match (key.as_str(), &mut *item) {
+          (
+            "newText" | "insertText" | "filterText",
+            serde_json::Value::String(text),
+          ) => {
+            let fixed = text
+              .split('\n')
+              .map(|line| {
+                let Some(specifier) = IMPORT_SPECIFIER_RE
+                  .captures(line)
+                  .and_then(|c| c.iter().skip(1).find_map(|s| s))
+                  .map(|s| s.as_str())
+                else {
+                  return line.to_string();
+                };
+                match import_mapper.check_unresolved_specifier(
+                  specifier,
+                  &module.specifier,
+                  module.resolution_mode,
+                  &[],
+                ) {
+                  Some(new_specifier) => {
+                    line.replace(specifier, &new_specifier)
+                  }
+                  None => line.to_string(),
+                }
+              })
+              .collect::<Vec<_>>()
+              .join("\n");
+            *text = fixed;
+          }
+          ("detail" | "title", serde_json::Value::String(text))
+            if text.starts_with("Add import from \"")
+              || text.starts_with("Update import from \"") =>
+          {
+            let prefix_len = text.find('"').map(|i| i + 1).unwrap_or(0);
+            let specifier = text[prefix_len..]
+              .split('"')
+              .next()
+              .unwrap_or_default()
+              .to_string();
             if let Some(new_specifier) = import_mapper
               .check_unresolved_specifier(
-                specifier,
-                &target_specifier,
-                resolution_mode,
-                &new_file_hints,
+                &specifier,
+                &module.specifier,
+                module.resolution_mode,
+                &[],
               )
             {
-              line.replace(specifier, &new_specifier)
-            } else {
-              line.to_string()
+              *text = text.replacen(&specifier, &new_specifier, 1);
             }
-          } else {
-            line.to_string()
           }
-        })
-        .collect();
-
-      text_changes.push(tsc::TextChange {
-        span: text_change.span.clone(),
-        new_text: new_lines.join("\n").to_string(),
-      });
-    }
-    r.push(tsc::FileTextChanges {
-      file_name: change.file_name.clone(),
-      text_changes,
-      is_new_file: change.is_new_file,
-    });
-  }
-  Ok(r)
-}
-
-pub fn fix_ts_import_changes_for_file_rename(
-  changes: Vec<tsc::FileTextChanges>,
-  new_uri: &str,
-  old_module: &DocumentModule,
-  language_server: &language_server::Inner,
-  token: &CancellationToken,
-) -> Result<Vec<tsc::FileTextChanges>, AnyError> {
-  let Ok(new_uri) = Uri::from_str(new_uri) else {
-    return Ok(Vec::new());
-  };
-  if !new_uri.scheme().as_str().eq_ignore_ascii_case("file") {
-    return Ok(Vec::new());
-  }
-  let new_file_hints = [uri_to_url(&new_uri)];
-  let mut r = Vec::with_capacity(changes.len());
-  for mut change in changes {
-    if token.is_cancelled() {
-      return Err(anyhow!("request cancelled"));
-    }
-    let Ok(target_specifier) = resolve_url(&change.file_name) else {
-      continue;
-    };
-    let Some(target_module) =
-      language_server.document_modules.module_for_specifier(
-        &target_specifier,
-        old_module.scope.as_deref(),
-        Some(&old_module.compiler_options_key),
-      )
-    else {
-      continue;
-    };
-    let import_mapper =
-      language_server.get_ts_response_import_mapper(&target_module);
-    for text_change in &mut change.text_changes {
-      if let Some(new_specifier) = import_mapper.check_unresolved_specifier(
-        &text_change.new_text,
-        &target_module.specifier,
-        target_module.resolution_mode,
-        &new_file_hints,
-      ) {
-        text_change.new_text = new_specifier;
+          ("labelDetails", serde_json::Value::Object(details)) => {
+            if let Some(serde_json::Value::String(description)) =
+              details.get_mut("description")
+              && let Some(new_specifier) = import_mapper
+                .check_unresolved_specifier(
+                  description,
+                  &module.specifier,
+                  module.resolution_mode,
+                  &[],
+                )
+            {
+              *description = new_specifier;
+            }
+          }
+          _ => fix_import_specifiers_in_value(item, module, import_mapper),
+        }
       }
     }
-    r.push(change);
+    serde_json::Value::Array(items) => {
+      for item in items {
+        fix_import_specifiers_in_value(item, module, import_mapper);
+      }
+    }
+    _ => {}
   }
-  Ok(r)
 }
 
-/// Fix tsc import code actions so that the module specifier is correct for
-/// resolution by Deno (includes the extension).
-fn fix_ts_import_action<'a>(
-  action: &'a tsc::CodeFixAction,
+pub fn fix_import_specifiers<T>(
+  value: T,
   module: &DocumentModule,
   language_server: &language_server::Inner,
-) -> Option<Cow<'a, tsc::CodeFixAction>> {
-  if !matches!(
-    action.fix_name.as_str(),
-    "import" | "fixMissingFunctionDeclaration"
-  ) {
-    return Some(Cow::Borrowed(action));
-  }
-  let specifier = (|| {
-    let text_change = action.changes.first()?.text_changes.first()?;
-    let captures = IMPORT_SPECIFIER_RE.captures(&text_change.new_text)?;
-    Some(captures.get(1)?.as_str())
-  })();
-  let Some(specifier) = specifier else {
-    return Some(Cow::Borrowed(action));
+) -> T
+where
+  T: serde::Serialize + serde::de::DeserializeOwned,
+{
+  let Ok(mut json) = serde_json::to_value(&value) else {
+    return value;
   };
   let import_mapper = language_server.get_ts_response_import_mapper(module);
-  if let Some(new_specifier) = import_mapper.check_unresolved_specifier(
-    specifier,
-    &module.specifier,
-    module.resolution_mode,
-    &action
-      .changes
-      .iter()
-      .filter(|c| c.is_new_file.unwrap_or(false))
-      .filter_map(|c| resolve_url(&c.file_name).ok())
-      .collect::<Vec<_>>(),
-  ) {
-    let description = action.description.replace(specifier, &new_specifier);
-    let changes = action
-      .changes
-      .iter()
-      .map(|c| {
-        let text_changes = c
-          .text_changes
-          .iter()
-          .map(|tc| tsc::TextChange {
-            span: tc.span.clone(),
-            new_text: tc.new_text.replace(specifier, &new_specifier),
-          })
-          .collect();
-        tsc::FileTextChanges {
-          file_name: c.file_name.clone(),
-          text_changes,
-          is_new_file: c.is_new_file,
-        }
-      })
-      .collect();
-
-    Some(Cow::Owned(tsc::CodeFixAction {
-      description,
-      changes,
-      commands: None,
-      fix_name: action.fix_name.clone(),
-      fix_id: None,
-      fix_all_description: None,
-    }))
-  } else if !import_mapper.is_valid_import(
-    specifier,
-    &module.specifier,
-    module.resolution_mode,
-  ) {
-    None
-  } else {
-    Some(Cow::Borrowed(action))
-  }
+  fix_import_specifiers_in_value(&mut json, module, &import_mapper);
+  rewrite_deno_types_specifiers(
+    &mut json,
+    module,
+    language_server,
+    &import_mapper,
+    &mut HashMap::new(),
+  );
+  serde_json::from_value(json).unwrap_or(value)
 }
 
-/// Determines if two TypeScript diagnostic codes are effectively equivalent.
-fn is_equivalent_code(
-  a: &Option<lsp::NumberOrString>,
-  b: &Option<lsp::NumberOrString>,
-) -> bool {
-  let a_code = code_as_string(a);
-  let b_code = code_as_string(b);
-  FIX_ALL_ERROR_CODES.get(a_code.as_str())
-    == FIX_ALL_ERROR_CODES.get(b_code.as_str())
-}
-
-/// Convert changes returned from a TypeScript quick fix action into edits
-/// for an LSP CodeAction.
-pub fn ts_changes_to_edit(
-  changes: &[tsc::FileTextChanges],
+fn deno_types_code_specifier(
   module: &DocumentModule,
   language_server: &language_server::Inner,
-) -> Result<Option<lsp::WorkspaceEdit>, AnyError> {
-  let mut edits_by_uri = HashMap::with_capacity(changes.len());
-  for change in changes {
-    let Some((uri, edits)) = change.to_text_edits(module, language_server)
-    else {
-      continue;
-    };
-    edits_by_uri.insert(uri, edits);
-  }
-  Ok(Some(lsp::WorkspaceEdit {
-    changes: Some(edits_by_uri),
-    document_changes: None,
-    change_annotations: None,
-  }))
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CodeActionData {
-  pub uri: Uri,
-  pub fix_id: String,
-}
-
-#[derive(Debug, Default)]
-pub struct TsFixActionCollector {
-  entries: Vec<(lsp::CodeAction, tsc::CodeFixAction)>,
-  fix_all_entries_by_id: HashMap<String, (lsp::CodeAction, tsc::CodeFixAction)>,
-}
-
-impl TsFixActionCollector {
-  /// Add a TypeScript code fix action to the code actions collection.
-  pub fn add_ts_fix_action(
-    &mut self,
-    fix_action: &tsc::CodeFixAction,
-    diagnostic: &lsp::Diagnostic,
-    module: &DocumentModule,
-    language_server: &language_server::Inner,
-  ) -> Result<(), AnyError> {
-    if fix_action.commands.is_some() {
-      // In theory, tsc can return actions that require "commands" to be applied
-      // back into TypeScript.  Currently there is only one command, `install
-      // package` but Deno doesn't support that.  The problem is that the
-      // `.applyCodeActionCommand()` returns a promise, and with the current way
-      // we wrap tsc, we can't handle the asynchronous response, so it is
-      // actually easier to return errors if we ever encounter one of these,
-      // which we really wouldn't expect from the Deno lsp.
-      return Err(
-        JsErrorBox::new(
-          "UnsupportedFix",
-          "The action returned from TypeScript is unsupported.",
-        )
-        .into(),
-      );
-    }
-    let Some(fix_action) =
-      fix_ts_import_action(fix_action, module, language_server)
-    else {
-      return Ok(());
-    };
-    let edit =
-      ts_changes_to_edit(&fix_action.changes, module, language_server)?;
-    let action = lsp::CodeAction {
-      title: fix_action.description.clone(),
-      kind: Some(lsp::CodeActionKind::QUICKFIX),
-      diagnostics: Some(vec![diagnostic.clone()]),
-      edit,
-      command: None,
-      is_preferred: None,
-      disabled: None,
-      data: None,
-    };
-    self.entries.retain(|(a, f)| {
-      !(fix_action.fix_name == f.fix_name && action.edit == a.edit)
-    });
-    self.entries.push((action, fix_action.as_ref().clone()));
-
-    if let Some(fix_id) = &fix_action.fix_id
-      && let Some((existing_fix_all, existing_action)) =
-        self.fix_all_entries_by_id.get(fix_id)
-    {
-      self.entries.retain(|(c, _)| c != existing_fix_all);
-      self
-        .entries
-        .push((existing_fix_all.clone(), existing_action.clone()));
-    }
-    Ok(())
-  }
-
-  /// Add a TypeScript action to the actions as a "fix all" action, where it
-  /// will fix all occurrences of the diagnostic in the file.
-  pub fn add_ts_fix_all_action(
-    &mut self,
-    action: &tsc::CodeFixAction,
-    module: &DocumentModule,
-    diagnostic: &lsp::Diagnostic,
-  ) {
-    let data = action.fix_id.as_ref().map(|fix_id| {
-      json!(CodeActionData {
-        uri: module.uri.as_ref().clone(),
-        fix_id: fix_id.clone(),
-      })
-    });
-    let title = if let Some(description) = &action.fix_all_description {
-      description.clone()
-    } else {
-      format!("{} (Fix all in file)", action.description)
-    };
-
-    let code_action = lsp::CodeAction {
-      title,
-      kind: Some(lsp::CodeActionKind::QUICKFIX),
-      diagnostics: Some(vec![diagnostic.clone()]),
-      edit: None,
-      command: None,
-      is_preferred: None,
-      disabled: None,
-      data,
-    };
-    if let Some((existing, _)) = self
-      .fix_all_entries_by_id
-      .get(action.fix_id.as_ref().unwrap())
-    {
-      self.entries.retain(|(a, _)| a != existing);
-    }
-    self.entries.push((code_action.clone(), action.clone()));
-    self.fix_all_entries_by_id.insert(
-      action.fix_id.clone().unwrap(),
-      (code_action, action.clone()),
-    );
-  }
-
-  /// Determine if a action can be converted into a "fix all" action.
-  pub fn is_fix_all_action(
-    &self,
-    action: &tsc::CodeFixAction,
-    diagnostic: &lsp::Diagnostic,
-    file_diagnostics: &[lsp::Diagnostic],
-  ) -> bool {
-    // If the action does not have a fix id (indicating it can be "bundled up")
-    // or if the collection already contains a "bundled" action return false
-    if action
-      .fix_id
-      .as_ref()
-      .is_none_or(|fix_id| self.fix_all_entries_by_id.contains_key(fix_id))
-    {
-      false
-    } else {
-      // else iterate over the diagnostic in the file and see if there are any
-      // other diagnostics that could be bundled together in a "fix all" code
-      // action
-      file_diagnostics.iter().any(|d| {
-        if d.source.as_deref() != Some(DiagnosticSource::Ts.as_lsp_source())
-          || d == diagnostic
-          || d.code.is_none()
-          || diagnostic.code.is_none()
-        {
-          return false;
-        }
-        d.code == diagnostic.code
-          || is_equivalent_code(&d.code, &diagnostic.code)
-      })
-    }
-  }
-
-  pub fn into_code_actions(
-    self,
-    has_deno_code_actions: bool,
-  ) -> impl Iterator<Item = lsp::CodeAction> {
-    // Finalize `CodeAction::is_preferred` before returning.
-    let is_preferred_list = self
-      .entries
-      .iter()
-      .map(|(_, fix_action)| {
-        if fix_action.fix_id.is_some() {
-          return None;
-        }
-        let (fix_priority, only_one) =
-          PREFERRED_FIXES.get(fix_action.fix_name.as_str())?;
-        // This is to make sure 'Remove import' isn't preferred over 'Cache
-        // dependencies'.
-        if has_deno_code_actions {
-          return Some(false);
-        }
-        for (_, other_fix_action) in &self.entries {
-          if other_fix_action == fix_action {
-            continue;
-          }
-          if other_fix_action.fix_id.is_some() {
-            continue;
-          }
-          let Some((other_fix_priority, _)) =
-            PREFERRED_FIXES.get(other_fix_action.fix_name.as_str())
-          else {
-            continue;
-          };
-          match other_fix_priority.cmp(fix_priority) {
-            Ordering::Less => continue,
-            Ordering::Greater => return Some(false),
-            Ordering::Equal => {
-              if *only_one && fix_action.fix_name == other_fix_action.fix_name {
-                return Some(false);
-              }
-            }
-          }
-        }
-        Some(true)
-      })
-      .collect::<Vec<_>>();
-    self.entries.into_iter().zip(is_preferred_list).map(
-      |((mut action, _), is_preferred)| {
-        action.is_preferred = is_preferred;
-        action
-      },
+  import_mapper: &TsResponseImportMapper,
+  types_specifier: &str,
+) -> Option<String> {
+  let (types_url, _) = language_server
+    .document_modules
+    .resolve(
+      &[(false, types_specifier.to_string())],
+      &module.specifier,
+      module.scope.as_deref(),
+      Some(&module.compiler_options_key),
     )
+    .into_iter()
+    .next()??;
+  let code_url = language_server
+    .resolver
+    .get_scoped_resolver(module.scope.as_deref())
+    .deno_types_to_code_resolution(&types_url)?;
+  import_mapper
+    .check_specifier(&code_url, &module.specifier)
+    .or_else(|| {
+      let (_, package_path) = code_url.path().rsplit_once("/node_modules/")?;
+      let mut segments = package_path.split('/');
+      let name = segments.next()?;
+      if name.starts_with('@') {
+        Some(format!("{name}/{}", segments.next()?))
+      } else {
+        Some(name.to_string())
+      }
+    })
+}
+
+fn rewrite_deno_types_specifiers(
+  value: &mut serde_json::Value,
+  module: &DocumentModule,
+  language_server: &language_server::Inner,
+  import_mapper: &TsResponseImportMapper,
+  cache: &mut HashMap<String, Option<String>>,
+) {
+  match value {
+    serde_json::Value::Object(map) => {
+      for (key, item) in map.iter_mut() {
+        let serde_json::Value::String(text) = item else {
+          rewrite_deno_types_specifiers(
+            item,
+            module,
+            language_server,
+            import_mapper,
+            cache,
+          );
+          continue;
+        };
+        if !matches!(
+          key.as_str(),
+          "description" | "newText" | "detail" | "title"
+        ) {
+          continue;
+        }
+        let Some(types_specifier) = text
+          .split(['"', '\''])
+          .find(|part| part.starts_with("@types/"))
+          .map(|part| part.to_string())
+        else {
+          continue;
+        };
+        let code_specifier = cache
+          .entry(types_specifier.clone())
+          .or_insert_with(|| {
+            deno_types_code_specifier(
+              module,
+              language_server,
+              import_mapper,
+              &types_specifier,
+            )
+          })
+          .clone();
+        let Some(code_specifier) = code_specifier else {
+          continue;
+        };
+        *text = text.replacen(&types_specifier, &code_specifier, 1);
+        if key == "newText" && text.trim_start().starts_with("import ") {
+          *text = format!("// @ts-types=\"{types_specifier}\"\n{text}");
+        }
+      }
+    }
+    serde_json::Value::Array(items) => {
+      for item in items {
+        rewrite_deno_types_specifiers(
+          item,
+          module,
+          language_server,
+          import_mapper,
+          cache,
+        );
+      }
+    }
+    _ => {}
   }
 }
 
@@ -1233,6 +931,8 @@ pub fn source_range_to_lsp_range(
 
 #[cfg(test)]
 mod tests {
+  use deno_core::serde_json::json;
+
   use super::*;
 
   #[test]
