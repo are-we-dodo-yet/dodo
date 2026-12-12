@@ -593,36 +593,34 @@ fn op_fs_events_open(
     RecursiveMode::NonRecursive
   };
 
-  // Register each path with the shared watcher exactly once per
-  // (path, mode) pair. Subsequent resources requesting the same
-  // (path, mode) bump the refcount but skip the `watch` syscall.
-  // This is the core of the duplicate-event fix on Windows (see
-  // denoland/deno#27742): otherwise repeated `watch` calls register
-  // duplicate ReadDirectoryChangesW operations whose callbacks all
-  // fire on every change.
+  // Pass each path to `watch` even when another resource already holds it:
+  // a watch ends when its directory is deleted, and notify replaces an
+  // existing watch for the same path rather than adding a second one
+  // (https://docs.rs/notify/9.0.0/notify/#changes-to-watched-paths), so the
+  // refcount only decides when to `unwatch` (see denoland/deno#27742).
   let mut watched = Vec::with_capacity(resolved_paths.len());
   {
     let mut watched_paths = inner.watched_paths.lock();
     let mut watcher = inner.watcher.lock();
     for path in &resolved_paths {
-      let key = (path.clone(), recursive_mode);
-      let covered_by_recursive = recursive_mode == RecursiveMode::NonRecursive
-        && watched_paths
-          .contains_key(&(path.clone(), RecursiveMode::Recursive));
-      let count = watched_paths.entry(key.clone()).or_insert(0);
-      if *count == 0
-        && !covered_by_recursive
-        && let Err(e) = watcher.watch(path, recursive_mode)
+      let mode = if watched_paths
+        .contains_key(&(path.clone(), RecursiveMode::Recursive))
       {
+        RecursiveMode::Recursive
+      } else {
+        recursive_mode
+      };
+      if let Err(e) = watcher.watch(path, mode) {
         // Roll back any partial state we accumulated for this call so
         // a failed open doesn't leave dangling refcounts/senders.
-        watched_paths.remove(&key);
         drop(watcher);
         drop(watched_paths);
         rollback_partial_open(&inner, id, &watched);
         return Err(FsEventsError::Notify(JsNotifyError(e)));
       }
-      *count += 1;
+      *watched_paths
+        .entry((path.clone(), recursive_mode))
+        .or_insert(0) += 1;
       watched.push((path.clone(), recursive_mode));
     }
   }
