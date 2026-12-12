@@ -1599,7 +1599,6 @@ mod tests {
   use super::*;
   use crate::cipher_suite::CipherSuiteId;
   use crate::config::ConfigBuilder;
-  use crate::conn::DEFAULT_MAXIMUM_RETRANSMIT_NUMBER;
   use crate::crypto::Certificate;
 
   fn client_addr() -> SocketAddr {
@@ -2268,14 +2267,37 @@ mod tests {
   /// ClientHello from unprotected records (the one state in which a server association
   /// takes handshake fragments in the clear: after its own flight it drops them, security
   /// review F-1). The loop stops as soon as the association exists.
+  fn dtls13_client_builder() -> ConfigBuilder {
+    let provider =
+      crypto::default_provider().expect("a built-in crypto provider");
+    ConfigBuilder::default()
+      .with_crypto_provider(provider)
+      .with_insecure_skip_verify(true)
+      .with_post_quantum_key_share(false)
+  }
+
+  fn dtls13_server_builder() -> ConfigBuilder {
+    let provider =
+      crypto::default_provider().expect("a built-in crypto provider");
+    ConfigBuilder::default()
+      .with_crypto_provider(provider.clone())
+      .with_insecure_skip_verify(true)
+      .with_certificates(vec![
+        Certificate::generate_self_signed(
+          vec!["localhost".to_owned()],
+          provider.crypto(),
+        )
+        .expect("a self-signed certificate"),
+      ])
+  }
+
   fn dtls13_server_association(
     server: &mut Endpoint,
     now: Instant,
     remote: SocketAddr,
   ) -> Result<u16> {
-    let client_config = crate::dtls13::handshake_test::client_builder()
-      .with_mtu(128)
-      .build(true, None)?;
+    let client_config =
+      dtls13_client_builder().with_mtu(128).build(true, None)?;
     let mut client = Endpoint::new(remote, TransportProtocol::UDP, None);
     client.connect(now, server_addr(), Arc::new(client_config), None)?;
     for _ in 0..4 {
@@ -2305,8 +2327,7 @@ mod tests {
 
   /// A server endpoint that speaks DTLS 1.3 (and 1.2), with the default cookie exchange.
   fn dtls13_server() -> Result<Endpoint> {
-    let config =
-      crate::dtls13::handshake_test::server_builder().build(false, None)?;
+    let config = dtls13_server_builder().build(false, None)?;
     Ok(Endpoint::new(
       server_addr(),
       TransportProtocol::UDP,

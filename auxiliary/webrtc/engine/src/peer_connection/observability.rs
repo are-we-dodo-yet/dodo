@@ -497,12 +497,14 @@ mod tests {
       BehaviourProfile::Performance,
     ] {
       let now = Instant::now();
+      let mut builder =
+        SettingEngineBuilder::default().with_behaviour_profile(profile);
+      #[cfg(not(feature = "ecdsa-rfc6979"))]
+      {
+        builder = builder.with_deterministic_ecdsa(false);
+      }
       let pc = RTCPeerConnectionBuilder::new()
-        .with_setting_engine(
-          SettingEngineBuilder::default()
-            .with_behaviour_profile(profile)
-            .build(),
-        )
+        .with_setting_engine(builder.build())
         .build(now)?;
       assert!(
         pc.pipeline_context.observability.capture.is_none()

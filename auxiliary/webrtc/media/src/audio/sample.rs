@@ -3,8 +3,6 @@ use std::io::Read;
 
 use byteorder::ByteOrder;
 use byteorder::ReadBytesExt;
-#[cfg(test)]
-use nearly_eq::NearlyEq;
 
 #[derive(Eq, PartialEq, Copy, Clone, Default, Debug)]
 #[repr(transparent)]
@@ -115,24 +113,22 @@ impl FromBytes for Sample<f32> {
 }
 
 #[cfg(test)]
-impl<Raw> NearlyEq<Self, Raw> for Sample<Raw>
-where
-  Raw: NearlyEq<Raw, Raw>,
-{
-  fn eps() -> Raw {
-    Raw::eps()
-  }
-
-  fn eq(&self, other: &Self, eps: &Raw) -> bool {
-    NearlyEq::eq(&self.0, &other.0, eps)
-  }
-}
-
-#[cfg(test)]
 mod tests {
-  use nearly_eq::assert_nearly_eq;
-
   use super::*;
+
+  fn assert_i16_eq(a: Sample<i16>, b: Sample<i16>) {
+    assert_eq!(a.0, b.0);
+  }
+
+  fn assert_f32_near(a: Sample<f32>, b: Sample<f32>, eps: f32) {
+    assert!(
+      (a.0 - b.0).abs() <= eps,
+      "left: {}, right: {}, eps: {}",
+      a.0,
+      b.0,
+      eps
+    );
+  }
 
   #[test]
   fn sample_i16_from_i16() {
@@ -159,50 +155,54 @@ mod tests {
 
   #[test]
   fn sample_i16_from_sample_f32() {
-    assert_nearly_eq!(
+    assert_i16_eq(
       Sample::<i16>::from(Sample::<f32>::from(-1.0)),
-      Sample::from(i16::MIN)
+      Sample::from(i16::MIN),
     );
-    assert_nearly_eq!(
+    assert_i16_eq(
       Sample::<i16>::from(Sample::<f32>::from(-0.5)),
-      Sample::from(i16::MIN / 2)
+      Sample::from(i16::MIN / 2),
     );
-    assert_nearly_eq!(
+    assert_i16_eq(
       Sample::<i16>::from(Sample::<f32>::from(0.0)),
-      Sample::from(0)
+      Sample::from(0),
     );
-    assert_nearly_eq!(
+    assert_i16_eq(
       Sample::<i16>::from(Sample::<f32>::from(0.5)),
-      Sample::from(i16::MAX / 2)
+      Sample::from(i16::MAX / 2),
     );
-    assert_nearly_eq!(
+    assert_i16_eq(
       Sample::<i16>::from(Sample::<f32>::from(1.0)),
-      Sample::from(i16::MAX)
+      Sample::from(i16::MAX),
     );
   }
 
   #[test]
   fn sample_f32_from_sample_i16() {
-    assert_nearly_eq!(
+    assert_f32_near(
       Sample::<f32>::from(Sample::<i16>::from(i16::MIN)),
-      Sample::from(-1.0)
+      Sample::from(-1.0),
+      f32::EPSILON,
     );
-    assert_nearly_eq!(
+    assert_f32_near(
       Sample::<f32>::from(Sample::<i16>::from(i16::MIN / 2)),
-      Sample::from(-0.5)
+      Sample::from(-0.5),
+      f32::EPSILON,
     );
-    assert_nearly_eq!(
+    assert_f32_near(
       Sample::<f32>::from(Sample::<i16>::from(0)),
-      Sample::from(0.0)
+      Sample::from(0.0),
+      f32::EPSILON,
     );
-    assert_nearly_eq!(
+    assert_f32_near(
       Sample::<f32>::from(Sample::<i16>::from(i16::MAX / 2)),
       Sample::from(0.5),
-      0.0001 // rounding error due to i16::MAX being odd
+      0.0001, // rounding error due to i16::MAX being odd
     );
-    assert_nearly_eq!(
+    assert_f32_near(
       Sample::<f32>::from(Sample::<i16>::from(i16::MAX)),
-      Sample::from(1.0)
+      Sample::from(1.0),
+      f32::EPSILON,
     );
   }
 }

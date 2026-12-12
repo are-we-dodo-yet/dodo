@@ -1611,6 +1611,7 @@ mod tests {
   /// public key (and so the certificate's fingerprint) is unchanged. By default the
   /// provider's hedged nonce makes each signature differ.
   #[test]
+  #[cfg(feature = "ecdsa-rfc6979")]
   fn deterministic_ecdsa_signs_the_certificate_key_by_rfc_6979() {
     use crypto::SignatureScheme;
     let scheme = SignatureScheme::EcdsaP256Sha256;

@@ -53,8 +53,6 @@ use crate::rtp_transceiver::rtp_sender::rtp_codec::find_receive_fec_format;
 use crate::rtp_transceiver::rtp_sender::rtp_codec::find_rtx_payload_type;
 use crate::rtp_transceiver::rtp_sender::rtp_coding_parameters::RTCRtpCodingParameters;
 use crate::rtp_transceiver::rtp_sender::rtp_coding_parameters::RTCRtpRtxParameters;
-#[cfg(test)]
-use crate::rtp_transceiver::rtp_sender::rtp_header_extension_capability::RTCRtpHeaderExtensionCapability;
 use crate::statistics::accumulator::RTCStatsAccumulator;
 
 /// How soon after a simulcast layer (a `mid`/`rid`) was bound to an SSRC it may move to another.

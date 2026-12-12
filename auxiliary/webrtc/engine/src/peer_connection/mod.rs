@@ -284,6 +284,8 @@ pub mod message;
 pub mod sdp;
 pub mod state;
 pub mod transport;
+#[cfg(test)]
+pub(crate) mod util_test;
 
 use std::time::Instant;
 

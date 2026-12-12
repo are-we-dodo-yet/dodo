@@ -60,5 +60,8 @@ url = { version = "2.5.0" }
 x509-parser = { version = "0.16.0" }
 zeroize = { version = "1.8.2", features = ["derive"] }
 
+[dev-dependencies]
+serde_json = { workspace = true }
+
 [lints.rust]
 unexpected_cfgs = "allow"
