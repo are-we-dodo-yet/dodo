@@ -139,15 +139,22 @@ pub fn get_tls_config(
       let mut root_cert_store = rustls::RootCertStore::empty();
       root_cert_store.add(ca_cert).unwrap();
 
+      let provider = rustls::crypto::CryptoProvider::get_default()
+        .expect("no process-level CryptoProvider available")
+        .clone();
       // Allow (but do not require) client authentication.
-      let client_verifier = rustls::server::WebPkiClientVerifier::builder(
-        Arc::new(root_cert_store),
-      )
-      .allow_unauthenticated()
-      .build()
-      .unwrap();
+      let client_verifier =
+        rustls::server::WebPkiClientVerifier::builder_with_provider(
+          Arc::new(root_cert_store),
+          provider.clone(),
+        )
+        .allow_unauthenticated()
+        .build()
+        .unwrap();
 
-      let mut config = rustls::ServerConfig::builder()
+      let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_client_cert_verifier(client_verifier)
         .with_single_cert(certs, key)
         .map_err(|e| anyhow!("Error setting cert: {:?}", e))
@@ -223,12 +230,22 @@ fn get_tls_config_with_required_client_auth(
   let mut root_cert_store = rustls::RootCertStore::empty();
   root_cert_store.add(ca_cert).unwrap();
 
+  let provider = rustls::crypto::CryptoProvider::get_default()
+    .expect("no process-level CryptoProvider available")
+    .clone();
   let client_verifier =
-    rustls::server::WebPkiClientVerifier::builder(Arc::new(root_cert_store))
-      .build()
-      .unwrap();
+    rustls::server::WebPkiClientVerifier::builder_with_provider(
+      Arc::new(root_cert_store),
+      provider.clone(),
+    )
+    .build()
+    .unwrap();
 
-  let mut config = rustls::ServerConfig::builder()
+  let mut config = rustls::ServerConfig::builder_with_provider(provider)
+    .with_safe_default_protocol_versions()
+    .map_err(|e| {
+      io::Error::other(format!("Error setting TLS versions: {:?}", e))
+    })?
     .with_client_cert_verifier(client_verifier)
     .with_single_cert(certs, key)
     .map_err(|e| io::Error::other(format!("Error setting cert: {:?}", e)))?;

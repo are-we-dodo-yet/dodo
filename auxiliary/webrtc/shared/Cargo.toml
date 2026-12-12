@@ -1,0 +1,41 @@
+[package]
+name = "dodo_webrtc_shared"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_shared"
+path = "src/lib.rs"
+
+[features]
+default = ["ifaces", "marshal", "replay"]
+ifaces = []
+marshal = []
+replay = []
+deterministic = []
+
+[dependencies]
+bytes = { version = "1.12.0" }
+rand = { version = "0.10.1" }
+serde = { version = "1.0.228", features = ["derive"] }
+substring = { version = "1.4.5" }
+thiserror = { version = "2.0.18" }
+url = { version = "2.5.0" }
+
+[target.'cfg(not(windows))'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["net"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+libc = { version = "0.2" }
+
+[target.'cfg(windows)'.dependencies]
+bitflags = { version = "1.3" }
+winapi = { version = "0.3.9", features = ["basetsd", "guiddef", "ws2def", "winerror", "ws2ipdef"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = "allow"

@@ -1,0 +1,20 @@
+[package]
+name = "dodo_webrtc_mdns"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_mdns"
+path = "src/lib.rs"
+
+[dependencies]
+bytes = { version = "1.12.0" }
+log = { version = "0.4.33" }
+sansio = { version = "1" }
+shared = { path = "../shared", package = "dodo_webrtc_shared", default-features = false, features = ["ifaces"] }
+socket2 = { version = "0.6", features = ["all"] }
+
+[lints.rust]
+unexpected_cfgs = "allow"

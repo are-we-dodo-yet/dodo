@@ -1,0 +1,251 @@
+use std::any::Any;
+use std::sync::Arc;
+
+use shared::TransportMessage;
+
+/// RTP/RTCP Packet
+///
+/// An enum representing either an RTP or RTCP packet that can be processed
+/// by interceptors in the chain.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+#[allow(clippy::large_enum_variant)]
+pub enum Packet {
+  /// RTP (Real-time Transport Protocol) packet containing media data
+  Rtp(rtp::Packet),
+  /// RTCP (RTP Control Protocol) packets for feedback and statistics.
+  ///
+  /// # An empty vector is reserved
+  ///
+  /// `Packet::Rtcp(vec![])` means **attribute carrier** and nothing else: a packet that exists
+  /// only to carry [`Attribute`]s when no real packet is going the same way. `rtci`'s handler
+  /// reads the attributes off it and then drops it, so it never reaches the wire or the
+  /// application.
+  ///
+  /// An interceptor must therefore never emit an empty compound packet meaning anything else —
+  /// it would be discarded with no error and no trace. Generators that build from a
+  /// variable-length list return early when that list is empty rather than emitting nothing-shaped
+  /// output; `rtci-interceptor/tests/empty_rtcp_is_reserved.rs` holds them to it.
+  Rtcp(Vec<Box<dyn rtcp::Packet>>),
+}
+
+/// A fact about a packet, attached by one interceptor and readable by the rest.
+///
+/// # Why it rides with the packet
+///
+/// Because it has to survive the journey. An interceptor that queues a packet and emits it later
+/// puts it back on the belt *behind* itself, where every interceptor ahead sees it again — so what
+/// was learned about that packet has to travel with it or be worked out twice. A side channel
+/// cannot manage that: it has no way to say *which* packet it refers to once the packet has been
+/// held, reordered or duplicated.
+///
+/// With `Ein`/`Eout` left as `()`, this is the only way information crosses interceptors.
+///
+/// # When there is no packet to ride
+///
+/// A connection-level fact — a bandwidth estimate, a keyframe request from the application — often
+/// needs to travel when no media is going that way. The carrier for those is an RTCP packet with an
+/// empty payload, [`Packet::Rtcp(vec![])`](Packet::Rtcp), which is inert to every interceptor that
+/// does not look for attributes and is dropped at the crate boundary once its attributes are read.
+/// That makes an empty compound RTCP packet **reserved**: see [`Packet::Rtcp`].
+///
+/// # Cost
+///
+/// [`AttributedPacket`] holds a `Vec`, which does not allocate while empty — and most packets carry
+/// nothing. Lookup is a linear scan of a handful of words, cheaper than hashing.
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum Attribute {
+  /// Rebuilt by FEC rather than received: these bytes never arrived on the wire.
+  ///
+  /// Not needed by the NACK generator, despite the obvious guess. The FEC decoder is wire-ward of
+  /// it, so a rebuilt packet reaches the generator on the read walk like any other arrival and
+  /// fills the gap in its receive log — there is nothing left to ask for, by ordering rather than
+  /// by inspection. `tests/flexfec_receive.rs` pins that.
+  ///
+  /// It matters to anything that must distinguish *arrived* from *present*: an arrival recorder
+  /// telling the remote a packet turned up, when in fact it was lost and rebuilt here, overstates
+  /// what the path delivered.
+  RecoveredByFec,
+
+  /// A retransmission answering a NACK, not a first transmission.
+  ///
+  /// Still new bytes on the wire, which is why a send history has to count it — counting it as
+  /// an original tells a bandwidth estimator the path is carrying less than it is.
+  Retransmission,
+
+  /// An inbound packet that arrived as an RTX retransmission (RFC 4588) and was rewritten
+  /// into the original before the chain: `ssrc` and `sequence_number` are the RTX
+  /// stream's, the ones it had on the wire.
+  ///
+  /// The chain sees the original packet, so a NACK generator stops asking for it and a
+  /// jitter buffer slots it in. What the *network* delivered is another matter: reception
+  /// statistics count this arrival on the RTX stream, not on the stream it repairs, which
+  /// keeps a receiver report's loss figures those of the path (RFC 4588 section 3).
+  Retransmitted {
+    /// The SSRC of the retransmission stream the packet arrived on.
+    ssrc: u32,
+    /// Its sequence number in that stream.
+    sequence_number: u16,
+  },
+
+  /// Inbound RTCP an interceptor has decided the application should see.
+  ///
+  /// [`NoopInterceptor`](crate::NoopInterceptor) ends the inbound RTCP path unless the packet
+  /// carries this, which makes forwarding a per-packet judgement by whichever interceptor is
+  /// qualified to make it, rather than a chain-wide setting. An SFU relaying keyframe requests
+  /// marks those and leaves the receiver reports its own chain is acting on alone; a chain-wide
+  /// switch could only offer all of it or none.
+  ///
+  /// Usually attached by an interceptor the application supplies, since the application is what
+  /// knows which packets it can act on. Attaching it is the only way past the terminus:
+  /// re-emitting a copy does not work, because what an interceptor emits from `poll_read` rejoins
+  /// the belt *behind* itself, where the terminus is still ahead of it.
+  DeliverToApplication,
+
+  /// The congestion controller's estimate, in bits per second.
+  ///
+  /// Rides outbound so the pacer reads it on the way past. A bitrate is connection state rather
+  /// than a property of the packet carrying it — it travels this way because with no event
+  /// channel there is nowhere else for it to go.
+  ///
+  /// **Zero means pause**: produce nothing until the next target. The pacer hands zero
+  /// application-ward while its queue would take half its queue time bound or more to drain
+  /// (`PacerPause` carries the controller's own target for the interceptors that need it);
+  /// an encoder skips the frames captured meanwhile and resumes with the next target, without
+  /// a key frame (nothing it encoded was lost). See "Pausing the source" on `PacerInterceptor`.
+  ///
+  /// What the application writes has to keep to this target. One that does not hear it
+  /// otherwise hears it from the pacer: media that waited the pacer's queue time bound is
+  /// discarded whole frames at a time, announced as [`PacerDiscard`](crate::PacerDiscard)
+  /// on the read leg (`RTCPeerConnectionEvent::OnPacerDiscard` in the peer connection) with a
+  /// key-frame request for the stream: **your source is above the target**.
+  TargetBitrateChanged {
+    /// The new target, in bits per second.
+    bits_per_second: f64,
+  },
+
+  /// Calculated RTCP reporting interval (RFC 8083 §3); stored inline to avoid a per-RTCP
+  /// `Arc` allocation, and still accessible via [`AttributedPacket::custom`].
+  #[doc(hidden)]
+  RtcpReportingInterval(crate::RtcpReportingInterval),
+
+  /// Endpoint's share of RTCP bandwidth; stored inline to avoid a per-RTCP `Arc` allocation,
+  /// and still accessible via [`AttributedPacket::custom`].
+  #[doc(hidden)]
+  RtcpBandwidthShare(crate::RtcpBandwidthShare),
+
+  /// Anything an application defines, so this enum is never a bottleneck on it.
+  ///
+  /// `Arc` rather than `Box` so an attributed packet stays cheap to clone — the NACK responder
+  /// clones into its send buffer and the FEC encoder into its block, and neither should deep-copy
+  /// an application's payload. Reached by type: [`AttributedPacket::custom`].
+  Custom(Arc<dyn Any + Send + Sync>),
+}
+
+impl std::fmt::Debug for Attribute {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::RecoveredByFec => f.write_str("RecoveredByFec"),
+      Self::Retransmission => f.write_str("Retransmission"),
+      Self::Retransmitted {
+        ssrc,
+        sequence_number,
+      } => f
+        .debug_struct("Retransmitted")
+        .field("ssrc", ssrc)
+        .field("sequence_number", sequence_number)
+        .finish(),
+      Self::DeliverToApplication => f.write_str("DeliverToApplication"),
+      Self::TargetBitrateChanged { bits_per_second } => f
+        .debug_struct("TargetBitrateChanged")
+        .field("bits_per_second", bits_per_second)
+        .finish(),
+      Self::RtcpReportingInterval(v) => std::fmt::Debug::fmt(v, f),
+      Self::RtcpBandwidthShare(v) => std::fmt::Debug::fmt(v, f),
+      // The payload is `dyn Any`, which is not `Debug`.
+      Self::Custom(_) => f.write_str("Custom(..)"),
+    }
+  }
+}
+
+/// A packet together with what the interceptors have learned about it.
+#[derive(Clone, Debug)]
+pub struct AttributedPacket {
+  /// What the interceptors have attached on the way, in the order they attached it.
+  pub attributes: Vec<Attribute>,
+  /// The packet itself.
+  pub packet: Packet,
+}
+
+impl AttributedPacket {
+  /// A packet with nothing attached.
+  pub fn new(packet: Packet) -> Self {
+    Self {
+      attributes: Vec::new(),
+      packet,
+    }
+  }
+  /// Attach `attribute`, taking ownership — for building a packet in one expression.
+  pub fn with(mut self, attribute: Attribute) -> Self {
+    self.attributes.push(attribute);
+    self
+  }
+  /// Attach `attribute`.
+  ///
+  /// Attaching the same one twice is allowed and means nothing extra; [`has`](Self::has) answers
+  /// the only question anyone asks of it.
+  pub fn add(&mut self, attribute: Attribute) -> &mut Self {
+    self.attributes.push(attribute);
+    self
+  }
+
+  /// Whether this packet carries `attribute`.
+  ///
+  /// Compares by variant, not by value, so `has(&Attribute::TargetBitrateChanged { .. })` finds
+  /// one whatever the rate is, and [`Attribute::Custom`] never satisfies a query for a built-in.
+  pub fn has(&self, attribute: &Attribute) -> bool {
+    let wanted = std::mem::discriminant(attribute);
+    self
+      .attributes
+      .iter()
+      .any(|held| std::mem::discriminant(held) == wanted)
+  }
+
+  /// The first attribute matching `attribute`'s variant, for reading a value out of it.
+  pub fn get(&self, attribute: &Attribute) -> Option<&Attribute> {
+    let wanted = std::mem::discriminant(attribute);
+    self
+      .attributes
+      .iter()
+      .find(|held| std::mem::discriminant(*held) == wanted)
+  }
+
+  /// The first [`Attribute::Custom`] payload of type `T`, if this packet carries one.
+  pub fn custom<T: Any + Send + Sync>(&self) -> Option<&T> {
+    self
+      .attributes
+      .iter()
+      .find_map(|attribute| match attribute {
+        Attribute::Custom(value) => value.downcast_ref::<T>(),
+        Attribute::RtcpReportingInterval(v) => {
+          (v as &dyn Any).downcast_ref::<T>()
+        }
+        Attribute::RtcpBandwidthShare(v) => (v as &dyn Any).downcast_ref::<T>(),
+        _ => None,
+      })
+  }
+}
+
+impl From<Packet> for AttributedPacket {
+  fn from(packet: Packet) -> Self {
+    Self::new(packet)
+  }
+}
+
+/// Tagged packet with transport metadata.
+///
+/// A [`TransportMessage`] wrapping a [`Packet`], which includes transport-level
+/// context such as source/destination addresses and protocol information.
+/// This is the primary message type passed through interceptor chains.
+pub type TaggedPacket = TransportMessage<AttributedPacket>;

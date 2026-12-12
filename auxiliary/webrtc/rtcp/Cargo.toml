@@ -1,0 +1,17 @@
+[package]
+name = "dodo_webrtc_rtcp"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_rtcp"
+path = "src/lib.rs"
+
+[dependencies]
+bytes = { version = "1.12.0" }
+shared = { path = "../shared", package = "dodo_webrtc_shared", default-features = false, features = ["marshal"] }
+
+[lints.rust]
+unexpected_cfgs = "allow"

@@ -1,0 +1,24 @@
+[package]
+name = "dodo_webrtc_sctp"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "dodo_webrtc_sctp"
+path = "src/lib.rs"
+
+[dependencies]
+bytes = { version = "1.12.0" }
+crc32c = { version = "0.6" }
+crypto = { path = "../crypto", package = "dodo_webrtc_crypto", default-features = false }
+log = { version = "0.4.33" }
+rand = { version = "0.10.1" }
+rustc-hash = { version = "2" }
+shared = { path = "../shared", package = "dodo_webrtc_shared", default-features = false, features = [] }
+slab = { version = "0.4.9" }
+thiserror = { version = "2.0.18" }
+
+[lints.rust]
+unexpected_cfgs = "allow"

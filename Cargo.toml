@@ -11,6 +11,25 @@ members = [
   "auxiliary/graph",
   "auxiliary/lint",
   "auxiliary/media_type",
+  "auxiliary/webrtc/crypto",
+  "auxiliary/webrtc/datachannel",
+  "auxiliary/webrtc/dtls",
+  "auxiliary/webrtc/engine",
+  "auxiliary/webrtc/host",
+  "auxiliary/webrtc/ice",
+  "auxiliary/webrtc/interceptor",
+  "auxiliary/webrtc/interceptor-derive",
+  "auxiliary/webrtc/mdns",
+  "auxiliary/webrtc/media",
+  "auxiliary/webrtc/rtcp",
+  "auxiliary/webrtc/rtp",
+  "auxiliary/webrtc/sctp",
+  "auxiliary/webrtc/sdp",
+  "auxiliary/webrtc/sframe",
+  "auxiliary/webrtc/shared",
+  "auxiliary/webrtc/srtp",
+  "auxiliary/webrtc/stun",
+  "auxiliary/webrtc/turn",
   "cli",
   "cli/lib",
   "cli/rt",
@@ -41,6 +60,7 @@ members = [
   "ext/web",
   "ext/webgpu",
   "ext/webidl",
+  "ext/webrtc",
   "ext/websocket",
   "ext/webstorage",
   "libs/cache_dir",
@@ -139,6 +159,7 @@ deno_tls = { version = "0.246.0", path = "./ext/tls" }
 deno_web = { version = "0.290.0", path = "./ext/web" }
 deno_webgpu = { version = "0.226.0", path = "./ext/webgpu" }
 deno_webidl = { version = "0.259.0", path = "./ext/webidl" }
+deno_webrtc = { version = "0.1.0", path = "./ext/webrtc" }
 deno_websocket = { version = "0.264.0", path = "./ext/websocket" }
 deno_webstorage = { version = "0.254.0", path = "./ext/webstorage" }
 denort_helper = { version = "0.57.0", path = "./ext/rt_helper" }
@@ -225,6 +246,7 @@ criterion = "0.8"
 dashmap = "6.2.1"
 data-encoding = "2.3.3"
 data-url = "0.3.1"
+dodo_webrtc_host = { path = "./auxiliary/webrtc/host" }
 encoding_rs = "0.8.35"
 error_reporter = "1"
 fast-socks5 = "1.0.0"

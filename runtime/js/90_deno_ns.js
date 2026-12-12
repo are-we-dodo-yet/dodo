@@ -71,6 +71,13 @@ let _telemetry;
 const lazyTelemetry = () =>
   _telemetry ??
     (_telemetry = core.loadExtScript("ext:deno_telemetry/telemetry.ts"));
+// `Deno.webrtc` (ext/webrtc's server extension): loaded on first access.
+let _webrtc;
+const lazyWebRtc = () =>
+  _webrtc ??
+    (_webrtc = core.loadExtScript("ext:deno_webrtc/00_frontend.js").module(
+      "webrtc",
+    ));
 import { unstableIds } from "ext:deno_features/flags.js";
 const { loadWebGPU } = core.loadExtScript("ext:deno_webgpu/00_init.js");
 import { bundle } from "ext:deno_bundle_runtime/bundle.ts";
@@ -271,6 +278,9 @@ const denoNs = {
   createHttpClient: httpClient.createHttpClient,
   get telemetry() {
     return lazyTelemetry().telemetry;
+  },
+  get webrtc() {
+    return lazyWebRtc().webrtcNs;
   },
 };
 
