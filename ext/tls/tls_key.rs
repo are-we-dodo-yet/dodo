@@ -137,9 +137,11 @@ impl TlsKeyResolver {
   ) -> Result<Arc<ServerConfig>, TlsKeyError> {
     let key = self.resolve(sni).await?;
 
-    let mut tls_config = ServerConfig::builder()
-      .with_no_client_auth()
-      .with_single_cert(key.0, key.1.clone_key())?;
+    let mut tls_config =
+      ServerConfig::builder_with_provider(crate::default_crypto_provider())
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(key.0, key.1.clone_key())?;
     tls_config.key_log = get_ssl_key_log();
     tls_config.alpn_protocols = alpn;
     Ok(tls_config.into())
