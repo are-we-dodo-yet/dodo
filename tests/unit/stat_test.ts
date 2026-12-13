@@ -65,6 +65,24 @@ Deno.test(
   },
 );
 
+Deno.test(
+  {
+    ignore: Deno.build.os === "windows",
+    permissions: { read: true, write: true },
+  },
+  function statSyncCtimeHasMilliseconds() {
+    const dir = Deno.makeTempDirSync();
+    const stamps = new Set<number>();
+    for (let i = 0; i < 20; i++) {
+      Deno.writeTextFileSync(`${dir}/${i}`, "x");
+      stamps.add(Deno.statSync(`${dir}/${i}`).ctime!.valueOf() % 1000);
+      const until = Date.now() + 3;
+      while (Date.now() < until);
+    }
+    assert(stamps.size > 1);
+  },
+);
+
 Deno.test({ permissions: { read: false } }, function statSyncPerm() {
   assertThrows(() => {
     Deno.statSync("README.md");
