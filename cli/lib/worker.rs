@@ -9,8 +9,8 @@ use boxed_error::Boxed;
 use deno_bundle_runtime::BundleProvider;
 use deno_core::ModuleSpecifier;
 use deno_core::error::JsError;
+#[cfg(feature = "node")]
 use deno_node::NodeRequireLoaderRc;
-use deno_node::ops::ipc::ChildIpcSerialization;
 use deno_path_util::url_from_file_path;
 use deno_path_util::url_to_file_path;
 use deno_resolver::npm::DenoInNpmPackageChecker;
@@ -31,13 +31,15 @@ use deno_runtime::deno_core::ModuleLoader;
 use deno_runtime::deno_core::SharedArrayBufferStore;
 use deno_runtime::deno_core::error::CoreError;
 use deno_runtime::deno_core::v8;
+use deno_runtime::deno_ffi::DenoRtNativeAddonLoaderRc;
 use deno_runtime::deno_fs;
 use deno_runtime::deno_inspector_server::MainInspectorSessionChannel;
-use deno_runtime::deno_napi::DenoRtNativeAddonLoaderRc;
+#[cfg(feature = "node")]
 use deno_runtime::deno_node::NodeExtInitServices;
+#[cfg(feature = "node")]
 use deno_runtime::deno_node::NodeRequireLoader;
-use deno_runtime::deno_node::NodeResolver;
 use deno_runtime::deno_permissions::PermissionsContainer;
+use deno_runtime::deno_process::ChildIpcSerialization;
 use deno_runtime::deno_process::NpmProcessStateProviderRc;
 use deno_runtime::deno_telemetry::OtelConfig;
 use deno_runtime::deno_tls::RootCertStoreProvider;
@@ -52,6 +54,8 @@ use deno_runtime::web_worker::WebWorkerServiceOptions;
 use deno_runtime::worker::MainWorker;
 use deno_runtime::worker::WorkerOptions;
 use deno_runtime::worker::WorkerServiceOptions;
+use node_resolver::DenoIsBuiltInNodeModuleChecker;
+use node_resolver::NodeResolver;
 use node_resolver::UrlOrPath;
 use node_resolver::errors::ResolvePkgJsonBinExportError;
 use url::Url;
@@ -60,9 +64,18 @@ use crate::args::has_trace_permissions_enabled;
 use crate::sys::DenoLibSys;
 use crate::util::checksum;
 
+pub type LibNodeResolver<TSys> = NodeResolver<
+  DenoInNpmPackageChecker,
+  DenoIsBuiltInNodeModuleChecker,
+  NpmResolver<TSys>,
+  TSys,
+>;
+
 pub struct CreateModuleLoaderResult {
   pub module_loader: Rc<dyn ModuleLoader>,
+  #[cfg(feature = "node")]
   pub node_require_loader: Rc<dyn NodeRequireLoader>,
+  #[cfg(feature = "node")]
   pub hook_registry:
     Option<deno_runtime::deno_node::ops::module_hooks::LoaderHookRegistry>,
 }
@@ -185,8 +198,8 @@ pub fn create_isolate_create_params<TSys: DenoLibSys>(
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod linux {
-  use deno_runtime::deno_node::ops::process::cgroup::CgroupVersion;
-  use deno_runtime::deno_node::ops::process::cgroup::parse_self_cgroup;
+  use deno_runtime::deno_os::cgroup::CgroupVersion;
+  use deno_runtime::deno_os::cgroup::parse_self_cgroup;
 
   /// Get memory limit with cgroup (either v1 or v2) taken into account.
   pub(super) fn get_memory_limit<TSys: crate::sys::DenoLibSys>(
@@ -268,6 +281,7 @@ pub struct LibMainWorkerOptions {
   pub log_level: WorkerLogLevel,
   pub enable_raw_imports: bool,
   pub enable_testing_features: bool,
+  pub node_compat: bool,
   pub has_node_modules_dir: bool,
   pub inspect_brk: bool,
   pub inspect_wait: bool,
@@ -320,9 +334,12 @@ struct LibWorkerFactorySharedState<TSys: DenoLibSys> {
   maybe_cpu_prof_config: Option<CpuProfilerConfig>,
   main_inspector_session_tx: MainInspectorSessionChannel,
   module_loader_factory: Box<dyn ModuleLoaderFactory>,
-  node_resolver:
-    Arc<NodeResolver<DenoInNpmPackageChecker, NpmResolver<TSys>, TSys>>,
+  node_resolver: Arc<LibNodeResolver<TSys>>,
   npm_process_state_provider: NpmProcessStateProviderRc,
+  #[cfg_attr(
+    not(feature = "node"),
+    allow(dead_code, reason = "only used by the node extension")
+  )]
   pkg_json_resolver: Arc<node_resolver::PackageJsonResolver<TSys>>,
   root_cert_store_provider: Arc<dyn RootCertStoreProvider>,
   shared_array_buffer_store: SharedArrayBufferStore,
@@ -346,6 +363,7 @@ impl<TSys: DenoLibSys> LibWorkerFactorySharedState<TSys> {
     unstable_features
   }
 
+  #[cfg(feature = "node")]
   fn create_node_init_services(
     &self,
     node_require_loader: NodeRequireLoaderRc,
@@ -366,7 +384,9 @@ impl<TSys: DenoLibSys> LibWorkerFactorySharedState<TSys> {
     Arc::new(move |args| {
       let CreateModuleLoaderResult {
         module_loader,
+        #[cfg(feature = "node")]
         node_require_loader,
+        #[cfg(feature = "node")]
         hook_registry,
       } = shared.module_loader_factory.create_for_worker(
         args.parent_permissions.clone(),
@@ -396,14 +416,22 @@ impl<TSys: DenoLibSys> LibWorkerFactorySharedState<TSys> {
       let unstable_features =
         shared.resolve_unstable_features(feature_checker.as_ref());
 
-      let services = WebWorkerServiceOptions {
+      let services: WebWorkerServiceOptions<
+        DenoInNpmPackageChecker,
+        NpmResolver<TSys>,
+        TSys,
+      > = WebWorkerServiceOptions {
         deno_rt_native_addon_loader: shared.deno_rt_native_addon_loader.clone(),
         root_cert_store_provider: Some(shared.root_cert_store_provider.clone()),
         module_loader,
         fs: shared.fs.clone(),
-        node_services: Some(
-          shared.create_node_init_services(node_require_loader),
-        ),
+        #[cfg(feature = "node")]
+        node_services: shared
+          .options
+          .node_compat
+          .then(|| shared.create_node_init_services(node_require_loader)),
+        #[cfg(not(feature = "node"))]
+        node_services: None,
         blob_store: shared.blob_store.clone(),
         broadcast_channel: shared.broadcast_channel.clone(),
         shared_array_buffer_store: Some(
@@ -447,24 +475,30 @@ impl<TSys: DenoLibSys> LibWorkerFactorySharedState<TSys> {
             params.set_code_range_size_in_bytes(code_range * 1024 * 1024);
         }
 
-        let mb = 1024 * 1024;
-        // Read back resolved values (including V8 defaults for
-        // unspecified fields), matching Node.js behavior.
-        // Note: integer division truncates sub-MB fractions, which is fine
-        // since V8 and Node.js both work in whole-MB granularity here.
-        let resolved = deno_node::ops::worker_threads::ResolvedResourceLimits {
-          max_young_generation_size_mb: params
-            .max_young_generation_size_in_bytes()
-            / mb,
-          max_old_generation_size_mb: params.max_old_generation_size_in_bytes()
-            / mb,
-          code_range_size_mb: params.code_range_size_in_bytes() / mb,
-          stack_size_mb: limits
-            .stack_size_mb
-            .unwrap_or(deno_node::ops::worker_threads::DEFAULT_STACK_SIZE_MB),
+        #[cfg(feature = "node")]
+        let resolved = {
+          let mb = 1024 * 1024;
+          // Read back resolved values (including V8 defaults for
+          // unspecified fields), matching Node.js behavior.
+          // Note: integer division truncates sub-MB fractions, which is fine
+          // since V8 and Node.js both work in whole-MB granularity here.
+          Some(deno_node::ops::worker_threads::ResolvedResourceLimits {
+            max_young_generation_size_mb: params
+              .max_young_generation_size_in_bytes()
+              / mb,
+            max_old_generation_size_mb: params
+              .max_old_generation_size_in_bytes()
+              / mb,
+            code_range_size_mb: params.code_range_size_in_bytes() / mb,
+            stack_size_mb: limits
+              .stack_size_mb
+              .unwrap_or(deno_node::ops::worker_threads::DEFAULT_STACK_SIZE_MB),
+          })
         };
+        #[cfg(not(feature = "node"))]
+        let resolved = None::<std::convert::Infallible>;
 
-        (Some(params), Some(resolved))
+        (Some(params), resolved)
       } else {
         (create_isolate_create_params(&shared.sys), None)
       };
@@ -489,6 +523,7 @@ impl<TSys: DenoLibSys> LibWorkerFactorySharedState<TSys> {
           inspect: shared.options.is_inspecting,
           is_standalone: shared.options.is_standalone,
           auto_serve: shared.options.auto_serve,
+          node_compat: shared.options.node_compat,
           has_node_modules_dir: shared.options.has_node_modules_dir,
           argv0: shared.options.argv0.clone(),
           node_debug: shared.options.node_debug.clone(),
@@ -553,6 +588,7 @@ impl<TSys: DenoLibSys> LibWorkerFactorySharedState<TSys> {
       // Wire the module hook registry into OpState after bootstrap so
       // `module.registerHooks()` in worker scripts shares state with the
       // worker's module loader (same pattern as the main worker).
+      #[cfg(feature = "node")]
       if let Some(registry) = hook_registry {
         worker.js_runtime.op_state().borrow_mut().put(registry);
       }
@@ -592,9 +628,7 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
     maybe_coverage_dir: Option<PathBuf>,
     maybe_cpu_prof_config: Option<CpuProfilerConfig>,
     module_loader_factory: Box<dyn ModuleLoaderFactory>,
-    node_resolver: Arc<
-      NodeResolver<DenoInNpmPackageChecker, NpmResolver<TSys>, TSys>,
-    >,
+    node_resolver: Arc<LibNodeResolver<TSys>>,
     npm_process_state_provider: NpmProcessStateProviderRc,
     pkg_json_resolver: Arc<node_resolver::PackageJsonResolver<TSys>>,
     root_cert_store_provider: Arc<dyn RootCertStoreProvider>,
@@ -665,7 +699,9 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
     let shared = &self.shared;
     let CreateModuleLoaderResult {
       module_loader,
+      #[cfg(feature = "node")]
       node_require_loader,
+      #[cfg(feature = "node")]
       hook_registry,
     } = shared
       .module_loader_factory
@@ -696,14 +732,22 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
       )
     });
 
-    let services = WorkerServiceOptions {
+    let services: WorkerServiceOptions<
+      DenoInNpmPackageChecker,
+      NpmResolver<TSys>,
+      TSys,
+    > = WorkerServiceOptions {
       deno_rt_native_addon_loader: shared.deno_rt_native_addon_loader.clone(),
       root_cert_store_provider: Some(shared.root_cert_store_provider.clone()),
       module_loader,
       fs: shared.fs.clone(),
-      node_services: Some(
-        shared.create_node_init_services(node_require_loader),
-      ),
+      #[cfg(feature = "node")]
+      node_services: shared
+        .options
+        .node_compat
+        .then(|| shared.create_node_init_services(node_require_loader)),
+      #[cfg(not(feature = "node"))]
+      node_services: None,
       npm_process_state_provider: Some(
         shared.npm_process_state_provider.clone(),
       ),
@@ -739,6 +783,7 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
         inspect: shared.options.is_inspecting,
         is_standalone: shared.options.is_standalone,
         auto_serve: shared.options.auto_serve,
+        node_compat: shared.options.node_compat,
         has_node_modules_dir: shared.options.has_node_modules_dir,
         argv0: shared.options.argv0.clone(),
         node_debug: shared.options.node_debug.clone(),
@@ -787,6 +832,7 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
     worker.setup_memory_trim_handler();
 
     // Wire module hook registry into OpState so JS ops share it with the loader
+    #[cfg(feature = "node")]
     if let Some(registry) = hook_registry {
       worker.js_runtime.op_state().borrow_mut().put(registry);
     }

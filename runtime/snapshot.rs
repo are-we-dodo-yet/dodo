@@ -8,8 +8,11 @@ use deno_core::Extension;
 use deno_core::ExtensionFileSource;
 use deno_core::ExtensionFileSourceCode;
 use deno_core::snapshot::*;
+#[cfg(feature = "node")]
 use deno_core::v8;
+#[cfg(feature = "node")]
 use deno_resolver::npm::DenoInNpmPackageChecker;
+#[cfg(feature = "node")]
 use deno_resolver::npm::NpmResolver;
 
 use crate::ops;
@@ -75,12 +78,18 @@ pub fn create_runtime_snapshot(
     deno_cron::deno_cron::init(Box::new(
       deno_cron::local::LocalCronHandler::new(),
     )),
-    deno_napi::deno_napi::lazy_init(),
+  ];
+  #[cfg(feature = "node")]
+  extensions.push(deno_napi::deno_napi::lazy_init());
+  extensions.extend([
     deno_http::deno_http::lazy_init(),
     deno_io::deno_io::lazy_init(),
     deno_fs::deno_fs::lazy_init(),
     deno_os::deno_os::lazy_init(),
     deno_process::deno_process::lazy_init(),
+  ]);
+  #[cfg(feature = "node")]
+  extensions.extend([
     deno_node_crypto::deno_node_crypto::lazy_init(),
     deno_node_sqlite::deno_node_sqlite::lazy_init(),
     deno_node::deno_node::lazy_init::<
@@ -88,6 +97,8 @@ pub fn create_runtime_snapshot(
       NpmResolver<sys_traits::impls::RealSys>,
       sys_traits::impls::RealSys,
     >(),
+  ]);
+  extensions.extend([
     ops::runtime::deno_runtime::lazy_init(),
     ops::worker_host::deno_worker_host::lazy_init(),
     ops::fs_events::deno_fs_events::lazy_init(),
@@ -99,7 +110,7 @@ pub fn create_runtime_snapshot(
     ops::bootstrap::deno_bootstrap::init(Some(snapshot_options), false),
     runtime::lazy_init(),
     ops::web_worker::deno_web_worker::lazy_init(),
-  ];
+  ]);
   extensions.extend(custom_extensions);
 
   let lazy_extension_files = collect_lazy_extension_files(&extensions);
@@ -118,6 +129,9 @@ pub fn create_runtime_snapshot(
           crate::transpile::maybe_transpile_source(specifier, source)
         }
       })),
+      #[cfg(not(feature = "node"))]
+      with_runtime_cb: None,
+      #[cfg(feature = "node")]
       with_runtime_cb: Some(Box::new(|rt| {
         let isolate = rt.v8_isolate();
         v8::scope!(scope, isolate);

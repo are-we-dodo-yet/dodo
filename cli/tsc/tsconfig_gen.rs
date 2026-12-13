@@ -581,7 +581,7 @@ fn write_deno_types(
   let filtered = if has_node_types {
     strip_top_level_type_decls(&filtered, NODE_OWNED_GLOBAL_TYPES)
   } else {
-    filtered
+    format!("{filtered}\n\n{}", crate::tsc::NO_NODE_GLOBALS_DTS)
   };
 
   // Deno's lib bundles the `Temporal` proposal types, which tsc now ships in

@@ -24,8 +24,8 @@ path = "integration_tests_runner.rs"
 harness = false
 
 [features]
-default = ["v8"]
-# The dependency named `v8` is the v8x crate, retained under the existing
+default = ["v8", "node"]
+node = ["deno_runtime/node", "deno_lib/node", "deno_snapshots/node"]
 # crate name so the engine integration does not require source-level churn.
 v8 = ["__runtime_defaults", "deno_core/v8", "v8/v8"]
 quickjs = ["__runtime_defaults", "deno_core/quickjs", "v8/quickjs"]

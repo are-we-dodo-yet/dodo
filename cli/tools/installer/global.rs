@@ -963,6 +963,22 @@ fn resolve_shim_data(
     executable_args.push("--no-npm".to_string());
   }
 
+  if flags.no_default_exts {
+    executable_args.push("--no-default-exts".to_string());
+  }
+
+  if !flags.exts.is_empty() {
+    executable_args.push(format!(
+      "--exts={}",
+      flags
+        .exts
+        .iter()
+        .map(|ext| ext.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+    ));
+  }
+
   if flags.cached_only {
     executable_args.push("--cached-only".to_string());
   }

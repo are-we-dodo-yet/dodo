@@ -470,11 +470,22 @@ enum KillSignal {
   Number(i32),
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ChildIpcSerialization {
   Json,
   Advanced,
+}
+
+impl std::str::FromStr for ChildIpcSerialization {
+  type Err = anyhow::Error;
+  fn from_str(s: &str) -> Result<Self, Self::Err> {
+    match s {
+      "json" => Ok(ChildIpcSerialization::Json),
+      "advanced" => Ok(ChildIpcSerialization::Advanced),
+      _ => Err(anyhow::anyhow!("Invalid serialization type: {s}")),
+    }
+  }
 }
 
 impl std::fmt::Display for ChildIpcSerialization {

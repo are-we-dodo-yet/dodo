@@ -13,6 +13,9 @@ description = "Shared code between the Deno CLI and denort"
 [lib]
 path = "lib.rs"
 
+[features]
+node = ["deno_runtime/node", "dep:deno_node"]
+
 [dependencies]
 arc-swap.workspace = true
 aws-lc-rs.workspace = true
@@ -23,7 +26,7 @@ deno_bundle_runtime.workspace = true
 deno_error.workspace = true
 deno_fs = { workspace = true, features = ["sync_fs"] }
 deno_media_type.workspace = true
-deno_node = { workspace = true, features = ["sync_fs"] }
+deno_node = { workspace = true, features = ["sync_fs"], optional = true }
 deno_npm.workspace = true
 deno_npm_installer.workspace = true
 deno_path_util.workspace = true

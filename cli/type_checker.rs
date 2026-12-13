@@ -215,6 +215,7 @@ impl TypeChecker {
         hash_data,
         maybe_npm: Some(self.create_request_npm_state()),
         maybe_tsbuildinfo: None,
+        node_compat: self.cli_options.node_compat(),
         root_names,
         // Declaration emit requires full type-checking regardless of
         // the user's type_check_mode setting.
@@ -332,6 +333,7 @@ impl TypeChecker {
         npm_check_state_hash,
         group.compiler_options.as_ref(),
         type_check_mode,
+        self.cli_options.node_compat(),
       );
       for import in group.imports.iter() {
         walker.add_config_import(import, &group.referrer);
@@ -402,6 +404,7 @@ impl TypeChecker {
         _package_json_resolver: &self.package_json_resolver,
         compiler_options_resolver: &self.compiler_options_resolver,
         log_level: self.cli_options.log_level(),
+        node_compat: self.cli_options.node_compat(),
         npm_check_state_hash: check_state_hash(&self.npm_resolver),
         type_check_cache: TypeCheckCache::new(
           self.caches.type_checking_cache_db(),
@@ -557,6 +560,7 @@ struct DiagnosticsByFolderRealIterator<'a> {
   groups: Vec<CheckGroup<'a>>,
   current_group_index: usize,
   log_level: Option<log::Level>,
+  node_compat: bool,
   npm_check_state_hash: Option<u64>,
   seen_diagnotics: FxHashSet<String>,
   options: CheckOptions,
@@ -667,6 +671,7 @@ impl DiagnosticsByFolderRealIterator<'_> {
       self.npm_check_state_hash,
       check_group.compiler_options,
       self.options.type_check_mode,
+      self.node_compat,
     );
     for import in check_group.imports.iter() {
       graph_walker.add_config_import(import, &check_group.referrer);
@@ -757,6 +762,7 @@ impl DiagnosticsByFolderRealIterator<'_> {
           npm_resolver: self.npm_resolver.clone(),
         }),
         maybe_tsbuildinfo,
+        node_compat: self.node_compat,
         root_names,
         check_mode: self.options.type_check_mode,
         initial_cwd: self.initial_cwd.clone(),
@@ -987,6 +993,7 @@ impl<'a> GraphWalker<'a> {
     npm_cache_state_hash: Option<u64>,
     compiler_options: &CompilerOptions,
     type_check_mode: TypeCheckMode,
+    node_compat: bool,
   ) -> Self {
     let maybe_hasher = npm_cache_state_hash.map(|npm_cache_state_hash| {
       let mut hasher = FastInsecureHasher::new_deno_versioned();
@@ -997,6 +1004,7 @@ impl<'a> GraphWalker<'a> {
         TypeCheckMode::None => 2,
       });
       hasher.write_hashable(graph.has_node_specifier);
+      hasher.write_hashable(node_compat);
       hasher.write_hashable(compiler_options);
       hasher
     });

@@ -6,9 +6,7 @@ const { internals, primordials } = __bootstrap;
 const { Symbol } = primordials;
 
 const kHandle = Symbol("kHandle");
-const kKeyObject = Symbol("kKeyObject");
-
-internals.kKeyObject = kKeyObject;
+const { kKeyObject } = internals;
 
 return { kHandle, kKeyObject };
 })();

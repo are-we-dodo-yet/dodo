@@ -42,6 +42,7 @@ pub fn maybe_transpile_and_minify_source(
 /// single source of truth in `deno_node::NODE_VERSION` instead of duplicating
 /// the literal. Substitute it here, at snapshot build time, so the value is
 /// baked into the snapshot and no runtime work is needed.
+#[cfg(feature = "node")]
 fn maybe_substitute_node_version(
   name: &str,
   source: ModuleCodeString,
@@ -66,6 +67,7 @@ fn maybe_transpile_source_inner(
   minify: bool,
 ) -> Result<(ModuleCodeString, Option<SourceMapData>), JsErrorBox> {
   let name_string = name.to_string();
+  #[cfg(feature = "node")]
   let source = maybe_substitute_node_version(&name_string, source);
   // Always transpile `node:` built-in modules, since they might be TypeScript.
   let media_type = if name.starts_with("node:") {

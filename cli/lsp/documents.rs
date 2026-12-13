@@ -34,7 +34,6 @@ use deno_error::JsErrorBox;
 use deno_graph::TypesDependency;
 use deno_path_util::url_to_file_path;
 use deno_resolver::deno_json::CompilerOptionsKey;
-use deno_runtime::deno_node;
 use deno_semver::jsr::JsrPackageReqReference;
 use deno_semver::npm::NpmPackageReqReference;
 use indexmap::IndexMap;
@@ -1934,7 +1933,7 @@ impl DocumentModules {
     compiler_options_key: Option<&CompilerOptionsKey>,
   ) -> Option<(Url, MediaType, Option<Arc<Uri>>)> {
     if let Some(module_name) = specifier.as_str().strip_prefix("node:")
-      && deno_node::is_builtin_node_module(module_name)
+      && node_resolver::is_builtin_node_module(module_name)
     {
       // Don't resolve node: specifiers because during type checking we resolve
       // to the ambient modules in the @types/node package.

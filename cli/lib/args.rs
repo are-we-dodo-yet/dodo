@@ -14,7 +14,7 @@ use deno_npm_installer::process_state::NpmProcessStateFromEnvVarSys;
 use deno_npm_installer::process_state::NpmProcessStateKind;
 use deno_runtime::UNSTABLE_ENV_VAR_NAMES;
 use deno_runtime::colors;
-use deno_runtime::deno_node::ops::ipc::ChildIpcSerialization;
+use deno_runtime::deno_process::ChildIpcSerialization;
 use deno_runtime::deno_tls::rustls;
 use deno_runtime::deno_tls::rustls::RootCertStore;
 use deno_runtime::deno_tls::rustls_pemfile;

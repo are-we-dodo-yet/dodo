@@ -22,7 +22,6 @@ use deno_permissions::OpenAccessKind;
 use deno_permissions::PermissionsContainer;
 use node_resolver::DenoIsBuiltInNodeModuleChecker;
 use node_resolver::InNpmPackageChecker;
-use node_resolver::IsBuiltInNodeModuleChecker;
 use node_resolver::NpmPackageFolderResolver;
 use node_resolver::PackageJsonResolverRc;
 use node_resolver::errors::PackageJsonLoadError;
@@ -35,26 +34,15 @@ use deno_dotenv::parse_env_content_hook;
 pub use deno_package_json::PackageJson;
 use deno_permissions::PermissionCheckError;
 pub use node_resolver::DENO_SUPPORTED_BUILTIN_NODE_MODULES as SUPPORTED_BUILTIN_NODE_MODULES;
+pub use node_resolver::NODE_VERSION;
 pub use node_resolver::PathClean;
+pub use node_resolver::is_builtin_node_module;
 pub use ops::ipc::ChildPipeFd;
 use ops::vm;
 pub use ops::vm::ContextInitMode;
 pub use ops::vm::VM_CONTEXT_INDEX;
 pub use ops::vm::create_v8_context;
 pub use ops::vm::init_global_template;
-
-/// The Node.js version that Deno emulates. This is the single source of truth
-/// for the value reported through `process.version` / `process.versions.node`:
-/// the `__NODE_VERSION__` token in `_process/process.ts` is substituted with it
-/// at snapshot build time (see `maybe_transpile_source` in
-/// `runtime/transpile.rs`). Rust consumers can read it directly.
-///
-/// When bumping the emulated Node version, change it here only.
-pub const NODE_VERSION: &str = "26.5.1";
-
-pub fn is_builtin_node_module(module_name: &str) -> bool {
-  DenoIsBuiltInNodeModuleChecker.is_builtin_node_module(module_name)
-}
 
 #[allow(clippy::disallowed_types, reason = "definition")]
 pub type NodeRequireLoaderRc = std::rc::Rc<dyn NodeRequireLoader>;
@@ -472,8 +460,10 @@ deno_core::extension!(deno_node,
   // `deno run` programs never pay for it in the snapshot. An explicit entry
   // here that no eager module imports would land in the module map
   // unevaluated and fail snapshot validation with `NonEvaluatedModules`.
+  esm_entry_point = "ext:deno_node/00_runtime_hooks.js",
   esm = [
     dir "polyfills",
+    "00_runtime_hooks.js",
   ],
   // Keep the rest of the node-polyfill closures (process / module / net /
   // tty / 01_require) out of the eager evaluation graph: their foundational
@@ -917,14 +907,7 @@ deno_core::extension!(deno_node,
   },
 );
 
-#[sys_traits::auto_impl]
-pub trait ExtNodeSys:
-  node_resolver::NodeResolverSys
-  + sys_traits::EnvCurrentDir
-  + sys_traits::EnvVar
-  + Clone
-{
-}
+pub use node_resolver::ExtNodeSys;
 
 pub type NodeResolver<TInNpmPackageChecker, TNpmPackageFolderResolver, TSys> =
   node_resolver::NodeResolver<

@@ -699,6 +699,11 @@ pub enum TranslateCjsToEsmError {
   #[class("InvalidData")]
   #[error("CommonJS module path {0:?} is not valid UTF-8")]
   InvalidUtf8Path(std::ffi::OsString),
+  #[class(generic)]
+  #[error(
+    "Cannot load CommonJS module '{0}' because the node extension is disabled. Enable it with --exts=node"
+  )]
+  NodeCompatDisabled(Url),
 }
 
 #[derive(Debug, thiserror::Error, deno_error::JsError)]
@@ -756,6 +761,7 @@ pub enum NodeCodeTranslatorMode {
   Disabled,
   #[default]
   ModuleLoader,
+  NodeCompatDisabled,
 }
 
 impl<
@@ -821,6 +827,16 @@ impl<
 
       match analysis {
         ResolvedCjsAnalysis::Esm(source) => return Ok(source),
+        ResolvedCjsAnalysis::Cjs(_)
+          if matches!(
+            self.mode,
+            NodeCodeTranslatorMode::NodeCompatDisabled
+          ) =>
+        {
+          return Err(TranslateCjsToEsmError::NodeCompatDisabled(
+            entry_specifier.clone(),
+          ));
+        }
         ResolvedCjsAnalysis::Cjs(all_exports) => all_exports,
       }
     };

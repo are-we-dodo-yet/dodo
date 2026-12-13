@@ -1,0 +1,2 @@
+error: Cannot load CommonJS module '[WILDCARD]/node_modules/@denotest/cjs-pkg/index.js' because the node extension is disabled. Enable it with --exts=node
+    at [WILDCARD]npm_cjs.js:1:21

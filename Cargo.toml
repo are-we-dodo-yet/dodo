@@ -614,11 +614,7 @@ opt-level = 3
 
 [profile.release.package.async-compression]
 opt-level = 3
-[profile.release.package.base64-simd]
-opt-level = 3
 [profile.release.package.brotli]
-opt-level = 3
-[profile.release.package.brotli-decompressor]
 opt-level = 3
 [profile.release.package.bytes]
 opt-level = 3
@@ -660,17 +656,7 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.flate2]
 opt-level = 3
-[profile.release.package.futures-util]
-opt-level = 3
-[profile.release.package.futures-io]
-opt-level = 3
 [profile.release.package.futures-channel]
-opt-level = 3
-[profile.release.package.futures-sink]
-opt-level = 3
-[profile.release.package.futures-task]
-opt-level = 3
-[profile.release.package.futures-core]
 opt-level = 3
 [profile.release.package.hyper]
 opt-level = 3
@@ -686,8 +672,6 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.libsui]
 opt-level = 3
-[profile.release.package.test_napi]
-opt-level = 3
 [profile.release.package.tokio]
 opt-level = 3
 [profile.release.package.url]
@@ -696,17 +680,11 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.zstd]
 opt-level = 3
-[profile.release.package.zstd-sys]
-opt-level = 3
 [profile.release.package.http]
 opt-level = 3
 [profile.release.package.http-body]
 opt-level = 3
 [profile.release.package.httparse]
-opt-level = 3
-[profile.release.package.mio]
-opt-level = 3
-[profile.release.package.fnv]
 opt-level = 3
 [profile.release.package.hyper-util]
 opt-level = 3

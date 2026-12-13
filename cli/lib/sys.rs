@@ -1,6 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
-use deno_node::ExtNodeSys;
+use node_resolver::ExtNodeSys;
 use sys_traits::EnvVar;
 use sys_traits::FsCanonicalize;
 use sys_traits::FsCreateDirAll;

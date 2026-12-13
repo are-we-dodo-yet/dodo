@@ -8,16 +8,34 @@ pub trait IsBuiltInNodeModuleChecker: std::fmt::Debug {
 /// An implementation of IsBuiltInNodeModuleChecker that uses
 /// the list of built-in node_modules that are supported by Deno
 /// in the `deno_node` crate (ext/node).
-#[derive(Debug)]
-pub struct DenoIsBuiltInNodeModuleChecker;
+#[derive(Debug, Clone, Copy)]
+pub struct DenoIsBuiltInNodeModuleChecker {
+  node_compat: bool,
+}
+
+impl DenoIsBuiltInNodeModuleChecker {
+  pub fn new(node_compat: bool) -> Self {
+    Self { node_compat }
+  }
+}
+
+impl Default for DenoIsBuiltInNodeModuleChecker {
+  fn default() -> Self {
+    Self::new(true)
+  }
+}
 
 impl IsBuiltInNodeModuleChecker for DenoIsBuiltInNodeModuleChecker {
   #[inline(always)]
   fn is_builtin_node_module(&self, module_name: &str) -> bool {
-    DENO_SUPPORTED_BUILTIN_NODE_MODULES
-      .binary_search(&module_name)
-      .is_ok()
+    self.node_compat && is_builtin_node_module(module_name)
   }
+}
+
+pub fn is_builtin_node_module(module_name: &str) -> bool {
+  DENO_SUPPORTED_BUILTIN_NODE_MODULES
+    .binary_search(&module_name)
+    .is_ok()
 }
 
 /// Collection of built-in node_modules supported by Deno.

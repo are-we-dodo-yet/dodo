@@ -236,6 +236,7 @@ pub struct DenoResolverOptions<
   /// setup the node_modules directories automatically, but instead uses
   /// what already exists on the file system.
   pub is_byonm: bool,
+  pub node_compat: bool,
   pub maybe_vendor_dir: Option<&'a PathBuf>,
 }
 
@@ -283,6 +284,7 @@ pub struct RawDenoResolver<
   >,
   workspace_resolver: WorkspaceResolverRc<TSys>,
   is_byonm: bool,
+  node_compat: bool,
   maybe_vendor_specifier: Option<Url>,
 }
 
@@ -312,6 +314,7 @@ impl<
       node_and_npm_resolver: options.node_and_req_resolver,
       workspace_resolver: options.workspace_resolver,
       is_byonm: options.is_byonm,
+      node_compat: options.node_compat,
       maybe_vendor_specifier: options
         .maybe_vendor_dir
         .and_then(|v| deno_path_util::url_from_directory_path(v).ok()),
@@ -513,6 +516,21 @@ impl<
       && specifier.as_str().starts_with(vendor_specifier.as_str())
     {
       return Err(DenoResolveErrorKind::InvalidVendorFolderImport.into_box());
+    }
+
+    if !self.node_compat
+      && let Ok(specifier) = &result
+      && specifier.scheme() == "node"
+    {
+      return Err(
+        NodeResolveErrorKind::UnknownBuiltInNodeModule(
+          UnknownBuiltInNodeModuleError {
+            module_name: specifier.path().to_string(),
+          },
+        )
+        .into_box()
+        .into(),
+      );
     }
 
     let Some(NodeAndNpmResolvers {

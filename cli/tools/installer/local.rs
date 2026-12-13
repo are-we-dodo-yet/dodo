@@ -470,6 +470,7 @@ pub async fn sync_types_command(
     resolved_compiler_options.as_ref(),
     manage_root_tsconfig,
     type_check_remote,
+    cli_options.node_compat(),
   )
   .await?;
 

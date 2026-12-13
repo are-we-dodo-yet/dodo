@@ -1206,6 +1206,7 @@ impl<'a> ResolverFactory<'a> {
           },
           workspace_resolver: self.workspace_resolver().clone(),
           is_byonm: self.config_data.map(|d| d.byonm).unwrap_or(false),
+          node_compat: true,
           maybe_vendor_dir: self
             .config_data
             .and_then(|d| d.vendor_dir.as_ref()),
@@ -1352,7 +1353,7 @@ impl<'a> ResolverFactory<'a> {
         let npm_resolver = self.services.npm_resolver.as_ref()?;
         Some(Arc::new(CliNodeResolver::new(
           self.in_npm_pkg_checker().clone(),
-          DenoIsBuiltInNodeModuleChecker,
+          DenoIsBuiltInNodeModuleChecker::default(),
           npm_resolver.clone(),
           self.pkg_json_resolver.clone(),
           self.node_resolution_sys.clone(),

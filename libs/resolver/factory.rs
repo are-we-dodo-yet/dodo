@@ -716,6 +716,7 @@ pub struct ResolverFactoryOptions {
   pub is_cjs_resolution_mode: IsCjsResolutionMode,
   /// Prevents installing packages newer than the specified date.
   pub newest_dependency_date: Option<NewestDependencyDate>,
+  pub no_node_compat: bool,
   pub node_analysis_cache: Option<NodeAnalysisCacheRc>,
   pub node_code_translator_mode: node_resolver::analyze::NodeCodeTranslatorMode,
   pub node_resolver_options: NodeResolverOptions,
@@ -842,6 +843,7 @@ impl<TSys: WorkspaceFactorySys> ResolverFactory<TSys> {
               })
             },
             is_byonm: self.use_byonm()?,
+            node_compat: !self.options.no_node_compat,
             maybe_vendor_dir: self
               .workspace_factory
               .workspace_directory()?
@@ -1064,7 +1066,7 @@ impl<TSys: WorkspaceFactorySys> ResolverFactory<TSys> {
     self.node_resolver.get_or_try_init(|| {
       Ok(new_rc(NodeResolver::new(
         self.in_npm_package_checker()?.clone(),
-        DenoIsBuiltInNodeModuleChecker,
+        DenoIsBuiltInNodeModuleChecker::new(!self.options.no_node_compat),
         self.npm_resolver()?.clone(),
         self.pkg_json_resolver().clone(),
         self.sys.clone(),

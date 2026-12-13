@@ -5,7 +5,7 @@ use std::thread;
 
 use deno_core::ModuleSpecifier;
 use deno_core::v8;
-use deno_node::ops::ipc::ChildIpcSerialization;
+use deno_process::ChildIpcSerialization;
 use deno_telemetry::OtelConfig;
 use deno_terminal::colors;
 use serde::Serialize;
@@ -106,6 +106,7 @@ pub struct BootstrapOptions {
   pub inspect: bool,
   /// If this is a `deno compile`-ed executable.
   pub is_standalone: bool,
+  pub node_compat: bool,
   pub has_node_modules_dir: bool,
   pub argv0: Option<String>,
   pub node_debug: Option<String>,
@@ -149,6 +150,7 @@ impl Default for BootstrapOptions {
       args: Default::default(),
       is_standalone: false,
       auto_serve: false,
+      node_compat: true,
       has_node_modules_dir: false,
       argv0: None,
       node_debug: None,
@@ -217,6 +219,8 @@ struct BootstrapV8<'a>(
   Option<&'a str>,
   // disable offscreen canvas
   bool,
+  // node compat
+  bool,
 );
 
 impl BootstrapOptions {
@@ -253,6 +257,7 @@ impl BootstrapOptions {
       self.node_cluster_unique_id.as_deref(),
       self.node_cluster_sched_policy.as_deref(),
       self.disable_offscreen_canvas,
+      self.node_compat,
     );
 
     bootstrap.serialize(ser).unwrap()

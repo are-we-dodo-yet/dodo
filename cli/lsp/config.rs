@@ -54,12 +54,12 @@ use deno_resolver::factory::ResolverFactoryOptions;
 use deno_resolver::factory::WorkspaceFactory;
 use deno_resolver::factory::WorkspaceFactoryOptions;
 use deno_resolver::workspace::SpecifiedImportMap;
-use deno_runtime::deno_node::PackageJson;
 use indexmap::IndexSet;
 use node_resolver::NodeResolverOptions;
 use tower_lsp_server::ls_types as lsp;
 use tower_lsp_server::ls_types::ClientCapabilities;
 use tower_lsp_server::ls_types::Uri;
+use node_resolver::PackageJson;
 
 use super::logging::lsp_log;
 use super::lsp_custom;
@@ -1324,6 +1324,7 @@ impl WorkspaceConfigData {
         is_cjs_resolution_mode: Default::default(),
         on_mapped_resolution_diagnostic: None,
         newest_dependency_date: None,
+        no_node_compat: false,
         npm_system_info: Default::default(),
         node_code_translator_mode: Default::default(),
         node_resolver_options: NodeResolverOptions::default(),

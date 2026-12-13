@@ -1343,6 +1343,7 @@ impl CliFactory {
       skip_op_registration: cli_options.sub_command().is_run(),
       log_level: cli_options.log_level().unwrap_or(log::Level::Info).into(),
       enable_testing_features: cli_options.enable_testing_features(),
+      node_compat: cli_options.node_compat(),
       has_node_modules_dir: workspace_factory
         .node_modules_dir_path()?
         .is_some(),
@@ -1465,6 +1466,7 @@ impl CliFactory {
             IsCjsResolutionMode::Disabled
           },
           newest_dependency_date: self.flags.minimum_dependency_age,
+          no_node_compat: !options.node_compat(),
           node_analysis_cache: Some(node_analysis_cache),
           node_resolver_options: NodeResolverOptions {
             conditions: NodeConditionOptions {
@@ -1503,6 +1505,8 @@ impl CliFactory {
             .force_bundle_mode
           {
             node_resolver::analyze::NodeCodeTranslatorMode::Disabled
+          } else if !options.node_compat() {
+            node_resolver::analyze::NodeCodeTranslatorMode::NodeCompatDisabled
           } else {
             node_resolver::analyze::NodeCodeTranslatorMode::ModuleLoader
           },

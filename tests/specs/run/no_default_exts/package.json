@@ -1,0 +1,7 @@
+{
+  "type": "module",
+  "dependencies": {
+    "@denotest/esm-pkg": "1.0.0",
+    "@denotest/cjs-pkg": "1.0.0"
+  }
+}

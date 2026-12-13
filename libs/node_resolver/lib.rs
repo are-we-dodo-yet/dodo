@@ -12,9 +12,19 @@ mod package_json;
 mod path;
 mod resolution;
 
+/// The Node.js version that Deno emulates. This is the single source of truth
+/// for the value reported through `process.version` / `process.versions.node`:
+/// the `__NODE_VERSION__` token in `_process/process.ts` is substituted with it
+/// at snapshot build time (see `maybe_transpile_source` in
+/// `runtime/transpile.rs`). Rust consumers can read it directly.
+///
+/// When bumping the emulated Node version, change it here only.
+pub const NODE_VERSION: &str = "26.5.1";
+
 pub use builtin_modules::DENO_SUPPORTED_BUILTIN_NODE_MODULES;
 pub use builtin_modules::DenoIsBuiltInNodeModuleChecker;
 pub use builtin_modules::IsBuiltInNodeModuleChecker;
+pub use builtin_modules::is_builtin_node_module;
 pub use cache::NodeResolutionCache;
 pub use cache::NodeResolutionCacheRc;
 pub use deno_package_json::PackageJson;
@@ -28,6 +38,7 @@ pub use path::PathClean;
 pub use path::UrlOrPath;
 pub use path::UrlOrPathRef;
 pub use resolution::BinValue;
+pub use resolution::ExtNodeSys;
 pub use resolution::IMPORT_CONDITIONS;
 pub use resolution::NodeConditionOptions;
 pub use resolution::NodeResolution;

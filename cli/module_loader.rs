@@ -15,9 +15,12 @@ use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
 use deno_ast::MediaType;
+#[cfg(feature = "node")]
 use deno_ast::ModuleKind;
 use deno_cache_dir::file_fetcher::FetchLocalOptions;
+#[cfg(feature = "node")]
 use deno_cache_dir::file_fetcher::MemoryFiles as _;
+#[cfg(feature = "node")]
 use deno_core::FastString;
 use deno_core::ModuleLoadOptions;
 use deno_core::ModuleLoadReferrer;
@@ -66,24 +69,28 @@ use deno_resolver::loader::LoadPreparedModuleError;
 use deno_resolver::loader::LoadedModule;
 use deno_resolver::loader::LoadedModuleOrAsset;
 use deno_resolver::loader::MemoryFiles;
+#[cfg(feature = "node")]
 use deno_resolver::loader::StrippingTypesNodeModulesError;
 use deno_resolver::npm::DenoInNpmPackageChecker;
 use deno_resolver::npm::is_synthetic_module;
 use deno_runtime::code_cache;
+#[cfg(feature = "node")]
 use deno_runtime::deno_node::NodeRequireLoader;
+#[cfg(feature = "node")]
 use deno_runtime::deno_node::create_host_defined_options;
-use deno_runtime::deno_node::ops::require::UnableToGetCwdError;
 use deno_runtime::deno_permissions::CheckSpecifierKind;
 use deno_runtime::deno_permissions::PermissionsContainer;
 use deno_runtime::deno_web::Blob;
 use deno_runtime::tokio_util::create_basic_runtime;
 use deno_semver::npm::NpmPackageReqReference;
+#[cfg(feature = "node")]
 use deno_semver::package::PackageReq;
 use eszip::EszipV2;
 use node_resolver::InNpmPackageChecker;
 use node_resolver::NodeResolutionKind;
 use node_resolver::ResolutionMode;
 use node_resolver::analyze::CjsAnalysisSourceProvider;
+#[cfg(feature = "node")]
 use node_resolver::errors::PackageJsonLoadError;
 use rustc_hash::FxHashSet;
 use sys_traits::FsCanonicalize;
@@ -362,15 +369,27 @@ struct SharedCliModuleLoaderState {
   is_repl: bool,
   cjs_tracker: Arc<CliCjsTracker>,
   code_cache: Option<Arc<CodeCache>>,
+  #[cfg_attr(
+    not(feature = "node"),
+    allow(dead_code, reason = "only used by the node require loader")
+  )]
   emitter: Arc<CliEmitter>,
   file_fetcher: Arc<CliFileFetcher>,
   has_js_execution_started_flag: HasJsExecutionStartedFlagRc,
   in_npm_pkg_checker: DenoInNpmPackageChecker,
   main_module_graph_container: Arc<MainModuleGraphContainer>,
+  #[cfg_attr(
+    not(feature = "node"),
+    allow(dead_code, reason = "only used by the node require loader")
+  )]
   memory_files: Arc<MemoryFiles>,
   module_load_preparer: Arc<ModuleLoadPreparer>,
   npm_registry_permission_checker:
     Arc<NpmRegistryReadPermissionChecker<CliSys>>,
+  #[cfg_attr(
+    not(feature = "node"),
+    allow(dead_code, reason = "only used by the node require loader")
+  )]
   npm_resolver: CliNpmResolver,
   parsed_source_cache: Arc<ParsedSourceCache>,
   module_loader: Arc<CliDenoResolverModuleLoader>,
@@ -491,6 +510,7 @@ impl CliModuleLoaderFactory {
     permissions: PermissionsContainer,
     maybe_main_module_blob: Option<(ModuleSpecifier, Arc<Blob>)>,
   ) -> CreateModuleLoaderResult {
+    #[cfg(feature = "node")]
     let hook_registry =
       deno_runtime::deno_node::ops::module_hooks::LoaderHookRegistry::default();
     let module_loader =
@@ -502,9 +522,11 @@ impl CliModuleLoaderFactory {
         graph_container: graph_container.clone(),
         shared: self.shared.clone(),
         loaded_files: Default::default(),
+        #[cfg(feature = "node")]
         hook_registry: hook_registry.clone(),
         maybe_main_module_blob,
       })));
+    #[cfg(feature = "node")]
     {
       // Capture a weak reference: the module loader stores `hook_registry`,
       // and the registry stores this `default_resolve` callback, so capturing
@@ -535,6 +557,7 @@ impl CliModuleLoaderFactory {
         },
       ));
     }
+    #[cfg(feature = "node")]
     let node_require_loader = Rc::new(CliNodeRequireLoader {
       cjs_tracker: self.shared.cjs_tracker.clone(),
       emitter: self.shared.emitter.clone(),
@@ -550,7 +573,9 @@ impl CliModuleLoaderFactory {
     });
     CreateModuleLoaderResult {
       module_loader,
+      #[cfg(feature = "node")]
       node_require_loader,
+      #[cfg(feature = "node")]
       hook_registry: Some(hook_registry),
     }
   }
@@ -608,6 +633,7 @@ struct CliModuleLoaderInner<TGraphContainer: ModuleGraphContainer> {
   shared: Arc<SharedCliModuleLoaderState>,
   graph_container: TGraphContainer,
   loaded_files: RefCell<FxHashSet<ModuleSpecifier>>,
+  #[cfg(feature = "node")]
   hook_registry: deno_runtime::deno_node::ops::module_hooks::LoaderHookRegistry,
   /// For blob/object-URL module workers, the captured root blob and its
   /// specifier. Captured synchronously at worker construction so that a
@@ -643,6 +669,11 @@ impl CjsAnalysisSourceProvider for PermissionedCjsAnalysisSourceProvider<'_> {
       .map(|source| Cow::Owned(source.into_owned()))
   }
 }
+
+#[derive(Debug, thiserror::Error, deno_error::JsError)]
+#[error("Unable to get CWD")]
+#[class(inherit)]
+pub struct UnableToGetCwdError(#[source] pub std::io::Error);
 
 #[derive(Debug, thiserror::Error, deno_error::JsError)]
 pub enum ResolveReferrerError {
@@ -736,12 +767,23 @@ fn has_prepared_dynamic_import(
 impl<TGraphContainer: ModuleGraphContainer>
   CliModuleLoaderInner<TGraphContainer>
 {
+  #[cfg(feature = "node")]
+  fn hooks_load_active(&self) -> bool {
+    self.hook_registry.load_active.get()
+  }
+
+  #[cfg(not(feature = "node"))]
+  fn hooks_load_active(&self) -> bool {
+    false
+  }
+
   /// Best-effort prepare a specifier through the module graph when ESM
   /// hooks are active. Used both for the initial load preparation and for
   /// redirects introduced by a load hook calling `nextLoad(newUrl)`.
   /// Failures are intentionally swallowed: a user hook may resolve to a
   /// virtual URL the graph builder cannot fetch, in which case the load
   /// is serviced entirely by hooks.
+  #[cfg(feature = "node")]
   async fn prepare_hooked_specifier(
     &self,
     specifier: &ModuleSpecifier,
@@ -891,7 +933,7 @@ impl<TGraphContainer: ModuleGraphContainer>
   ) -> Result<Option<ModuleCodeStringSource>, CliModuleLoaderError> {
     if NpmPackageReqReference::from_specifier(specifier).is_ok()
       || self.shared.in_npm_pkg_checker.in_npm_package(specifier)
-      || self.hook_registry.load_active.get()
+      || self.hooks_load_active()
     {
       return Ok(None);
     }
@@ -1372,6 +1414,7 @@ impl<TGraphContainer: ModuleGraphContainer> ModuleLoader
           .inner_resolve(specifier, referrer.as_str(), kind, false);
       }
     }
+    #[cfg(feature = "node")]
     let resolved = if let Some(url) = self.0.hook_registry.resolve(
       scope,
       specifier,
@@ -1382,8 +1425,14 @@ impl<TGraphContainer: ModuleGraphContainer> ModuleLoader
     } else {
       self.0.inner_resolve(specifier, referrer, kind, false)
     };
+    #[cfg(not(feature = "node"))]
+    let resolved = {
+      let _ = (scope, import_attributes);
+      self.0.inner_resolve(specifier, referrer, kind, false)
+    };
     // Stash the full import attributes against the resolved URL so the load
     // hook (which V8 only hands the `type` attribute) can recover them.
+    #[cfg(feature = "node")]
     if let Ok(resolved) = &resolved {
       self
         .0
@@ -1396,7 +1445,7 @@ impl<TGraphContainer: ModuleGraphContainer> ModuleLoader
   fn pump_event_loop_during_load(&self) -> bool {
     // Load hooks respond through the async bridge, so the event loop must be
     // pumped during the recursive load or the load deadlocks.
-    self.0.hook_registry.load_active.get()
+    self.0.hooks_load_active()
   }
 
   fn import_meta_resolve(
@@ -1418,11 +1467,12 @@ impl<TGraphContainer: ModuleGraphContainer> ModuleLoader
     name: &str,
   ) -> Option<deno_core::v8::Local<'s, deno_core::v8::Data>> {
     let name = deno_core::ModuleSpecifier::parse(name).ok()?;
+    #[cfg(feature = "node")]
     if self.0.shared.in_npm_pkg_checker.in_npm_package(&name) {
-      Some(create_host_defined_options(scope))
-    } else {
-      None
+      return Some(create_host_defined_options(scope));
     }
+    let _ = (scope, name);
+    None
   }
 
   fn load(
@@ -1450,7 +1500,8 @@ impl<TGraphContainer: ModuleGraphContainer> ModuleLoader
     // default loader which invokes the sync load hook chain
     // (executeLoadHookChain) in Module._load. Going through both
     // the ESM bridge AND the CJS path would call hooks twice.
-    if self.0.hook_registry.load_active.get()
+    #[cfg(feature = "node")]
+    if self.0.hooks_load_active()
       && !options.is_synchronous
       && !{
         let media_type = deno_media_type::MediaType::from_specifier(&specifier);
@@ -1557,6 +1608,7 @@ impl<TGraphContainer: ModuleGraphContainer> ModuleLoader
         // A `registerHooks` resolve hook may have rewritten this specifier
         // to a URL the initial graph preparation never saw (e.g. appended a
         // fragment for cache busting), so prepare it on demand.
+        #[cfg(feature = "node")]
         if inner.hook_registry.resolve_active()
           && !matches!(
             options.requested_module_type,
@@ -1605,7 +1657,7 @@ impl<TGraphContainer: ModuleGraphContainer> ModuleLoader
   }
 
   fn should_load_synthetic_esm(&self, specifier: &str) -> bool {
-    self.0.hook_registry.load_active.get() && specifier.starts_with("node:")
+    self.0.hooks_load_active() && specifier.starts_with("node:")
   }
 
   fn prepare_load(
@@ -1646,7 +1698,8 @@ impl<TGraphContainer: ModuleGraphContainer> ModuleLoader
     // graph builder cannot fetch; in that case the load itself will be
     // serviced entirely by hooks, so failure here is fine and must not
     // abort the load.
-    if self.0.hook_registry.load_active.get() {
+    #[cfg(feature = "node")]
+    if self.0.hooks_load_active() {
       self.0.shared.has_js_execution_started_flag.raise();
       let specifier = specifier.clone();
       let inner = self.0.clone();
@@ -1984,6 +2037,7 @@ impl<TGraphContainer: ModuleGraphContainer> ModuleLoader
 /// load hook. V8 only surfaces the `type` attribute at load time, so recover
 /// the full `with { ... }` clause recorded during resolution and make sure
 /// `type` is present for the common JSON/text/bytes case.
+#[cfg(feature = "node")]
 fn hook_load_import_attributes(
   registry: &deno_runtime::deno_node::ops::module_hooks::LoaderHookRegistry,
   specifier: &str,
@@ -2003,6 +2057,7 @@ fn hook_load_import_attributes(
 /// then falls back to the importer's `with { type: "..." }` attribute, so
 /// e.g. `import x from "./x.json" with { type: "json" }` still parses as
 /// JSON when the hook passes the source straight through.
+#[cfg(feature = "node")]
 fn pick_hook_module_type(
   format: Option<&str>,
   requested: &deno_core::RequestedModuleType,
@@ -2089,6 +2144,7 @@ impl ModuleGraphUpdatePermit for WorkerModuleGraphUpdatePermit {
   }
 }
 
+#[cfg(feature = "node")]
 #[derive(Debug)]
 struct CliNodeRequireLoader<TGraphContainer: ModuleGraphContainer> {
   cjs_tracker: Arc<CliCjsTracker>,
@@ -2102,6 +2158,7 @@ struct CliNodeRequireLoader<TGraphContainer: ModuleGraphContainer> {
     Arc<NpmRegistryReadPermissionChecker<CliSys>>,
 }
 
+#[cfg(feature = "node")]
 impl<TGraphContainer: ModuleGraphContainer> NodeRequireLoader
   for CliNodeRequireLoader<TGraphContainer>
 {
