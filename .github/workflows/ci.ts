@@ -1909,12 +1909,22 @@ const lintJob = job("lint", {
       ...lintMatrix,
       cachePrefix: "lint",
     });
+    const {
+      setupPrebuiltMacStep,
+      installLldStep,
+    } = getOsSpecificSteps({
+      isWindows: lintMatrix.os.equals("windows"),
+      isMacos: lintMatrix.os.equals("macos"),
+      isAarch64: lintMatrix.arch.equals("aarch64"),
+    });
     return step(
       cloneRepoStep,
       cloneStdSubmoduleStep,
       restoreCacheStep,
       installRustStep,
       installDenoStep,
+      setupPrebuiltMacStep,
+      installLldStep,
       step.if(lintMatrix.os.equals("linux"))(
         {
           name: "test_format.js",
