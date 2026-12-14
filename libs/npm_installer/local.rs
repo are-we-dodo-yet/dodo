@@ -1716,7 +1716,6 @@ pub(crate) fn symlink_package_dir(
   name: &str,
 ) -> Result<(), std::io::Error> {
   let new_path = package_link_path(node_modules, name)?;
-  let new_path = new_path.as_path();
   let sys = sys.with_paths_in_errors();
   let new_parent = new_path.parent().unwrap();
   if new_parent.file_name().unwrap() != "node_modules" {
@@ -1725,7 +1724,7 @@ pub(crate) fn symlink_package_dir(
   }
 
   // need to delete the previous symlink before creating a new one
-  let _ignore = remove_existing_entry(sys.as_ref(), new_path);
+  let _ignore = remove_existing_entry(sys.as_ref(), &new_path);
 
   let old_path_relative = relative_path(new_parent, old_path)
     .unwrap_or_else(|| old_path.to_path_buf());
@@ -1735,10 +1734,10 @@ pub(crate) fn symlink_package_dir(
       sys.as_ref(),
       &old_path_relative,
       old_path,
-      new_path,
+      &new_path,
     )
   } else {
-    symlink_dir(sys.as_ref(), &old_path_relative, new_path)
+    symlink_dir(sys.as_ref(), &old_path_relative, &new_path)
   }
 }
 
