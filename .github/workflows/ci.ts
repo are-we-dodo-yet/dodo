@@ -1003,21 +1003,27 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             ],
           }),
         );
-        const packagesToBuild = ["deno", "denort", "test_server"]
-          .map((name) => `-p ${name}`).join(" ");
-        const binsToBuild = ["deno", "denort", "test_server"]
-          .map((name) => `--bin ${name}`).join(" ");
+        const buildTargets: Array<{ name: string; releaseFeatures?: string }> =
+          [
+            { name: "deno", releaseFeatures: panicTraceFeatures },
+            { name: "denort" },
+            { name: "test_server" },
+          ];
+        const packagesToBuild = buildTargets
+          .map(({ name }) => `-p ${name}`).join(" ");
+        const binsToBuild = buildTargets
+          .map(({ name }) => `--bin ${name}`).join(" ");
         // Build each release binary sequentially so lld never runs concurrent
         // ThinLTO links for `deno`, `denort`, and `test_server` at the same
         // time (which exhausts 16 GB RAM on standard ubuntu-24.04 runners).
         // Shared crate rlibs are still compiled once and reused from target/.
-        const cargoBuildReleaseDenoCommand =
-          `cargo build${buildStdArgs} --release --locked -p deno --bin deno --features=${panicTraceFeatures}`;
-        const cargoBuildReleaseCommands = [
-          cargoBuildReleaseDenoCommand,
-          `cargo build${buildStdArgs} --release --locked -p denort --bin denort`,
-          `cargo build${buildStdArgs} --release --locked -p test_server --bin test_server`,
-        ];
+        const cargoBuildReleaseCommands = buildTargets.map(
+          ({ name, releaseFeatures }) =>
+            `cargo build${buildStdArgs} --release --locked -p ${name} --bin ${name}${
+              releaseFeatures ? ` --features=${releaseFeatures}` : ""
+            }`,
+        );
+        const cargoBuildReleaseDenoCommand = cargoBuildReleaseCommands[0];
         const cargoBuildReleaseStep = step
           .if(
             isRelease.and(isDenoland.or(buildItem.use_sysroot)),
