@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    // A project that loads the DOM library too merges its declarations with
+    // the runtime's.
+    "lib": [
+      "deno.window",
+      "deno.unstable",
+      "dom",
+      "dom.iterable",
+      "dom.asynciterable"
+    ]
+  }
+}

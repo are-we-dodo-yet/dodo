@@ -6,6 +6,7 @@ import {
   op_bootstrap_numcpus,
   op_bootstrap_user_agent,
 } from "ext:core/ops";
+import { loadOpfs } from "ext:runtime/98_global_scope_shared.js";
 const {
   ObjectDefineProperties,
   ObjectPrototypeIsPrototypeOf,
@@ -181,6 +182,15 @@ ObjectDefineProperties(WorkerNavigator.prototype, {
     get() {
       webidl.assertBranded(this, WorkerNavigatorPrototype);
       return navigatorUAData;
+    },
+  },
+  storage: {
+    __proto__: null,
+    configurable: true,
+    enumerable: true,
+    get() {
+      webidl.assertBranded(this, WorkerNavigatorPrototype);
+      return loadOpfs().storage;
     },
   },
 });
