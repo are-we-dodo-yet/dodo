@@ -1293,3 +1293,66 @@ Deno.test("WebSocket close with reason but no code doesn't send 1005", async () 
   conn.close();
   await server.finished;
 });
+
+Deno.test("WebSocket server sends one close frame when closing with a code", async () => {
+  const closeDeferred = Promise.withResolvers<CloseEvent>();
+  await using server = Deno.serve({
+    handler: (request) => {
+      const { response, socket } = Deno.upgradeWebSocket(request);
+      socket.onerror = () => fail();
+      socket.onopen = () => socket.close(4401, "revoked");
+      socket.onclose = (e) => closeDeferred.resolve(e);
+      return response;
+    },
+    port: 0,
+    hostname: "localhost",
+    onListen: () => {},
+  });
+
+  const conn = await Deno.connect({
+    port: server.addr.port,
+    hostname: "localhost",
+  });
+  await conn.write(
+    new TextEncoder().encode(
+      "GET / HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+    ),
+  );
+
+  let bytes = new Uint8Array();
+  const chunk = new Uint8Array(1024);
+  const read = async () => {
+    const n = await conn.read(chunk);
+    if (n === null) return false;
+    const next = new Uint8Array(bytes.length + n);
+    next.set(bytes);
+    next.set(chunk.subarray(0, n), bytes.length);
+    bytes = next;
+    return true;
+  };
+
+  const closeFrame = [
+    0x88,
+    0x09,
+    0x11,
+    0x31,
+    ...new TextEncoder().encode("revoked"),
+  ];
+  let frameStart = -1;
+  while (
+    frameStart === -1 || bytes.length < frameStart + closeFrame.length
+  ) {
+    assert(await read());
+    const headerEnd = new TextDecoder().decode(bytes).indexOf("\r\n\r\n");
+    if (headerEnd !== -1) frameStart = headerEnd + 4;
+  }
+  const frameEnd = frameStart + closeFrame.length;
+  assertEquals([...bytes.subarray(frameStart, frameEnd)], closeFrame);
+
+  await conn.write(new Uint8Array([0x88, 0x82, 0, 0, 0, 0, 0x11, 0x31]));
+  while (await read());
+  assertEquals([...bytes.subarray(frameEnd)], []);
+
+  assertEquals((await closeDeferred.promise).code, 4401);
+  conn.close();
+});
