@@ -109,11 +109,14 @@ webview→Deno function calls do _not_ use HTTP:
 1. JS registers a handler: `window.bind(name, fn)` stores `fn` in a per-window
    `Map` and calls `laufey add_binding_async(name)` (`desktop.rs:229`,
    `lib.rs:361`).
-2. Webview calls `window.bindings.<name>(...)`. The native async binding
-   serializes args (`laufey::Value` → JSON), allocates a `call_id` from a global
-   `AtomicU32` and registers a `oneshot` sender under it (`register_bind_call`,
-   `ops/desktop.rs:297`), then sends
-   `DesktopEvent::BindCall { window_id, name, args, call_id }`.
+2. Webview calls `window.bindings.<name>(...)`. laufey rejects the call before
+   it reaches the binding unless the sender's origin is trusted by the window
+   (are-we-dodo-yet/dodo#43). Every window trusts the app's origin
+   (`setup_window_events`, `lib.rs`), and `setTrustedOrigins` / `trustAnyOrigin`
+   replace that. The native async binding serializes args (`laufey::Value` →
+   JSON), allocates a `call_id` from a global `AtomicU32` and registers a
+   `oneshot` sender under it (`register_bind_call`, `ops/desktop.rs:297`), then
+   sends `DesktopEvent::BindCall { window_id, name, args, call_id }`.
 3. The JS pump's `"bindCall"` arm looks up the handler, `await`s it, and calls
    `op_desktop_resolve_bind_call(call_id, result)` /
    `op_desktop_reject_bind_call(call_id, err)` (`desktop.rs:736`).

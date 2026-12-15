@@ -6581,16 +6581,17 @@ dependencies = [
 [[package]]
 name = "laufey"
 version = "0.8.3"
-source = "git+https://github.com/are-we-dodo-yet/laufey?rev=3e9714b241a290bbab1108e8b249e2d7b009416c#3e9714b241a290bbab1108e8b249e2d7b009416c"
+source = "git+https://github.com/ftaddia/laufey?rev=d461d6f64f9c0016ad8def2c57c8d6c191d9775a#d461d6f64f9c0016ad8def2c57c8d6c191d9775a"
 dependencies = [
  "bindgen 0.72.1",
  "tokio",
+ "url",
 ]
 
 [[package]]
 name = "laufey-bundle"
 version = "0.8.1"
-source = "git+https://github.com/are-we-dodo-yet/laufey?rev=3e9714b241a290bbab1108e8b249e2d7b009416c#3e9714b241a290bbab1108e8b249e2d7b009416c"
+source = "git+https://github.com/ftaddia/laufey?rev=d461d6f64f9c0016ad8def2c57c8d6c191d9775a#d461d6f64f9c0016ad8def2c57c8d6c191d9775a"
 
 [[package]]
 name = "lax-core"
