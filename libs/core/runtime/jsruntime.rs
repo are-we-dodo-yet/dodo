@@ -120,6 +120,7 @@ use crate::modules::SideModuleKind;
 use crate::modules::ValidateImportAttributesCb;
 use crate::modules::recursive_load::RecursiveModuleLoad;
 use crate::modules::script_origin;
+use crate::ops::OpCtxs;
 use crate::ops_metrics::OpMetricsFactoryFn;
 use crate::ops_metrics::dispatch_metrics_async;
 use crate::runtime::ContextState;
@@ -220,6 +221,7 @@ pub(crate) struct InnerIsolateState {
   main_realm: ManuallyDrop<JsRealm>,
   pub(crate) state: ManuallyDropRc<JsRuntimeState>,
   v8_isolate: ManuallyDrop<v8::OwnedIsolate>,
+  op_ctxs: Rc<OpCtxs>,
 }
 
 impl InnerIsolateState {
@@ -286,6 +288,7 @@ impl InnerIsolateState {
       ManuallyDrop::drop(&mut self.state.0);
 
       let isolate = ManuallyDrop::take(&mut self.v8_isolate);
+      drop(std::ptr::read(&self.op_ctxs));
 
       std::mem::forget(self);
 
@@ -1002,6 +1005,7 @@ impl JsRuntime {
     // ...isolate is fully set up, we can forward its pointer to the ops to finish
     // their' setup...
     op_ctxs.set_isolate(isolate_ptr);
+    let op_ctxs = Rc::new(op_ctxs);
 
     op_state.borrow_mut().put(isolate_ptr);
 
@@ -1009,7 +1013,7 @@ impl JsRuntime {
     let context_state = Rc::new(ContextState::new(
       op_driver.clone(),
       isolate_ptr,
-      op_ctxs,
+      op_ctxs.clone(),
       op_method_decls,
       methods_ctx_offset,
       op_state.borrow().external_ops_tracker.clone(),
@@ -1239,6 +1243,7 @@ impl JsRuntime {
         main_realm: ManuallyDrop::new(main_realm),
         state: ManuallyDropRc(ManuallyDrop::new(state_rc)),
         v8_isolate: ManuallyDrop::new(isolate),
+        op_ctxs,
       },
       allocations: isolate_allocations,
       files_loaded_from_fs_during_snapshot: vec![],
