@@ -193,6 +193,7 @@ RUSTFLAGS<<__1
   -C link-arg=-Wl,--allow-shlib-undefined
   -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
   -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+  -C link-arg=-Wl,--thinlto-jobs=2
   -C link-arg=/tmp/memfd_create_shim.o
   -C link-arg=/tmp/glibc_math_shim.o
   -C link-arg=-Wl,--wrap=expf
@@ -213,6 +214,7 @@ RUSTDOCFLAGS<<__1
   -C link-arg=-Wl,--allow-shlib-undefined
   -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
   -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+  -C link-arg=-Wl,--thinlto-jobs=2
   -C link-arg=/tmp/memfd_create_shim.o
   -C link-arg=/tmp/glibc_math_shim.o
   -C link-arg=-Wl,--wrap=expf
@@ -1001,12 +1003,27 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             ],
           }),
         );
-        const packagesToBuild = ["deno", "denort", "test_server"]
-          .map((name) => `-p ${name}`).join(" ");
-        const binsToBuild = ["deno", "denort", "test_server"]
-          .map((name) => `--bin ${name}`).join(" ");
-        const cargoBuildReleaseCommand =
-          `cargo build${buildStdArgs} --release --locked ${packagesToBuild} ${binsToBuild} --features=${panicTraceFeatures}`;
+        const buildTargets: Array<{ name: string; releaseFeatures?: string }> =
+          [
+            { name: "deno", releaseFeatures: panicTraceFeatures },
+            { name: "denort" },
+            { name: "test_server" },
+          ];
+        const packagesToBuild = buildTargets
+          .map(({ name }) => `-p ${name}`).join(" ");
+        const binsToBuild = buildTargets
+          .map(({ name }) => `--bin ${name}`).join(" ");
+        // Build each release binary sequentially so lld never runs concurrent
+        // ThinLTO links for `deno`, `denort`, and `test_server` at the same
+        // time (which exhausts 16 GB RAM on standard ubuntu-24.04 runners).
+        // Shared crate rlibs are still compiled once and reused from target/.
+        const cargoBuildReleaseCommands = buildTargets.map(
+          ({ name, releaseFeatures }) =>
+            `cargo build${buildStdArgs} --release --locked -p ${name} --bin ${name}${
+              releaseFeatures ? ` --features=${releaseFeatures}` : ""
+            }`,
+        );
+        const cargoBuildReleaseDenoCommand = cargoBuildReleaseCommands[0];
         const cargoBuildReleaseStep = step
           .if(
             isRelease.and(isDenoland.or(buildItem.use_sysroot)),
@@ -1053,7 +1070,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
               run: [
                 // output fs space before and after building
                 "df -h",
-                cargoBuildReleaseCommand,
+                ...cargoBuildReleaseCommands,
                 // Build the desktop runtime shared library (libdenort cdylib) for
                 // laufey-based desktop apps. It is a separate invocation, but
                 // still needs the frame-pointer standard library before its
@@ -1087,7 +1104,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
               }, {
                 name: "Relink release deno with startup order",
                 if: runStartupOrder,
-                run: cargoBuildReleaseCommand,
+                run: cargoBuildReleaseDenoCommand,
                 env: {
                   DENO_SNAPSHOT_MINIFY_SOURCES: "1",
                   DENO_USE_STARTUP_ORDER: "1",
@@ -1866,7 +1883,7 @@ const lintMatrix = defineMatrix({
     profile: "debug",
     job: "lint",
   }, {
-    ...Runners.macosX86,
+    ...Runners.macosArm,
     profile: "debug",
     job: "lint",
   }, {
@@ -1881,7 +1898,7 @@ const lintJob = job("lint", {
   needs: [preBuildJob],
   if: preBuildJob.outputs.skip_build.notEquals("true"),
   runsOn: lintMatrix.runner,
-  timeoutMinutes: 30,
+  timeoutMinutes: 90,
   defaults: {
     run: {
       shell: "bash",
@@ -1898,12 +1915,22 @@ const lintJob = job("lint", {
       ...lintMatrix,
       cachePrefix: "lint",
     });
+    const {
+      setupPrebuiltMacStep,
+      installLldStep,
+    } = getOsSpecificSteps({
+      isWindows: lintMatrix.os.equals("windows"),
+      isMacos: lintMatrix.os.equals("macos"),
+      isAarch64: lintMatrix.arch.equals("aarch64"),
+    });
     return step(
       cloneRepoStep,
       cloneStdSubmoduleStep,
       restoreCacheStep,
       installRustStep,
       installDenoStep,
+      setupPrebuiltMacStep,
+      installLldStep,
       step.if(lintMatrix.os.equals("linux"))(
         {
           name: "test_format.js",
