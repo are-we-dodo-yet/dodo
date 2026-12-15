@@ -3455,6 +3455,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "deno_opfs"
+version = "0.1.0"
+dependencies = [
+ "deno_core",
+ "deno_error",
+ "deno_fs",
+ "deno_io",
+ "deno_permissions",
+ "libc",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "deno_ops"
 version = "0.288.0"
 dependencies = [
@@ -3680,6 +3693,7 @@ dependencies = [
  "deno_node",
  "deno_node_crypto",
  "deno_node_sqlite",
+ "deno_opfs",
  "deno_os",
  "deno_path_util",
  "deno_permissions",

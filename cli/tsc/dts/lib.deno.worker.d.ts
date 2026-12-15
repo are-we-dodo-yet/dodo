@@ -137,6 +137,10 @@ declare interface WorkerNavigator {
 
   /** Returns a {@linkcode NavigatorUAData} object with information about the runtime's user agent. */
   readonly userAgentData: NavigatorUAData;
+
+  /** The origin's storage manager: the origin private file system, shared
+   * with the program that made the worker. */
+  readonly storage: StorageManager;
 }
 
 /**
