@@ -1,0 +1,10 @@
+{
+  // Work a lint plugin leaves pending (timers, in-flight async ops) must not
+  // keep `deno lint` from exiting, or crash it on exit.
+  "steps": [
+    {
+      "args": "lint a.ts",
+      "output": "lint.out"
+    }
+  ]
+}

@@ -33,6 +33,35 @@
         "type": "github"
       }
     },
+    "laufey": {
+      "inputs": {
+        "crane": [
+          "crane"
+        ],
+        "flake-parts": [
+          "flake-parts"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": [
+          "rust-overlay"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796885309,
+        "owner": "are-we-dodo-yet",
+        "repo": "laufey",
+        "rev": "3e9714b241a290bbab1108e8b249e2d7b009416c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "are-we-dodo-yet",
+        "repo": "laufey",
+        "rev": "3e9714b241a290bbab1108e8b249e2d7b009416c",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1794537146,
@@ -52,6 +81,7 @@
       "inputs": {
         "crane": "crane",
         "flake-parts": "flake-parts",
+        "laufey": "laufey",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay"
       }
