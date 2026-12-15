@@ -126,6 +126,7 @@ const { buildAllowedFlags } = core.loadExtScript(
 );
 const {
   getActiveHandles,
+  unregisterActiveHandle,
   getActiveRequests,
   getActiveResourceNames,
 } = core.loadExtScript("ext:deno_node/internal/process/active_resources.ts");
@@ -2069,6 +2070,33 @@ internals.__bootstrapNodeProcess = function (
     );
   }
 };
+
+core.addSnapshotHooks(
+  () => {
+    if (stdin != null) unregisterActiveHandle(stdin);
+    if (stdout != null) unregisterActiveHandle(stdout);
+    if (stderr != null) unregisterActiveHandle(stderr);
+    stdin = undefined;
+    stdout = undefined;
+    stderr = undefined;
+  },
+  (args) => {
+    if (!internals.__nodeProcessBootstrapped) {
+      return;
+    }
+    argv0 = args.argv0 || "";
+    execPath = args.execPath;
+    argv.length = 2;
+    argv[0] = execPath;
+    argv[1] = mainModuleArgv();
+    for (let i = 0; i < args.denoArgs.length; i++) {
+      argv[i + 2] = args.denoArgs[i];
+    }
+    pid = args.pid;
+    ppid = args.ppid;
+    initializeDebugEnv(args.nodeDebug ?? "");
+  },
+);
 
 // node-defer: node:process is lazy_loaded_esm, so it evaluates on first node:*
 // use rather than at snapshot bootstrap. By then 99_main has stashed the

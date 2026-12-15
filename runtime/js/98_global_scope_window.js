@@ -7,6 +7,7 @@ import {
   op_bootstrap_user_agent,
 } from "ext:core/ops";
 const {
+  ArrayPrototypePush,
   ObjectDefineProperties,
   ObjectPrototypeIsPrototypeOf,
   SymbolFor,
@@ -109,14 +110,23 @@ class Navigator {
 
 const navigator = webidl.createBranded(Navigator);
 
+const memoizedResets = [];
+
 function memoizeLazy(f) {
   let v_ = null;
+  ArrayPrototypePush(memoizedResets, () => v_ = null);
   return () => {
     if (v_ === null) {
       v_ = f();
     }
     return v_;
   };
+}
+
+function resetMemoizedLazy() {
+  for (let i = 0; i < memoizedResets.length; i++) {
+    memoizedResets[i]();
+  }
 }
 
 const numCpus = memoizeLazy(() => op_bootstrap_numcpus());
@@ -239,4 +249,4 @@ const mainRuntimeGlobalProperties = {
   Storage: core.propNonEnumerableLazyLoaded((w) => w.Storage, lazyWebStorage),
 };
 
-export { mainRuntimeGlobalProperties, memoizeLazy };
+export { mainRuntimeGlobalProperties, memoizeLazy, resetMemoizedLazy };

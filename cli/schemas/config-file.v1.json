@@ -1020,6 +1020,33 @@
       "description": "Installs `jsr:` dependencies into the `node_modules` directory via JSR's npm compatibility registry (`@jsr/<scope>__<name>`), the same way pnpm and npm handle JSR packages. When enabled Deno also writes a `@jsr:registry` entry to a `.npmrc` file in your project directory so external tooling can resolve these packages; this file is created on install and you may want to commit it (or add it to `.gitignore`). Has no effect unless a `node_modules` directory is in use.",
       "type": "boolean"
     },
+    "strictNpm": {
+      "description": "Loads npm packages like local and jsr modules: they are included in the module graph, transpiled when needed and evaluated as ES modules instead of being handed to the npm loader, which lets an npm package import a linked local package written in TypeScript. `true` applies this to all npm packages. `deno compile` additionally embeds only the npm packages reachable from the module graph and their dependencies when `pruneUnused` is enabled.",
+      "default": false,
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "packages": {
+              "description": "Package names, or prefixes ending in `*` such as `@scope/*`.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "pruneUnused": {
+              "description": "Embed only the npm packages reachable from the module graph and their dependencies in `deno compile` output.",
+              "type": "boolean",
+              "default": true
+            }
+          }
+        }
+      ]
+    },
     "preferPackageJson": {
       "description": "When enabled, `deno add`, `deno install` and `deno remove` manage dependencies in package.json instead of deno.json, creating a package.json if one does not exist. Equivalent to passing `--package-json` to those commands.",
       "type": "boolean"

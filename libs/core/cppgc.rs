@@ -2,6 +2,8 @@
 
 use std::any::TypeId;
 use std::any::type_name;
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 
@@ -18,6 +20,39 @@ const CPPGC_SINGLE_TAG: u16 = 1;
 struct CppGcObject<T: GarbageCollected> {
   tag: TypeId,
   member: T,
+  tracked: bool,
+}
+
+thread_local! {
+  static TRACK_LIVE_OBJECTS: Cell<bool> = const { Cell::new(false) };
+  static LIVE_OBJECTS: RefCell<BTreeMap<&'static str, usize>> =
+    const { RefCell::new(BTreeMap::new()) };
+}
+
+pub(crate) fn set_track_live_objects(enabled: bool) {
+  TRACK_LIVE_OBJECTS.set(enabled);
+}
+
+pub(crate) fn live_objects() -> Vec<(&'static str, usize)> {
+  LIVE_OBJECTS.with_borrow(|live| {
+    live
+      .iter()
+      .filter(|(_, count)| **count > 0)
+      .map(|(name, count)| (*name, *count))
+      .collect()
+  })
+}
+
+impl<T: GarbageCollected> Drop for CppGcObject<T> {
+  fn drop(&mut self) {
+    if self.tracked {
+      LIVE_OBJECTS.with_borrow_mut(|live| {
+        if let Some(count) = live.get_mut(type_name::<T>()) {
+          *count = count.saturating_sub(1);
+        }
+      });
+    }
+  }
 }
 
 unsafe impl<T: GarbageCollected> v8::cppgc::GarbageCollected
@@ -82,12 +117,19 @@ pub fn wrap_object<'a, T: GarbageCollected + 'static>(
   t: T,
 ) -> v8::Local<'a, v8::Object> {
   let heap = isolate.get_cpp_heap().unwrap();
+  let tracked = TRACK_LIVE_OBJECTS.get();
+  if tracked {
+    LIVE_OBJECTS.with_borrow_mut(|live| {
+      *live.entry(type_name::<T>()).or_default() += 1;
+    });
+  }
   unsafe {
     let member = v8::cppgc::make_garbage_collected(
       heap,
       CppGcObject {
         tag: TypeId::of::<T>(),
         member: t,
+        tracked,
       },
     );
 

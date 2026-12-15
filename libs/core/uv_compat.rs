@@ -423,6 +423,45 @@ impl UvLoopInner {
     !self.closing_handles.borrow().is_empty()
   }
 
+  pub(crate) fn alive_handle_kinds(&self) -> Vec<&'static str> {
+    macro_rules! any_alive {
+      ($handles:expr) => {
+        $handles.any(|handle_ptr| {
+          // SAFETY: Handle pointers in the handle lists are kept valid by the C caller until uv_close.
+          let handle = unsafe { &**handle_ptr };
+          handle.flags & UV_HANDLE_ACTIVE != 0
+            && handle.flags & UV_HANDLE_REF != 0
+        })
+      };
+    }
+    let mut kinds = Vec::new();
+    if any_alive!(self.timer_handles.borrow().values()) {
+      kinds.push("timer");
+    }
+    if any_alive!(self.idle_handles.borrow().iter()) {
+      kinds.push("idle");
+    }
+    if any_alive!(self.prepare_handles.borrow().iter()) {
+      kinds.push("prepare");
+    }
+    if any_alive!(self.check_handles.borrow().iter()) {
+      kinds.push("check");
+    }
+    if any_alive!(self.tcp_handles.borrow().iter()) {
+      kinds.push("tcp");
+    }
+    if any_alive!(self.tty_handles.borrow().iter()) {
+      kinds.push("tty");
+    }
+    if any_alive!(self.pipe_handles.borrow().iter()) {
+      kinds.push("pipe");
+    }
+    if !self.closing_handles.borrow().is_empty() {
+      kinds.push("closing");
+    }
+    kinds
+  }
+
   /// ### Safety
   /// All timer handle pointers stored in `timer_handles` must be valid.
   pub(crate) unsafe fn run_timers(&self) {

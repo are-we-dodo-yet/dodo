@@ -108,12 +108,9 @@ const { isArrayBufferView } = core.loadExtScript(
 const { validateString } = core.loadExtScript(
   "ext:deno_node/internal/validators.mjs",
 );
-const { crypto: webcrypto } = core.loadExtScript(
-  "ext:deno_crypto/00_crypto.js",
-);
+const webcryptoExt = core.loadExtScript("ext:deno_crypto/00_crypto.js");
 const { deprecate } = core.loadExtScript("ext:deno_node/util.ts");
 
-const subtle = webcrypto.subtle;
 const fipsForced = getOptionValue("--force-fips");
 
 const Hash = deprecate(
@@ -128,7 +125,7 @@ const Hmac = deprecate(
 );
 
 function getRandomValues(typedArray) {
-  return webcrypto.getRandomValues(typedArray);
+  return webcryptoExt.crypto.getRandomValues(typedArray);
 }
 
 function hash(
@@ -447,8 +444,6 @@ const defaultExport = {
   timingSafeEqual,
   Verify,
   verify,
-  webcrypto,
-  subtle,
   X509Certificate,
 };
 
@@ -490,7 +485,27 @@ for (
   defineRandomBytesAlias(defaultExport, key);
 }
 
-return {
+function defineWebCryptoGetters(target: object) {
+  ObjectDefineProperty(target, "webcrypto", {
+    __proto__: null,
+    enumerable: true,
+    configurable: false,
+    get() {
+      return webcryptoExt.crypto;
+    },
+  });
+  ObjectDefineProperty(target, "subtle", {
+    __proto__: null,
+    enumerable: true,
+    configurable: false,
+    get() {
+      return webcryptoExt.crypto.subtle;
+    },
+  });
+}
+defineWebCryptoGetters(defaultExport);
+
+const namedExports = {
   default: defaultExport,
   Certificate,
   checkPrime,
@@ -553,11 +568,11 @@ return {
   setFips,
   Sign,
   sign,
-  subtle,
   timingSafeEqual,
   Verify,
   verify,
-  webcrypto,
   X509Certificate,
 };
+defineWebCryptoGetters(namedExports);
+return namedExports;
 })();

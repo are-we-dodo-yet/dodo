@@ -1,0 +1,82 @@
+{
+  "tempDir": true,
+  "tests": {
+    "run": {
+      "steps": [{
+        "if": "unix",
+        "args": "run -A setup.ts",
+        "output": ""
+      }, {
+        "if": "unix",
+        "cwd": "app",
+        "args": "run --no-lock main.ts",
+        "output": "hello strict-esm\n"
+      }]
+    },
+    "run_all": {
+      "steps": [{
+        "if": "unix",
+        "args": "run -A setup.ts",
+        "output": ""
+      }, {
+        "if": "unix",
+        "cwd": "app",
+        "args": "run --no-lock --config all.json main.ts",
+        "output": "hello strict-esm\n"
+      }]
+    },
+    "compile_all": {
+      "steps": [{
+        "if": "unix",
+        "args": "run -A setup.ts",
+        "output": ""
+      }, {
+        "if": "unix",
+        "cwd": "app",
+        "args": "compile --no-lock --no-check -A --config all.json --output bin main.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "cwd": "app",
+        "commandName": "./bin",
+        "args": [],
+        "output": "hello strict-esm\n"
+      }]
+    },
+    "run_without_strict_npm": {
+      "steps": [{
+        "if": "unix",
+        "args": "run -A setup.ts",
+        "output": ""
+      }, {
+        "if": "unix",
+        "cwd": "app",
+        "args": "run --no-lock --config non_strict.json main.ts",
+        "output": "error: Loading unprepared module: [WILDCARD]linked/mod.ts, imported from: [WILDCARD]strict-esm/mod.js\n[WILDCARD]",
+        "exitCode": 1
+      }]
+    },
+    "compile_strip_sources": {
+      "steps": [{
+        "if": "unix",
+        "args": "run -A setup.ts",
+        "output": ""
+      }, {
+        "if": "unix",
+        "cwd": "app",
+        "args": "compile --no-lock --no-check -A --snapshot --strip-sources --output bin main.ts",
+        "output": "[WILDCARD]"
+      }, {
+        "if": "unix",
+        "cwd": "app",
+        "commandName": "./bin",
+        "args": [],
+        "output": "hello strict-esm\n"
+      }, {
+        "if": "unix",
+        "args": "run -A check_binary.ts app/bin",
+        "output": "marker in binary: false\n"
+      }]
+    }
+  }
+}

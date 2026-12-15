@@ -1592,6 +1592,17 @@ impl CliOptions {
     }
   }
 
+  pub fn strict_npm(&self) -> deno_config::deno_json::StrictNpmConfig {
+    static WARNED: std::sync::atomic::AtomicBool =
+      std::sync::atomic::AtomicBool::new(false);
+    self.workspace().strict_npm().unwrap_or_else(|err| {
+      if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log::warn!("{} {:#}", colors::yellow("Warning"), err);
+      }
+      Default::default()
+    })
+  }
+
   pub fn unstable_npm_lazy_caching(&self) -> bool {
     self.flags.unstable_config.npm_lazy_caching
       || self.workspace().has_unstable("npm-lazy-caching")

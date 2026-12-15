@@ -148,6 +148,7 @@ lax-markup.workspace = true
 lax-sql.workspace = true
 lazy-regex.workspace = true
 libc.workspace = true
+libloading.workspace = true
 liblzma.workspace = true
 log = { workspace = true, features = ["serde"] }
 memchr.workspace = true
