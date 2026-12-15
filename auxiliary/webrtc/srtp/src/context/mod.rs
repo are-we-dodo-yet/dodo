@@ -110,6 +110,50 @@ pub(crate) struct SentSlot {
   pub(crate) epoch: u32,
 }
 
+/// Compact 16-byte slot inside [`SentIndexes`].
+///
+/// `tag == 0` marks an empty slot. Otherwise bit 63 is 1, bits 48..63 store `epoch & 0x7FFF`
+/// (at most [`MAX_SEND_EPOCHS`] = 16 recent epochs are retained), and bits 0..48 store the
+/// 48-bit SRTP packet index.
+#[derive(Debug, Clone, Copy, Default)]
+struct PackedSentSlot {
+  tag: u64,
+  fingerprint: u64,
+}
+
+impl PackedSentSlot {
+  const OCCUPIED_BIT: u64 = 1u64 << 63;
+  const INDEX_MASK: u64 = (1u64 << 48) - 1;
+  const EPOCH_MASK: u64 = 0x7FFF;
+
+  #[inline]
+  fn pack(index: u64, fingerprint: u64, epoch: u32) -> Self {
+    let tag = Self::OCCUPIED_BIT
+      | ((u64::from(epoch) & Self::EPOCH_MASK) << 48)
+      | (index & Self::INDEX_MASK);
+    Self { tag, fingerprint }
+  }
+
+  #[inline]
+  fn is_occupied(self) -> bool {
+    self.tag != 0
+  }
+
+  #[inline]
+  fn index(self) -> u64 {
+    self.tag & Self::INDEX_MASK
+  }
+
+  #[inline]
+  fn unpack(self) -> SentSlot {
+    SentSlot {
+      index: self.tag & Self::INDEX_MASK,
+      fingerprint: self.fingerprint,
+      epoch: ((self.tag >> 48) & Self::EPOCH_MASK) as u32,
+    }
+  }
+}
+
 /// The packet indexes a sending context protected within [`SRTP_SEND_INDEX_WINDOW`] of the
 /// highest one, each with what tells the packet it protected from another one.
 ///
@@ -118,30 +162,46 @@ pub(crate) struct SentSlot {
 /// retransmission) yields the same bytes and is allowed.
 pub(crate) struct SentIndexes {
   highest: Option<u64>,
-  /// By `index % SRTP_SEND_INDEX_WINDOW`; `None` when never written.
-  slots: Vec<Option<SentSlot>>,
+  /// Lazily grown power-of-two ring indexed by `index & mask`, up to [`SRTP_SEND_INDEX_WINDOW`].
+  slots: Vec<PackedSentSlot>,
+  mask: usize,
 }
 
 impl SentIndexes {
+  const INITIAL_SLOTS: usize = 16;
+
   pub(crate) fn new() -> Self {
     SentIndexes {
       highest: None,
-      slots: vec![None; SRTP_SEND_INDEX_WINDOW],
+      slots: Vec::new(),
+      mask: 0,
     }
   }
 
-  fn slot(index: u64) -> usize {
-    (index % SRTP_SEND_INDEX_WINDOW as u64) as usize
+  #[cold]
+  #[inline(never)]
+  fn grow(&mut self) {
+    let new_len = (self.slots.len() << 1).min(SRTP_SEND_INDEX_WINDOW);
+    let new_mask = new_len - 1;
+    let mut new_slots = vec![PackedSentSlot::default(); new_len];
+    for slot in &self.slots {
+      if slot.is_occupied() {
+        new_slots[(slot.index() as usize) & new_mask] = *slot;
+      }
+    }
+    self.slots = new_slots;
+    self.mask = new_mask;
   }
 
   /// Whether `index` is unused, used (by the packet the slot names), or too old to tell.
   pub(crate) fn check(&self, index: u64) -> SendIndexUse {
     // Within the window every index has a slot of its own, so a slot holding another index
     // holds an older one, and `index` is unused.
-    if let Some(slot) = self.slots[Self::slot(index)]
-      && slot.index == index
-    {
-      return SendIndexUse::Used(slot);
+    if !self.slots.is_empty() {
+      let slot = self.slots[(index as usize) & self.mask];
+      if slot.is_occupied() && slot.index() == index {
+        return SendIndexUse::Used(slot.unpack());
+      }
     }
     match self.highest {
       Some(highest) if index + SRTP_SEND_INDEX_WINDOW as u64 <= highest => {
@@ -153,14 +213,26 @@ impl SentIndexes {
 
   /// Records that `index` protected the packet `fingerprint` names, under `epoch`.
   pub(crate) fn record(&mut self, index: u64, fingerprint: u64, epoch: u32) {
-    self.slots[Self::slot(index)] = Some(SentSlot {
-      index,
-      fingerprint,
-      epoch,
-    });
-    if self.highest.is_none_or(|highest| index > highest) {
-      self.highest = Some(index);
+    if self.slots.is_empty() {
+      let initial = SRTP_SEND_INDEX_WINDOW.min(Self::INITIAL_SLOTS);
+      self.slots = vec![PackedSentSlot::default(); initial];
+      self.mask = initial - 1;
     }
+    let next_highest = self.highest.map_or(index, |h| h.max(index));
+    while self.slots.len() < SRTP_SEND_INDEX_WINDOW {
+      let existing = self.slots[(index as usize) & self.mask];
+      if existing.is_occupied()
+        && existing.index() != index
+        && existing.index() + SRTP_SEND_INDEX_WINDOW as u64 > next_highest
+      {
+        self.grow();
+      } else {
+        break;
+      }
+    }
+    let idx = (index as usize) & self.mask;
+    self.slots[idx] = PackedSentSlot::pack(index, fingerprint, epoch);
+    self.highest = Some(next_highest);
   }
 }
 

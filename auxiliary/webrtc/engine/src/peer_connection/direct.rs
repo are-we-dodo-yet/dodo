@@ -350,6 +350,7 @@ impl<'a> DirectApi<'a> {
 
     let transceiver_id = self.pc.rtp_transceivers.len();
     self.pc.rtp_transceivers.push(transceiver);
+    self.pc.rtp_dscp_cache = None;
     self.pc.start_rtp_senders()?;
 
     Ok((transceiver_id, RTCRtpSenderId::from(transceiver_id)))
@@ -443,6 +444,7 @@ impl<'a> DirectApi<'a> {
 
     let transceiver_id = self.pc.rtp_transceivers.len();
     self.pc.rtp_transceivers.push(transceiver);
+    self.pc.rtp_dscp_cache = None;
 
     // Eagerly bind the remote stream (and optional RTX stream) into the interceptor chain
     // so PLI/FIR/NACK/TWCC/CCFB are active before the first RTP packet arrives.

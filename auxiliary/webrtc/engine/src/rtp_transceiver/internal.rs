@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use interceptor::Interceptor;
 use log::trace;
@@ -51,12 +52,12 @@ pub(crate) struct RTCRtpTransceiverInternal {
   receiver: Option<RTCRtpReceiverInternal>,
   direction: RTCRtpTransceiverDirection,
   current_direction: RTCRtpTransceiverDirection,
-  preferred_codecs: Vec<RTCRtpCodecParameters>,
+  preferred_codecs: Arc<[RTCRtpCodecParameters]>,
   /// The codec preferences set locally (`setCodecPreferences`, or the codec of the track
   /// a sender was created for), which a remote description does not replace: what limits a
   /// later offer's formats (RFC 9429 section 5.2.2, [`Self::get_offer_codecs`]). Empty: no
   /// limit.
-  local_codec_preferences: Vec<RTCRtpCodecParameters>,
+  local_codec_preferences: Arc<[RTCRtpCodecParameters]>,
   /// Whether the sender's codecs are those of a remote description's section, with its
   /// payload types (`set_codec_preferences_from_remote_description`), rather than a copy of
   /// `preferred_codecs`.
@@ -287,8 +288,8 @@ impl RTCRtpTransceiverInternal {
       receiver: Some(RTCRtpReceiverInternal::new(kind, vec![])),
       direction: init.direction,
       current_direction: RTCRtpTransceiverDirection::Unspecified,
-      preferred_codecs: vec![],
-      local_codec_preferences: vec![],
+      preferred_codecs: Arc::from([]),
+      local_codec_preferences: Arc::from([]),
       send_codecs_from_remote: false,
       application_codec_preferences: false,
       answer_format_order: vec![],
@@ -663,19 +664,64 @@ impl RTCRtpTransceiverInternal {
       }
     }
 
+    let codecs: Arc<[RTCRtpCodecParameters]> = Arc::from(codecs);
+
     if let Some(sender) = self.sender_mut() {
-      sender.set_codec_preferences(codecs.clone());
+      sender.set_codec_preferences(Arc::clone(&codecs));
     }
 
     if let Some(receiver) = self.receiver_mut() {
-      receiver.set_codec_preferences(codecs.clone());
+      receiver.set_codec_preferences(Arc::clone(&codecs));
     }
 
-    self.local_codec_preferences.clone_from(&codecs);
+    self.local_codec_preferences = Arc::clone(&codecs);
     self.preferred_codecs = codecs;
     self.send_codecs_from_remote = false;
 
     Ok(())
+  }
+
+  /// Deduplicates `preferred_codecs`, `sender.send_codecs`, and `receiver.receive_codecs`
+  /// against `pool` so transceivers with identical negotiated codec lists share one `Arc`.
+  pub(crate) fn dedup_codec_lists(
+    &mut self,
+    pool: &mut Vec<Arc<[RTCRtpCodecParameters]>>,
+  ) {
+    let intern = |current: &Arc<[RTCRtpCodecParameters]>,
+                  pool: &mut Vec<Arc<[RTCRtpCodecParameters]>>|
+     -> Option<Arc<[RTCRtpCodecParameters]>> {
+      if current.is_empty() {
+        return None;
+      }
+      if let Some(existing) =
+        pool.iter().find(|p| p.as_ref() == current.as_ref())
+      {
+        if !Arc::ptr_eq(existing, current) {
+          return Some(Arc::clone(existing));
+        }
+        return None;
+      }
+      pool.push(Arc::clone(current));
+      None
+    };
+    if let Some(shared) = intern(&self.preferred_codecs, pool) {
+      self.preferred_codecs = shared;
+    }
+    if let Some(shared) = intern(&self.local_codec_preferences, pool) {
+      self.local_codec_preferences = shared;
+    }
+    if let Some(sender) = self.sender_mut() {
+      let cur = sender.get_send_codecs_arc();
+      if let Some(shared) = intern(&cur, pool) {
+        sender.share_send_codecs(shared);
+      }
+    }
+    if let Some(receiver) = self.receiver_mut() {
+      let cur = receiver.get_receive_codecs_arc();
+      if let Some(shared) = intern(&cur, pool) {
+        receiver.share_receive_codecs(shared);
+      }
+    }
   }
 
   /// Whether the sender's codecs carry a remote description's payload types: they are then
@@ -759,7 +805,7 @@ impl RTCRtpTransceiverInternal {
     let sending = self
       .sender()
       .as_ref()
-      .map(|sender| sender.get_send_codecs().to_vec());
+      .map(|sender| sender.get_send_codecs_arc());
     // The application's list names formats, not payload types (getCapabilities() has
     // none; the preferences carry 0). The preferences are not the codecs a sender sends
     // with (W3C 4.4.1.4: only negotiation sets [[SendCodecs]]): once negotiated the sender
@@ -1290,7 +1336,8 @@ impl RTCRtpTransceiverInternal {
     }
 
     // The remote description's list is not a local preference.
-    let local = std::mem::take(&mut self.local_codec_preferences);
+    let local =
+      std::mem::replace(&mut self.local_codec_preferences, Arc::from([]));
     let result = self.set_codec_preferences(filtered_codecs, media_engine);
     self.local_codec_preferences = local;
     result?;
@@ -1312,8 +1359,13 @@ impl RTCRtpTransceiverInternal {
       .iter()
       .filter_map(|format| format.parse().ok())
       .collect();
+    let send_arc = if self.preferred_codecs.as_ref() == send_codecs.as_slice() {
+      Arc::clone(&self.preferred_codecs)
+    } else {
+      Arc::from(send_codecs)
+    };
     if let Some(sender) = self.sender_mut() {
-      sender.set_codec_preferences(send_codecs);
+      sender.set_codec_preferences(send_arc);
       sender.set_remote_format_order(remote_format_order);
     }
     self.send_codecs_from_remote = true;

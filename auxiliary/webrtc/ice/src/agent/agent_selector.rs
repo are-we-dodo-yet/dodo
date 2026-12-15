@@ -652,15 +652,44 @@ impl Agent {
       && (self.next_waiting().is_some() || !self.pairs_to_unfreeze().is_empty())
   }
 
+  /// Whether the next live entry on the triggered-check queue is a controlling-agent
+  /// ICE-restart nomination (`USE-CANDIDATE` on an already-validated pair, RFC 8445
+  /// Section 8.1.1) while `previous_media_path` suppresses preselection (Section 9).
+  fn peek_triggered_is_nomination(&self) -> bool {
+    if !self.is_controlling || self.previous_media_path().is_none() {
+      return false;
+    }
+    self
+      .triggered_queue
+      .iter()
+      .find_map(|&(local_index, remote_index)| {
+        let pair_index = self.find_pair_exact(local_index, remote_index)?;
+        let p = &self.candidate_pairs[pair_index];
+        p.triggered.then_some(p.nominate)
+      })
+      == Some(true)
+  }
+
   /// Timer Ta (Section 6.1.4.2): at most one check is started per Ta, a triggered one first,
   /// else the highest-priority Waiting pair, unfreezing pairs when none is Waiting.
   pub(crate) fn run_ta(&mut self, now: Instant) {
-    if now < self.next_check_at || self.ufrag_pwd.remote_credentials.is_none() {
+    if self.ufrag_pwd.remote_credentials.is_none() {
+      return;
+    }
+    // RFC 8445 Section 8.1.1: once the controlling agent decides to nominate an
+    // already-validated pair, sending the single USE-CANDIDATE check does not need to
+    // wait for a full Ta (50 ms) pacing interval after the check that validated it
+    // (especially visible on ICE restart, where preselection is suppressed by Section 9's
+    // retained media path until nomination completes). Ordinary checks, non-nomination
+    // triggered checks, and shared pacing groups (Section 14.2) still obey Ta /
+    // `pacing_group` unchanged.
+    let immediate_nomination = self.peek_triggered_is_nomination();
+    if now < self.next_check_at && !immediate_nomination {
       return;
     }
     let pair_index = match self.pop_triggered() {
       Some(pair_index) => Some(pair_index),
-      None if self.ordinary_checks_allowed() => {
+      None if self.ordinary_checks_allowed() && now >= self.next_check_at => {
         if self.next_waiting().is_none() {
           for index in self.pairs_to_unfreeze() {
             self.candidate_pairs[index].state = CandidatePairState::Waiting;

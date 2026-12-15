@@ -547,10 +547,9 @@ struct LocalStream {
   retransmit_budget: usize,
   /// The budget's ceiling: the send buffer's size.
   retransmit_budget_max: usize,
-  /// When each buffered packet was sent, by its place in the send buffer (the sequence
-  /// number modulo the buffer size), with the sequence number the entry is for and the
-  /// packet's serial (see `written`).
-  sent_at: Vec<Option<(u16, Instant, u64)>>,
+  /// Compact, lazily grown ring storing each buffered packet's send time, monotonic serial,
+  /// and repair form, indexed by `seq & mask`.
+  sent_at: SentLog,
   /// How many packets of the stream were written: each packet's serial, its place in the
   /// order written, which no later packet of the stream has again whatever its 16-bit
   /// sequence number (the extended sequence number, without trusting the application's
@@ -611,14 +610,193 @@ enum RepairState {
   Delivered { reported: Instant },
 }
 
-/// The packet the send buffer holds under `seq` (its serial), if any.
-fn held_packet(
-  sent_at: &[Option<(u16, Instant, u64)>],
+/// Compact 24-byte metadata entry for one sent RTP packet (`serial == 0` marks an empty slot).
+#[derive(Clone, Copy, Default)]
+struct SentSlot {
+  /// Monotonic packet serial (`0` = empty).
+  serial: u64,
+  /// Nanoseconds since [`SentLog::epoch`] when the packet was written.
+  sent_ns: u64,
+  /// Original 16-bit RTP sequence number.
   seq: u16,
-) -> Option<u64> {
-  sent_at[usize::from(seq) % sent_at.len()]
-    .filter(|(held, _, _)| *held == seq)
-    .map(|(_, _, serial)| serial)
+  /// Encoded `Option<RepairForm>` tag (`0`=None, `1`=Rtx, `2`=RtxWithoutFec, `3`=Original, `4`=FlexFec).
+  repair_tag: u8,
+  /// RTX payload type when `repair_tag` is `1` or `2`.
+  repair_pt: u8,
+}
+
+impl SentSlot {
+  fn encode_form(form: Option<RepairForm>) -> (u8, u8) {
+    match form {
+      None => (0, 0),
+      Some(RepairForm::Rtx(pt)) => (1, pt),
+      Some(RepairForm::RtxWithoutFec(pt)) => (2, pt),
+      Some(RepairForm::Original) => (3, 0),
+      Some(RepairForm::FlexFec) => (4, 0),
+    }
+  }
+
+  fn repair_form(self) -> Option<RepairForm> {
+    match self.repair_tag {
+      1 => Some(RepairForm::Rtx(self.repair_pt)),
+      2 => Some(RepairForm::RtxWithoutFec(self.repair_pt)),
+      3 => Some(RepairForm::Original),
+      4 => Some(RepairForm::FlexFec),
+      _ => None,
+    }
+  }
+}
+
+/// Lazily allocated power-of-two ring of [`SentSlot`] metadata, up to `max_size`.
+struct SentLog {
+  slots: Vec<SentSlot>,
+  max_size: usize,
+  mask: usize,
+  epoch: Option<Instant>,
+  highest_added: u16,
+  started: bool,
+}
+
+impl SentLog {
+  const INITIAL_SIZE: usize = 16;
+
+  fn new(max_size: u16) -> Self {
+    Self {
+      slots: Vec::new(),
+      max_size: usize::from(max_size).max(1),
+      mask: 0,
+      epoch: None,
+      highest_added: 0,
+      started: false,
+    }
+  }
+
+  fn max_size(&self) -> usize {
+    self.max_size
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn grow(&mut self) {
+    let new_size = (self.slots.len() << 1).min(self.max_size);
+    let new_mask = new_size - 1;
+    let mut new_slots = vec![SentSlot::default(); new_size];
+    for slot in &self.slots {
+      if slot.serial != 0 {
+        new_slots[usize::from(slot.seq) & new_mask] = *slot;
+      }
+    }
+    self.slots = new_slots;
+    self.mask = new_mask;
+  }
+
+  fn insert(
+    &mut self,
+    seq: u16,
+    now: Instant,
+    serial: u64,
+    repair_form: Option<RepairForm>,
+  ) -> Option<(u16, u64)> {
+    if self.slots.is_empty() {
+      let initial = self.max_size.min(Self::INITIAL_SIZE);
+      self.slots = vec![SentSlot::default(); initial];
+      self.mask = initial - 1;
+    }
+    if !self.started {
+      self.highest_added = seq;
+      self.started = true;
+    } else {
+      let diff = seq.wrapping_sub(self.highest_added);
+      if diff > 0 && diff < (1u16 << 15) {
+        self.highest_added = seq;
+      }
+    }
+    while self.slots.len() < self.max_size {
+      let existing = self.slots[usize::from(seq) & self.mask];
+      if existing.serial != 0 && existing.seq != seq {
+        self.grow();
+      } else {
+        break;
+      }
+    }
+    let epoch = *self.epoch.get_or_insert(now);
+    let sent_ns = now
+      .saturating_duration_since(epoch)
+      .as_nanos()
+      .min(u128::from(u64::MAX)) as u64;
+    let (repair_tag, repair_pt) = SentSlot::encode_form(repair_form);
+    let idx = usize::from(seq) & self.mask;
+    let prev = self.slots[idx];
+    self.slots[idx] = SentSlot {
+      serial,
+      sent_ns,
+      seq,
+      repair_tag,
+      repair_pt,
+    };
+    (prev.serial != 0).then_some((prev.seq, prev.serial))
+  }
+
+  #[inline]
+  fn get(&self, seq: u16) -> Option<SentSlot> {
+    if self.slots.is_empty() {
+      return None;
+    }
+    let slot = self.slots[usize::from(seq) & self.mask];
+    (slot.serial != 0 && slot.seq == seq).then_some(slot)
+  }
+
+  #[inline]
+  fn serial(&self, seq: u16) -> Option<u64> {
+    self.get(seq).map(|slot| slot.serial)
+  }
+
+  #[inline]
+  fn age(&self, seq: u16, now: Instant) -> Option<Duration> {
+    let slot = self.get(seq)?;
+    let sent = self.epoch? + Duration::from_nanos(slot.sent_ns);
+    Some(now.saturating_duration_since(sent))
+  }
+
+  /// Repair form of `seq` if it is still within the `max_size` window of `highest_added`.
+  #[inline]
+  fn repair_form_in_window(&self, seq: u16) -> Option<RepairForm> {
+    if !self.started {
+      return None;
+    }
+    let diff = self.highest_added.wrapping_sub(seq);
+    if diff >= (1u16 << 15) || usize::from(diff) >= self.max_size {
+      return None;
+    }
+    self.get(seq)?.repair_form()
+  }
+
+  fn remove(&mut self, seq: u16) -> Option<Instant> {
+    if self.slots.is_empty() {
+      return None;
+    }
+    let idx = usize::from(seq) & self.mask;
+    let slot = self.slots[idx];
+    if slot.serial != 0 && slot.seq == seq {
+      self.slots[idx] = SentSlot::default();
+      return Some(self.epoch? + Duration::from_nanos(slot.sent_ns));
+    }
+    None
+  }
+
+  fn clear(&mut self) {
+    self.slots.clear();
+    self.slots.shrink_to_fit();
+    self.mask = 0;
+    self.epoch = None;
+    self.highest_added = 0;
+    self.started = false;
+  }
+}
+
+/// The packet the send buffer holds under `seq` (its serial), if any.
+fn held_packet(sent_at: &SentLog, seq: u16) -> Option<u64> {
+  sent_at.serial(seq)
 }
 
 /// What is remembered of the retransmissions of a stream's packets ([`Repair`] by sequence
@@ -784,12 +962,7 @@ impl Repairs {
   /// Ends every entry that ran out by `now` ([`NackResponderInterceptor::repair_ended`] with
   /// the report wait `wait`), and turns the waits for a report that ran out into
   /// [`RepairState::Overdue`]: what a pass over every entry did, visiting only these.
-  fn expire(
-    &mut self,
-    sent_at: &[Option<(u16, Instant, u64)>],
-    now: Instant,
-    wait: Duration,
-  ) {
+  fn expire(&mut self, sent_at: &SentLog, now: Instant, wait: Duration) {
     // Outside the pacer an entry ends with its packet.
     for seq in std::mem::take(&mut self.written_over) {
       self.expiry_visits += 1;
@@ -836,7 +1009,7 @@ impl Repairs {
 
   /// Drops every entry whose packet the send buffer no longer holds under its number,
   /// whatever its state.
-  fn retain_held(&mut self, sent_at: &[Option<(u16, Instant, u64)>]) {
+  fn retain_held(&mut self, sent_at: &SentLog) {
     let candidates: Vec<u16> = std::mem::take(&mut self.written_over)
       .into_iter()
       .chain(self.stale_in_pacer.iter().copied())
@@ -974,23 +1147,19 @@ impl LocalStream {
 
   /// The serial of the packet now held under `sequence_number`.
   fn packet(&self, sequence_number: u16) -> Option<u64> {
-    self.sent_at[usize::from(sequence_number) % self.sent_at.len()]
-      .filter(|(held, _, _)| *held == sequence_number)
-      .map(|(_, _, serial)| serial)
+    self.sent_at.serial(sequence_number)
   }
 
   /// Remembers `repair` of the packet under `sequence_number`. The entries stay within the
   /// send buffer's places: when they are all taken, those whose packet the buffer no longer
   /// holds go (there is one, since a packet the buffer holds is being added).
   fn remember_repair(&mut self, sequence_number: u16, repair: Repair) {
-    if self.repairs.len() >= self.sent_at.len()
-      && !self.repairs.contains_key(sequence_number)
+    let cap = self.sent_at.max_size();
+    if self.repairs.len() >= cap && !self.repairs.contains_key(sequence_number)
     {
       self.repairs.retain_held(&self.sent_at);
     }
-    if self.repairs.len() < self.sent_at.len()
-      || self.repairs.contains_key(sequence_number)
-    {
+    if self.repairs.len() < cap || self.repairs.contains_key(sequence_number) {
       self.repairs.insert(sequence_number, repair);
     }
   }
@@ -999,8 +1168,10 @@ impl LocalStream {
 /// The most octets one probe cluster is filled with.
 const MAX_PROBE_FILL_OCTETS: usize = crate::cc::probe::PROBE_MAX_OCTETS;
 
-/// The most packets one probe cluster is filled with.
-const MAX_PROBE_FILL_PACKETS: usize = 128;
+/// The most packets one probe cluster is filled with (64 × 267 B ≈ 17 KiB covers every WAN
+/// probe rate up to ~9 Mbit/s in full while preventing 100+ simultaneous peers at high bitrates
+/// from flooding the socket layer with 240+ tiny padding packets per cluster).
+const MAX_PROBE_FILL_PACKETS: usize = 64;
 
 /// The most probe clusters left to a FEC encoder that are remembered until it says how much of
 /// each it filled.
@@ -1384,11 +1555,37 @@ impl NackResponderInterceptor {
       .or(self.max_packet_age)
   }
 
+  /// Maximum packet age beyond which no packet of `stream` can ever be retransmitted
+  /// (allowing `SendBuffer` to keep a compact ring on low-rate tracks without losing any
+  /// repairable packets). Returns `None` when repair age is unbounded.
+  fn effective_max_age(
+    max_repair_age: Option<Duration>,
+    max_packet_age: Option<Duration>,
+    local_rtx_times: &BTreeMap<u8, Duration>,
+    stream: &LocalStream,
+  ) -> Option<Duration> {
+    let mut max_age = max_repair_age?;
+    if let Some(age) = max_packet_age {
+      max_age = max_age.max(age);
+    }
+    if !local_rtx_times.is_empty() {
+      if let Some(pt) = stream.payload_type_rtx
+        && let Some(&t) = local_rtx_times.get(&pt)
+      {
+        max_age = max_age.max(t);
+      }
+      for &(_, rtx_pt) in &stream.rtx_payload_types {
+        if let Some(&t) = local_rtx_times.get(&rtx_pt) {
+          max_age = max_age.max(t);
+        }
+      }
+    }
+    Some(max_age)
+  }
+
   /// How long ago `seq` of `stream` was written, if the stream holds it.
   fn age(stream: &LocalStream, seq: u16, now: Instant) -> Option<Duration> {
-    stream.sent_at[usize::from(seq) % stream.sent_at.len()]
-      .filter(|(sequence_number, _, _)| *sequence_number == seq)
-      .map(|(_, sent, _)| now.saturating_duration_since(sent))
+    stream.sent_at.age(seq, now)
   }
 
   /// Whether `seq` of `stream` may be retransmitted at `now` (it is still held, it has a
@@ -2061,12 +2258,8 @@ impl NackResponderInterceptor {
         let Some(packet) = stream.send_buffer.remove(seq) else {
           continue;
         };
-        let slot = usize::from(seq) % stream.sent_at.len();
-        if let Some((sequence_number, at, _)) = stream.sent_at[slot]
-          && sequence_number == seq
-        {
+        if let Some(at) = stream.sent_at.remove(seq) {
           self.originals.forget(at, packet.marshal_size());
-          stream.sent_at[slot] = None;
         }
         stream.repairs.remove(seq);
       }
@@ -2121,7 +2314,7 @@ impl NackResponderInterceptor {
       if let Some(buffer) = SendBuffer::new(size) {
         stream.send_buffer = buffer;
       }
-      stream.sent_at.iter_mut().for_each(|sent| *sent = None);
+      stream.sent_at.clear();
       stream.last_retransmit.clear();
       // What was remembered of the repairs of those packets goes with them. Not needed
       // for what is sent: with the buffer emptied no flushed packet can be retransmitted
@@ -2693,9 +2886,8 @@ impl NackResponderInterceptor {
       && stream.video
       && seqs_to_retransmit.iter().any(|seq| {
         stream
-          .send_buffer
-          .get(*seq)
-          .and_then(|packet| stream.repair_form(packet))
+          .sent_at
+          .repair_form_in_window(*seq)
           .is_some_and(|form| self.too_old(stream, form, *seq, now))
       })
     {
@@ -3020,16 +3212,32 @@ impl NackResponderInterceptor {
           }
         }
       }
-      stream.send_buffer.add_cloned(rtp_packet);
+      let max_age = Self::effective_max_age(
+        self.max_repair_age,
+        self.max_packet_age,
+        &self.local_rtx_times,
+        stream,
+      );
+      let sent_at = &stream.sent_at;
+      stream
+        .send_buffer
+        .add_cloned_with_live(rtp_packet, |old_seq| match max_age {
+          Some(limit) => {
+            sent_at.age(old_seq, now).is_some_and(|age| age <= limit)
+          }
+          None => true,
+        });
+      let repair_form = stream.repair_form(rtp_packet);
       stream.last_sent = Some((rtp_packet.header.sequence_number, now));
       stream.written += 1;
-      let slot =
-        usize::from(rtp_packet.header.sequence_number) % stream.sent_at.len();
-      if let Some((held, _, serial)) = stream.sent_at[slot] {
+      if let Some((held, serial)) = stream.sent_at.insert(
+        rtp_packet.header.sequence_number,
+        now,
+        stream.written,
+        repair_form,
+      ) {
         stream.repairs.written_over(held, serial);
       }
-      stream.sent_at[slot] =
-        Some((rtp_packet.header.sequence_number, now, stream.written));
       stream.retransmit_budget =
         (stream.retransmit_budget + 1).min(stream.retransmit_budget_max);
     }
@@ -3336,17 +3544,33 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for NackResponderInterceptor {
           }
         }
       }
-      stream.send_buffer.add_cloned(rtp_packet);
+      let max_age = Self::effective_max_age(
+        self.max_repair_age,
+        self.max_packet_age,
+        &self.local_rtx_times,
+        stream,
+      );
+      let sent_at = &stream.sent_at;
+      stream
+        .send_buffer
+        .add_cloned_with_live(rtp_packet, |old_seq| match max_age {
+          Some(limit) => sent_at
+            .age(old_seq, msg.now)
+            .is_some_and(|age| age <= limit),
+          None => true,
+        });
+      let repair_form = stream.repair_form(rtp_packet);
       stream.last_sent = Some((rtp_packet.header.sequence_number, msg.now));
       stream.written += 1;
-      let slot =
-        usize::from(rtp_packet.header.sequence_number) % stream.sent_at.len();
-      if let Some((held, _, serial)) = stream.sent_at[slot] {
+      if let Some((held, serial)) = stream.sent_at.insert(
+        rtp_packet.header.sequence_number,
+        msg.now,
+        stream.written,
+        repair_form,
+      ) {
         // What is remembered of that packet's repair no longer has a packet.
         stream.repairs.written_over(held, serial);
       }
-      stream.sent_at[slot] =
-        Some((rtp_packet.header.sequence_number, msg.now, stream.written));
       stream.retransmit_budget =
         (stream.retransmit_budget + 1).min(stream.retransmit_budget_max);
     }
@@ -3457,7 +3681,7 @@ impl Interceptor for NackResponderInterceptor {
           identifiers: Vec::new(),
           retransmit_budget: usize::from(self.size),
           retransmit_budget_max: usize::from(self.size),
-          sent_at: vec![None; usize::from(self.size).max(1)],
+          sent_at: SentLog::new(self.size),
           written: 0,
           repairs: Repairs::default(),
           repairs_by_rtx: BTreeMap::new(),
@@ -3475,6 +3699,41 @@ impl Interceptor for NackResponderInterceptor {
 
   fn unbind_local_stream(&mut self, info: &StreamInfo) {
     self.fec_probe_streams.remove(&info.ssrc);
+    let before = self.pending.len();
+    let asked = &mut self.pending_asked;
+    let octets = &mut self.pending_octets;
+    self.pending.retain(|entry| {
+      let drop_entry = entry.ssrc == info.ssrc;
+      if drop_entry {
+        asked.remove(&(entry.ssrc, entry.sequence_number));
+        *octets -= entry.octets;
+      }
+      !drop_entry
+    });
+    if self.pending.len() != before {
+      self.release_at = None;
+    }
+    if !self.write_queue.is_empty() {
+      let mut kept = VecDeque::with_capacity(self.write_queue.len());
+      for packet in std::mem::take(&mut self.write_queue) {
+        let is_unbound = matches!(
+            &packet.message.packet,
+            Packet::Rtp(rtp)
+                if rtp.header.ssrc == info.ssrc
+                    || info.ssrc_rtx == Some(rtp.header.ssrc)
+                    || info.ssrc_fec == Some(rtp.header.ssrc)
+        );
+        if is_unbound {
+          if packet.message.has(&Attribute::Retransmission) {
+            self.retransmissions_queued =
+              self.retransmissions_queued.saturating_sub(1);
+          }
+        } else {
+          kept.push_back(packet);
+        }
+      }
+      self.write_queue = kept;
+    }
     if let Some(stream) = self.streams.remove(&info.ssrc)
       && let Some(ssrc_rtx) = stream.ssrc_rtx
     {

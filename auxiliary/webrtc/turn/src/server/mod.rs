@@ -136,7 +136,6 @@ use crate::proto::PROTO_UDP;
 use crate::proto::addfamily::ATTR_ADDITIONAL_ADDRESS_FAMILY;
 use crate::proto::addfamily::AdditionalAddressFamily;
 use crate::proto::addrerror::AddressErrorCode;
-use crate::proto::chandata::ChannelData;
 use crate::proto::channum::ChannelNumber;
 use crate::proto::connid::ConnectionId;
 use crate::proto::data::Data;
@@ -720,6 +719,10 @@ struct Allocation {
   permissions: HashMap<IpAddr, Instant>,
   channels: HashMap<u16, Channel>,
   channel_of_peer: HashMap<SocketAddr, u16>,
+  /// Hot-path single-entry cache for the most recently bound/used channel and permission,
+  /// avoiding SipHash lookups in the common single-peer relay case.
+  cached_channel: Option<(u16, SocketAddr, Instant)>,
+  cached_permission: Option<(IpAddr, Instant)>,
   tcp_connections: HashMap<u32, TcpPeerConnection>,
   to_peer: Option<ByteBucket>,
   to_client: Option<ByteBucket>,
@@ -775,11 +778,23 @@ impl Allocation {
       && self.expires > now
   }
 
+  #[inline]
   fn permitted(&self, now: Instant, ip: IpAddr) -> bool {
+    if let Some((cached_ip, exp)) = self.cached_permission
+      && cached_ip == ip
+    {
+      return exp > now;
+    }
     self.permissions.get(&ip).is_some_and(|e| *e > now)
   }
 
+  #[inline]
   fn channel(&self, now: Instant, number: u16) -> Option<SocketAddr> {
+    if let Some((cached_num, peer, exp)) = self.cached_channel
+      && cached_num == number
+    {
+      return (exp > now).then_some(peer);
+    }
     self
       .channels
       .get(&number)
@@ -787,7 +802,13 @@ impl Allocation {
       .map(|c| c.peer)
   }
 
+  #[inline]
   fn channel_for(&self, now: Instant, peer: SocketAddr) -> Option<u16> {
+    if let Some((cached_num, cached_peer, exp)) = self.cached_channel
+      && cached_peer == peer
+    {
+      return (exp > now).then_some(cached_num);
+    }
     let number = *self.channel_of_peer.get(&peer)?;
     self.channel(now, number).map(|_| number)
   }
@@ -799,6 +820,12 @@ impl Allocation {
     self
       .channel_of_peer
       .retain(|peer, n| channels.get(n).is_some_and(|c| c.peer == *peer));
+    if self.cached_permission.is_some_and(|(_, exp)| exp <= now) {
+      self.cached_permission = None;
+    }
+    if self.cached_channel.is_some_and(|(_, _, exp)| exp <= now) {
+      self.cached_channel = None;
+    }
     let mut expired_tcp = Vec::new();
     self.tcp_connections.retain(|&cid, conn| match conn.state {
       TcpConnState::Connecting {
@@ -1423,48 +1450,121 @@ impl Server {
     }
   }
 
-  /// A datagram relay socket `relay` received from `peer`.
-  pub fn handle_peer(
+  /// Returns `(relay, peer, valid_until)` for an active UDP channel binding on `tuple`
+  /// whose peer is permitted and not in [`ServerConfig::own_addresses`], provided no
+  /// per-allocation bandwidth limit (`max_bps == 0`) applies.
+  ///
+  /// Drivers can cache this route for zero-copy fast-path forwarding of `ChannelData`
+  /// frames until `valid_until` or until the allocation is deleted.
+  #[must_use]
+  pub fn channel_route(
+    &self,
+    now: Instant,
+    tuple: FiveTuple,
+    channel: u16,
+  ) -> Option<(RelayId, SocketAddr, Instant)> {
+    if self.config.max_bps > 0 || !ChannelNumber(channel).valid() {
+      return None;
+    }
+    let allocation = self.allocations.get(&tuple)?;
+    if !allocation.active(now) || allocation.transport != RelayTransport::Udp {
+      return None;
+    }
+    let (peer, ch_exp) = if let Some((n, p, exp)) = allocation.cached_channel
+      && n == channel
+    {
+      if exp <= now {
+        return None;
+      }
+      (p, exp)
+    } else {
+      let c = allocation.channels.get(&channel)?;
+      if c.expires <= now {
+        return None;
+      }
+      (c.peer, c.expires)
+    };
+    if !self.config.own_addresses.is_empty()
+      && self.config.own_addresses.contains(&peer)
+    {
+      return None;
+    }
+    let relay = allocation.active_relay_for(AddressFamily::of(peer.ip()))?;
+    let perm_exp = if let Some((ip, exp)) = allocation.cached_permission
+      && ip == peer.ip()
+    {
+      if exp <= now {
+        return None;
+      }
+      exp
+    } else {
+      let &exp = allocation.permissions.get(&peer.ip())?;
+      if exp <= now {
+        return None;
+      }
+      exp
+    };
+    let valid_until = allocation.expires.min(ch_exp).min(perm_exp);
+    Some((relay, peer, valid_until))
+  }
+
+  /// Zero-copy fast path for a client `ChannelData` message (first two bits `01`).
+  ///
+  /// Performs the same header validation, allocation/channel/permission lookup, loop
+  /// prevention, bandwidth limiting, and metrics accounting as [`handle_client`](Self::handle_client),
+  /// returning `(relay, peer, payload)` borrowed directly from `data` without heap allocation
+  /// or queueing an [`Output::ToPeer`].
+  ///
+  /// Returns `None` if the frame is dropped or if `data` does not start with `ChannelData`
+  /// bits `01` (callers should route non-`ChannelData` frames to [`handle_client`](Self::handle_client)).
+  pub fn relay_channel_data<'a>(
+    &mut self,
+    now: Instant,
+    tuple: FiveTuple,
+    data: &'a [u8],
+  ) -> Option<(RelayId, SocketAddr, &'a [u8])> {
+    if data.first().map(|b| b >> 6) != Some(0b01) {
+      return None;
+    }
+    self.resolve_client_channel_data(now, tuple, data)
+  }
+
+  /// Zero-allocation fast path for a datagram received on relay socket `relay` from `peer`.
+  ///
+  /// Performs the same permission, bandwidth, and metrics checks as [`handle_peer`](Self::handle_peer),
+  /// writing the encoded `ChannelData` frame (or `Data` indication) directly into `out` and
+  /// returning `Some(tuple)` without queueing an [`Output::ToClient`].
+  pub fn relay_peer_into(
     &mut self,
     now: Instant,
     relay: RelayId,
     peer: SocketAddr,
     data: &[u8],
-  ) {
+    out: &mut Vec<u8>,
+  ) -> Option<FiveTuple> {
     let Some((tuple, _)) = self.relays.get(&relay).copied() else {
       self.metrics.malformed += 1;
-      return;
+      return None;
     };
-    let Some(allocation) = self.allocations.get_mut(&tuple) else {
-      return;
-    };
+    let allocation = self.allocations.get_mut(&tuple)?;
     if !allocation.active(now) || !allocation.permitted(now, peer.ip()) {
       self.metrics.permission_drops += 1;
-      return;
+      return None;
     }
     if let Some(bucket) = &mut allocation.to_client
       && !bucket.take(now, data.len())
     {
       self.metrics.bandwidth_drops += 1;
-      return;
+      return None;
     }
-    let message = match allocation.channel_for(now, peer) {
+    out.clear();
+    let ok = match allocation.channel_for(now, peer) {
       Some(number) => {
-        let mut channel_data = ChannelData {
-          data: data.to_vec(),
-          number: ChannelNumber(number),
-          raw: Vec::with_capacity(data.len() + 8),
-        };
-        let encoded = if tuple.is_stream() {
-          channel_data.encode()
-        } else {
-          channel_data.encode_unpadded()
-        };
-        encoded.ok().map(|()| channel_data.raw)
+        encode_channel_data_into(number, data, tuple.is_stream(), out)
       }
       None => {
         let mut indication = Message::new();
-        indication
+        if indication
           .build(&[
             Box::new(MessageType::new(METHOD_DATA, CLASS_INDICATION)),
             Box::new(TransactionId::new()),
@@ -1475,20 +1575,97 @@ impl Server {
             Box::new(Data(data.to_vec())),
             Box::new(FINGERPRINT),
           ])
-          .ok()
-          .map(|()| indication.raw)
+          .is_ok()
+        {
+          out.extend_from_slice(&indication.raw);
+          true
+        } else {
+          false
+        }
       }
     };
-    let Some(message) = message else {
+    if !ok {
       self.metrics.malformed += 1;
-      return;
-    };
+      return None;
+    }
     self.metrics.packets_to_clients += 1;
     self.metrics.bytes_to_clients += data.len() as u64;
-    self.outputs.push_back(Output::ToClient {
-      tuple,
-      data: message,
-    });
+    Some(tuple)
+  }
+
+  /// A datagram relay socket `relay` received from `peer`.
+  pub fn handle_peer(
+    &mut self,
+    now: Instant,
+    relay: RelayId,
+    peer: SocketAddr,
+    data: &[u8],
+  ) {
+    let mut out = Vec::with_capacity(data.len().saturating_add(8));
+    if let Some(tuple) = self.relay_peer_into(now, relay, peer, data, &mut out)
+    {
+      self
+        .outputs
+        .push_back(Output::ToClient { tuple, data: out });
+    }
+  }
+
+  fn resolve_client_channel_data<'a>(
+    &mut self,
+    now: Instant,
+    tuple: FiveTuple,
+    data: &'a [u8],
+  ) -> Option<(RelayId, SocketAddr, &'a [u8])> {
+    if data.len() < 4 {
+      self.metrics.malformed += 1;
+      return None;
+    }
+    let number = u16::from_be_bytes([data[0], data[1]]);
+    if !ChannelNumber(number).valid() {
+      self.metrics.malformed += 1;
+      return None;
+    }
+    let len = usize::from(u16::from_be_bytes([data[2], data[3]]));
+    if len > data.len() - 4 {
+      self.metrics.malformed += 1;
+      return None;
+    }
+    let Some(allocation) = self.allocations.get_mut(&tuple) else {
+      self.metrics.permission_drops += 1;
+      return None;
+    };
+    if !allocation.active(now) || allocation.transport != RelayTransport::Udp {
+      self.metrics.permission_drops += 1;
+      return None;
+    }
+    let Some(peer) = allocation.channel(now, number) else {
+      self.metrics.permission_drops += 1;
+      return None;
+    };
+    if !self.config.own_addresses.is_empty()
+      && self.config.own_addresses.contains(&peer)
+    {
+      self.metrics.loop_drops += 1;
+      return None;
+    }
+    let Some(relay) = allocation.active_relay_for(AddressFamily::of(peer.ip()))
+    else {
+      self.metrics.permission_drops += 1;
+      return None;
+    };
+    if !allocation.permitted(now, peer.ip()) {
+      self.metrics.permission_drops += 1;
+      return None;
+    }
+    if let Some(bucket) = &mut allocation.to_peer
+      && !bucket.take(now, len)
+    {
+      self.metrics.bandwidth_drops += 1;
+      return None;
+    }
+    self.metrics.packets_to_peers += 1;
+    self.metrics.bytes_to_peers += len as u64;
+    Some((relay, peer, &data[4..4 + len]))
   }
 
   fn client_channel_data(
@@ -1497,24 +1674,14 @@ impl Server {
     tuple: FiveTuple,
     data: &[u8],
   ) {
-    let mut channel_data = ChannelData {
-      raw: data.to_vec(),
-      ..Default::default()
-    };
-    if channel_data.decode().is_err() {
-      self.metrics.malformed += 1;
-      return;
-    }
-    let peer = self
-      .allocations
-      .get(&tuple)
-      .filter(|a| a.active(now) && a.transport == RelayTransport::Udp)
-      .and_then(|a| a.channel(now, channel_data.number.0));
-    match peer {
-      Some(peer) => {
-        self.relay_to_peer(now, tuple, peer, channel_data.data, false)
-      }
-      None => self.metrics.permission_drops += 1,
+    if let Some((relay, peer, payload)) =
+      self.resolve_client_channel_data(now, tuple, data)
+    {
+      self.outputs.push_back(Output::ToPeer {
+        relay,
+        peer,
+        data: payload.to_vec(),
+      });
     }
   }
 
@@ -1883,17 +2050,23 @@ impl Server {
       .crypto()
       .new_hmac(HmacAlgorithm::Sha256, self.nonce_key.as_ref())
       .ok()?;
-    let mut out = vec![0u8; mac.output_len()];
+    let mut out = [0u8; 32];
+    let out_len = mac.output_len();
+    if out_len > out.len() {
+      return None;
+    }
+    let (client_buf, client_len) = socket_addr_bytes_stack(tuple.client);
+    let (server_buf, server_len) = socket_addr_bytes_stack(tuple.server);
     let protocol: u8 = if tuple.is_stream() { 6 } else { 17 };
     mac
       .sign(
         &[
           &expiry.to_be_bytes(),
-          &socket_addr_bytes(tuple.client),
-          &socket_addr_bytes(tuple.server),
+          &client_buf[..client_len],
+          &server_buf[..server_len],
           &[protocol],
         ],
-        &mut out,
+        &mut out[..out_len],
       )
       .ok()?;
     let mut tag = [0u8; NONCE_MAC_BYTES];
@@ -1902,19 +2075,22 @@ impl Server {
   }
 
   fn new_nonce(&self, now: Instant, tuple: FiveTuple) -> Option<String> {
+    use std::fmt::Write as _;
     let expiry = (now.saturating_duration_since(self.start)
       + self.config.nonce_lifetime)
       .as_secs();
     let mac = self.nonce_mac(expiry, tuple)?;
     let features = self.security_features();
-    let mut nonce = if features.bits() != 0 {
-      features.cookie()
-    } else {
-      String::new()
-    };
-    nonce.push_str(&format!("{expiry:0width$x}", width = NONCE_EXPIRY_HEX));
+    let mut nonce =
+      String::with_capacity(12 + NONCE_EXPIRY_HEX + 2 * NONCE_MAC_BYTES);
+    if features.bits() != 0 {
+      nonce.push_str(&features.cookie());
+    }
+    let _ = write!(nonce, "{expiry:0width$x}", width = NONCE_EXPIRY_HEX);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     for b in mac {
-      nonce.push_str(&format!("{b:02x}"));
+      nonce.push(HEX[usize::from(b >> 4)] as char);
+      nonce.push(HEX[usize::from(b & 0x0f)] as char);
     }
     Some(nonce)
   }
@@ -2253,6 +2429,8 @@ impl Server {
         permissions: HashMap::new(),
         channels: HashMap::new(),
         channel_of_peer: HashMap::new(),
+        cached_channel: None,
+        cached_permission: None,
         tcp_connections: HashMap::new(),
         to_peer: bucket,
         to_client: bucket,
@@ -2422,7 +2600,9 @@ impl Server {
       return self.signed_error(tuple, &auth, CODE_INSUFFICIENT_CAPACITY);
     }
     for peer in &peers {
-      allocation.permissions.insert(peer.ip(), now + lifetime);
+      let exp = now + lifetime;
+      allocation.permissions.insert(peer.ip(), exp);
+      allocation.cached_permission = Some((peer.ip(), exp));
     }
     self.success(tuple, &auth, vec![]);
   }
@@ -2492,17 +2672,19 @@ impl Server {
         return self.signed_error(tuple, &auth, CODE_INSUFFICIENT_CAPACITY);
       }
     }
+    let ch_exp = now + channel_lifetime;
+    let perm_exp = now + permission_lifetime;
     allocation.channels.insert(
       number.0,
       Channel {
         peer,
-        expires: now + channel_lifetime,
+        expires: ch_exp,
       },
     );
     allocation.channel_of_peer.insert(peer, number.0);
-    allocation
-      .permissions
-      .insert(peer.ip(), now + permission_lifetime);
+    allocation.permissions.insert(peer.ip(), perm_exp);
+    allocation.cached_channel = Some((number.0, peer, ch_exp));
+    allocation.cached_permission = Some((peer.ip(), perm_exp));
     self.success(tuple, &auth, vec![]);
   }
 
@@ -2733,13 +2915,45 @@ fn integrity_setter<'a>(
   }
 }
 
-fn socket_addr_bytes(addr: SocketAddr) -> Vec<u8> {
-  let mut out = match addr.ip() {
-    IpAddr::V4(v4) => v4.octets().to_vec(),
-    IpAddr::V6(v6) => v6.octets().to_vec(),
+fn encode_channel_data_into(
+  number: u16,
+  data: &[u8],
+  padded: bool,
+  out: &mut Vec<u8>,
+) -> bool {
+  let Ok(length) = u16::try_from(data.len()) else {
+    return false;
   };
-  out.extend_from_slice(&addr.port().to_be_bytes());
-  out
+  let pad = if padded {
+    (4 - (data.len() % 4)) % 4
+  } else {
+    0
+  };
+  out.reserve(4 + data.len() + pad);
+  out.extend_from_slice(&number.to_be_bytes());
+  out.extend_from_slice(&length.to_be_bytes());
+  out.extend_from_slice(data);
+  if pad > 0 {
+    const ZEROS: [u8; 3] = [0; 3];
+    out.extend_from_slice(&ZEROS[..pad]);
+  }
+  true
+}
+
+fn socket_addr_bytes_stack(addr: SocketAddr) -> ([u8; 18], usize) {
+  let mut out = [0u8; 18];
+  let ip_len = match addr.ip() {
+    IpAddr::V4(v4) => {
+      out[..4].copy_from_slice(&v4.octets());
+      4
+    }
+    IpAddr::V6(v6) => {
+      out[..16].copy_from_slice(&v6.octets());
+      16
+    }
+  };
+  out[ip_len..ip_len + 2].copy_from_slice(&addr.port().to_be_bytes());
+  (out, ip_len + 2)
 }
 
 fn decode_hex(s: &str) -> Option<Vec<u8>> {

@@ -69,32 +69,47 @@ impl TwccSenderBuilder {
 /// buffer holds 1024 packets by default, and nothing older can be asked for again.
 pub(crate) const REMEMBERED: usize = 1024;
 
+/// Fixed-size ring mapping RTP sequence number → transport-wide sequence number.
+type TwccSlots = Box<[Option<(u16, u16)>]>;
+
 /// Per-stream state.
 struct LocalStream {
   /// Header extension ID for transport-wide CC.
   hdr_ext_id: u8,
-  /// Fixed power-of-2 ring mapping RTP sequence number → transport-wide sequence number
-  /// for the last [`REMEMBERED`] packets of the stream (O(1), zero steady-state allocations).
-  slots: Box<[Option<(u16, u16)>]>,
+  /// Whether this stream can retransmit packets under their original SSRC + sequence number
+  /// (true only for media streams without RTX negotiated).
+  track_first: bool,
+  /// Lazily allocated power-of-2 ring mapping RTP sequence number → transport-wide sequence
+  /// number for the last [`REMEMBERED`] packets of a non-RTX stream. `None` for RTX-enabled
+  /// streams and repair flows (and before the first packet on idle non-RTX streams).
+  slots: Option<TwccSlots>,
 }
 
 impl LocalStream {
-  fn new(hdr_ext_id: u8) -> Self {
+  fn new(hdr_ext_id: u8, track_first: bool) -> Self {
     Self {
       hdr_ext_id,
-      slots: vec![None; REMEMBERED].into_boxed_slice(),
+      track_first,
+      slots: None,
     }
   }
 
   #[inline]
   fn get(&self, rtp_sequence_number: u16) -> Option<u16> {
-    self.slots[(rtp_sequence_number as usize) & (REMEMBERED - 1)]
+    let slots = self.slots.as_deref()?;
+    slots[(rtp_sequence_number as usize) & (REMEMBERED - 1)]
       .and_then(|(seq, twcc)| (seq == rtp_sequence_number).then_some(twcc))
   }
 
   #[inline]
   fn remember(&mut self, rtp_sequence_number: u16, transport_sequence: u16) {
-    self.slots[(rtp_sequence_number as usize) & (REMEMBERED - 1)] =
+    if !self.track_first {
+      return;
+    }
+    let slots = self
+      .slots
+      .get_or_insert_with(|| vec![None; REMEMBERED].into_boxed_slice());
+    slots[(rtp_sequence_number as usize) & (REMEMBERED - 1)] =
       Some((rtp_sequence_number, transport_sequence));
   }
 }
@@ -448,8 +463,12 @@ impl Interceptor for TwccSenderInterceptor {
     if let Some(hdr_ext_id) = stream_supports_twcc(info)
       && hdr_ext_id != 0
     {
+      let uses_rtx = info.ssrc_rtx.is_some() && info.payload_type_rtx.is_some();
       for ssrc in flow_ssrcs(info) {
-        self.streams.insert(ssrc, LocalStream::new(hdr_ext_id));
+        let track_first = ssrc == info.ssrc && !uses_rtx;
+        self
+          .streams
+          .insert(ssrc, LocalStream::new(hdr_ext_id, track_first));
       }
       self.repair_flows.extend(info.ssrc_rtx);
       if info.fec_is_flexfec() {

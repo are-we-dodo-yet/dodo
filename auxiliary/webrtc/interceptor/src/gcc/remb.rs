@@ -543,10 +543,12 @@ impl Interceptor for RembGeneratorInterceptor {
 /// it (the default set puts it at `Slot::Custom(1_900)`).
 #[derive(Default)]
 pub struct AbsSendTimeInterceptor {
-  /// The extension id, by SSRC (media, RTX and FEC of each stream).
-  ids: BTreeMap<u32, u8>,
+  /// `(extension_id, track_first)` by SSRC (media, RTX and FEC of each stream).
+  /// `track_first` is `false` for repair flows and for media SSRCs with RTX negotiated,
+  /// since retransmissions never reuse the original SSRC and sequence number.
+  ids: BTreeMap<u32, (u8, bool)>,
   /// Single-entry cache for the most recently stamped SSRC on the outbound RTP hot path.
-  last_id: Option<(u32, u8)>,
+  last_id: Option<(u32, u8, bool)>,
   epoch: Option<Instant>,
   /// The stamp each recent packet left with: a packet that passes again (a retransmission
   /// sent as it was, no RTX negotiated) keeps it. See [`crate::first_transmission`].
@@ -572,19 +574,22 @@ impl AbsSendTimeInterceptor {
       return;
     }
     let ssrc = packet.header.ssrc;
-    let id = if let Some((cached_ssrc, cached_id)) = self.last_id
+    let (id, track_first) = if let Some((cached_ssrc, cached_id, cached_track)) =
+      self.last_id
       && cached_ssrc == ssrc
     {
-      cached_id
-    } else if let Some(&found) = self.ids.get(&ssrc) {
-      self.last_id = Some((ssrc, found));
-      found
+      (cached_id, cached_track)
+    } else if let Some(&(found_id, found_track)) = self.ids.get(&ssrc) {
+      self.last_id = Some((ssrc, found_id, found_track));
+      (found_id, found_track)
     } else {
       return;
     };
     let sequence_number = packet.header.sequence_number;
     let stamp = self.stamp(now);
-    self.first.remember(ssrc, sequence_number, stamp);
+    if track_first {
+      self.first.remember(ssrc, sequence_number, stamp);
+    }
     let before_hdr = packet.header.marshal_size();
     let _ = packet.header.set_extension_upgrading_slice(id, &stamp);
     let after_hdr = packet.header.marshal_size();
@@ -620,7 +625,8 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for AbsSendTimeInterceptor {
   fn handle_write(&mut self, mut msg: TaggedPacket) -> Result<(), Self::Error> {
     let retransmission = msg.message.has(&crate::Attribute::Retransmission);
     if let Packet::Rtp(packet) = &mut msg.message.packet
-      && let Some(id) = self.ids.get(&packet.header.ssrc).copied()
+      && let Some((id, track_first)) =
+        self.ids.get(&packet.header.ssrc).copied()
     {
       let (ssrc, sequence_number) =
         (packet.header.ssrc, packet.header.sequence_number);
@@ -631,14 +637,16 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for AbsSendTimeInterceptor {
       // the retransmission would be dropped below the interceptors, after the NACK
       // responder made room for it and the congestion controller recorded it as sent.
       // An RTX retransmission is a new packet of the RTX stream and is stamped as one.
-      let again = retransmission
+      let again = (retransmission && track_first)
         .then(|| self.first.of(ssrc, sequence_number).copied())
         .flatten();
       let stamp = match again {
         Some(stamp) => stamp,
         None => {
           let stamp = self.stamp(msg.now);
-          self.first.remember(ssrc, sequence_number, stamp);
+          if track_first {
+            self.first.remember(ssrc, sequence_number, stamp);
+          }
           stamp
         }
       };
@@ -682,8 +690,13 @@ impl Interceptor for AbsSendTimeInterceptor {
   fn bind_local_stream(&mut self, info: &StreamInfo) {
     self.last_id = None;
     if let Some(id) = abs_send_time_id(info) {
+      let uses_rtx = info.ssrc_rtx.is_some() && info.payload_type_rtx.is_some();
       for ssrc in flow_ssrcs(info) {
-        self.ids.insert(ssrc, id);
+        let track_first = ssrc == info.ssrc && !uses_rtx;
+        self.ids.insert(ssrc, (id, track_first));
+        if !track_first {
+          self.first.forget(ssrc);
+        }
       }
     }
   }

@@ -1479,10 +1479,11 @@ impl DefaultMediaChain {
   fn drain_write(&mut self) {
     // Fast path: when only session 0's `RtcpSession` (stage 0, closest to the wire) has
     // pending outbound packets, drain it directly without walking empty stages 17..1.
-    if self.extra_sessions.is_empty()
-      && self.belt.is_empty()
-      && self.stages_above_rtcp_write_quiescent()
-    {
+    let single_empty_belt =
+      self.extra_sessions.is_empty() && self.belt.is_empty();
+    let above_pacer_quiescent =
+      single_empty_belt && self.stages_above_pacer_write_quiescent();
+    if above_pacer_quiescent && self.stages_pacer_to_cc_write_quiescent() {
       if let Some(s0) = self.session0.as_deref_mut() {
         while let Some(pkt) = s0.rtcp_session.poll_write() {
           if self.write_out.is_none() && self.write_spill.is_empty() {
@@ -1495,7 +1496,10 @@ impl DefaultMediaChain {
       self.write_dirty = false;
       return;
     }
-    if self.walk_write_from(17) {
+    // When only stage 7 (`Pacer`) or wire-ward stages (7..=1) have pending writes, skip
+    // walking empty stages 17..=8.
+    let start = if above_pacer_quiescent { 7 } else { 17 };
+    if self.walk_write_from(start) {
       self.read_dirty = true;
       self.write_dirty = true;
     } else {
@@ -1503,8 +1507,8 @@ impl DefaultMediaChain {
     }
   }
 
-  fn stages_above_rtcp_write_quiescent(&self) -> bool {
-    let s0_above_ok = self.session0.as_deref().is_none_or(|s| {
+  fn stages_pacer_to_cc_write_quiescent(&self) -> bool {
+    let s0_ok = self.session0.as_deref().is_none_or(|s| {
       s.cc.write_quiescent()
         && s
           .twcc_sender
@@ -1516,18 +1520,23 @@ impl DefaultMediaChain {
           .as_ref()
           .is_none_or(Interceptor::write_quiescent)
         && s.pacer.write_quiescent()
-        && s
-          .twcc_receiver
-          .as_ref()
-          .is_none_or(Interceptor::write_quiescent)
-        && s.rfc8888.as_ref().is_none_or(Interceptor::write_quiescent)
     });
-    s0_above_ok
+    s0_ok
       && self
         .ntp_timestamp
         .as_ref()
         .is_none_or(Interceptor::write_quiescent)
       && self.abs_send_time.write_quiescent()
+  }
+
+  fn stages_above_pacer_write_quiescent(&self) -> bool {
+    let s0_above_ok = self.session0.as_deref().is_none_or(|s| {
+      s.twcc_receiver
+        .as_ref()
+        .is_none_or(Interceptor::write_quiescent)
+        && s.rfc8888.as_ref().is_none_or(Interceptor::write_quiescent)
+    });
+    s0_above_ok
       && self.nack_responder.write_quiescent()
       && self.remb_generator.write_quiescent()
       && self.xr_report.write_quiescent()
@@ -1539,6 +1548,11 @@ impl DefaultMediaChain {
       && self.key_frame_requests.write_quiescent()
       && self.tstn_responder.write_quiescent()
       && self.noop.write_quiescent()
+  }
+
+  fn stages_above_rtcp_write_quiescent(&self) -> bool {
+    self.stages_above_pacer_write_quiescent()
+      && self.stages_pacer_to_cc_write_quiescent()
   }
 
   /// Direct in-place outbound RTP fast path for bundled single-session steady state.

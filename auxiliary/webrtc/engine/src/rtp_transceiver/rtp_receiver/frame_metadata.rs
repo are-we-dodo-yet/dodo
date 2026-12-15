@@ -179,21 +179,26 @@ impl DescriptorStream {
   }
 }
 
-/// The arrival of the packets of one frame (one SSRC and RTP timestamp).
-#[derive(Debug, Clone)]
+/// The arrival of the packets of one frame (one SSRC and RTP timestamp), stored compactly
+/// (16 bytes) relative to [`FrameRecords::epoch`].
+#[derive(Debug, Clone, Copy)]
 struct FrameArrival {
   ssrc: u32,
   rtp_timestamp: u32,
-  last_receive: Instant,
-  capture_time: Option<f64>,
-  sender_capture_time_offset: Option<f64>,
+  last_receive_ns: u64,
 }
+
+/// Optional capture-time record `(ssrc, rtp_timestamp, capture_time, offset)`.
+type CaptureRecord = (u32, u32, f64, Option<f64>);
 
 /// What a receiver records of the packets it delivers, for
 /// [`RTCRtpReceiver::encoded_frame_metadata`](super::RTCRtpReceiver::encoded_frame_metadata).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct FrameRecords {
+  epoch: Option<Instant>,
   arrivals: VecDeque<FrameArrival>,
+  /// Optional capture-time records, allocated only when `abs-capture-time` is actually present.
+  captures: Option<VecDeque<CaptureRecord>>,
   descriptors: Vec<DescriptorStream>,
   /// The last frame size of each stream and spatial layer.
   sizes: Vec<(u32, u32, u16, u16)>,
@@ -202,6 +207,33 @@ pub(crate) struct FrameRecords {
 }
 
 impl FrameRecords {
+  fn record_capture(
+    &mut self,
+    ssrc: u32,
+    rtp_timestamp: u32,
+    capture: (Option<f64>, Option<f64>),
+  ) {
+    let Some(capture_time) = capture.0 else {
+      return;
+    };
+    let captures = self.captures.get_or_insert_with(VecDeque::new);
+    if let Some(existing) = captures
+      .iter_mut()
+      .rev()
+      .find(|c| c.0 == ssrc && c.1 == rtp_timestamp)
+    {
+      if existing.2.is_nan() {
+        existing.2 = capture_time;
+        existing.3 = capture.1;
+      }
+      return;
+    }
+    if captures.len() >= MAX_FRAME_RECORDS {
+      captures.pop_front();
+    }
+    captures.push_back((ssrc, rtp_timestamp, capture_time, capture.1));
+  }
+
   /// Records a packet delivered to the application at `now`: its frame's arrival and
   /// capture time, and its Dependency Descriptor (`descriptor`, the extension's payload).
   pub(crate) fn record(
@@ -211,15 +243,17 @@ impl FrameRecords {
     capture: (Option<f64>, Option<f64>),
     descriptor: Option<&[u8]>,
   ) {
+    let epoch = *self.epoch.get_or_insert(now);
+    let last_receive_ns = now
+      .saturating_duration_since(epoch)
+      .as_nanos()
+      .min(u128::from(u64::MAX)) as u64;
     let mut matched = false;
     if let Some(back) = self.arrivals.back_mut()
       && back.ssrc == header.ssrc
     {
       if back.rtp_timestamp == header.timestamp {
-        back.last_receive = now;
-        if back.capture_time.is_none() {
-          (back.capture_time, back.sender_capture_time_offset) = capture;
-        }
+        back.last_receive_ns = last_receive_ns;
         matched = true;
       } else if header.timestamp.wrapping_sub(back.rtp_timestamp) < 0x8000_0000
       {
@@ -231,9 +265,7 @@ impl FrameRecords {
         self.arrivals.push_back(FrameArrival {
           ssrc: header.ssrc,
           rtp_timestamp: header.timestamp,
-          last_receive: now,
-          capture_time: capture.0,
-          sender_capture_time_offset: capture.1,
+          last_receive_ns,
         });
         matched = true;
       }
@@ -246,11 +278,7 @@ impl FrameRecords {
         .find(|a| a.ssrc == header.ssrc && a.rtp_timestamp == header.timestamp)
       {
         Some(arrival) => {
-          arrival.last_receive = now;
-          if arrival.capture_time.is_none() {
-            (arrival.capture_time, arrival.sender_capture_time_offset) =
-              capture;
-          }
+          arrival.last_receive_ns = last_receive_ns;
         }
         None => {
           if self.arrivals.len() >= MAX_FRAME_RECORDS {
@@ -259,12 +287,13 @@ impl FrameRecords {
           self.arrivals.push_back(FrameArrival {
             ssrc: header.ssrc,
             rtp_timestamp: header.timestamp,
-            last_receive: now,
-            capture_time: capture.0,
-            sender_capture_time_offset: capture.1,
+            last_receive_ns,
           });
         }
       }
+    }
+    if capture.0.is_some() {
+      self.record_capture(header.ssrc, header.timestamp, capture);
     }
     if let Some(data) = descriptor {
       self.record_descriptor(header.ssrc, data);
@@ -351,15 +380,21 @@ impl FrameRecords {
     mime_type: String,
   ) -> RTCEncodedFrameMetadata {
     let arrival = self.arrival(first.ssrc, first.timestamp);
+    let capture = self.captures.as_ref().and_then(|c| {
+      c.iter()
+        .rev()
+        .find(|e| e.0 == first.ssrc && e.1 == first.timestamp)
+    });
     RTCEncodedFrameMetadata {
       synchronization_source: first.ssrc,
       payload_type: first.payload_type,
       contributing_sources: first.csrc.clone(),
       rtp_timestamp: first.timestamp,
-      receive_time: arrival.map(|a| a.last_receive),
-      capture_time: arrival.and_then(|a| a.capture_time),
-      sender_capture_time_offset: arrival
-        .and_then(|a| a.sender_capture_time_offset),
+      receive_time: arrival.zip(self.epoch).map(|(a, epoch)| {
+        epoch + std::time::Duration::from_nanos(a.last_receive_ns)
+      }),
+      capture_time: capture.map(|c| c.2),
+      sender_capture_time_offset: capture.and_then(|c| c.3),
       remote_capture_time: None,
       mime_type,
     }

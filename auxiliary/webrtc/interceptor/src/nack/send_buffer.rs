@@ -5,17 +5,20 @@ const UINT16_SIZE_HALF: u16 = 1 << 15;
 
 /// Buffer for storing sent RTP packets to enable NACK-based retransmission.
 ///
-/// The buffer uses a circular array indexed by sequence number to store
-/// packets. When a NACK is received, packets can be retrieved by sequence
-/// number for retransmission.
+/// The buffer uses a lazily allocated, power-of-two circular array indexed by
+/// sequence number. It starts empty, allocates a small initial ring on first
+/// write, and doubles up to `max_size` only when a live (non-expired) packet
+/// would otherwise be overwritten. Low-rate tracks therefore keep a compact
+/// ring while high-rate tracks grow to the full configured `max_size`.
 pub(crate) struct SendBuffer {
-  /// Circular buffer of packets.
+  /// Circular buffer of packets (empty until first packet is added).
   packets: Vec<Option<rtp::Packet>>,
-  /// Size of the buffer (must be power of 2).
+  /// Configured maximum size (power of 2, 1..=32768).
+  max_size: u16,
+  /// Current allocated size (0 until first packet, then power of 2 <= `max_size`).
   size: u16,
-  /// `size - 1`, used to index the circular buffer with `& mask` instead of
-  /// `% size`. Since `size` is a runtime value the compiler can't prove is a
-  /// power of two, `% size` would emit a real integer division per lookup.
+  /// `size.saturating_sub(1)`, used to index the circular buffer with `& mask`
+  /// instead of `% size`.
   mask: u16,
   /// Highest sequence number added.
   highest_added: u16,
@@ -23,8 +26,11 @@ pub(crate) struct SendBuffer {
   started: bool,
 }
 
+/// Initial allocated ring size on first packet write (capped at `max_size`).
+const INITIAL_SIZE: u16 = 16;
+
 impl SendBuffer {
-  /// Create a new send buffer with the specified size.
+  /// Create a new send buffer with the specified maximum size.
   ///
   /// Size must be a power of 2 between 1 and 32768 (inclusive).
   /// Returns `None` if the size is invalid.
@@ -36,18 +42,104 @@ impl SendBuffer {
     }
 
     Some(Self {
-      packets: vec![None; size as usize],
-      size,
-      mask: size - 1,
+      packets: Vec::new(),
+      max_size: size,
+      size: 0,
+      mask: 0,
       highest_added: 0,
       started: false,
     })
   }
 
+  fn ensure_allocated(&mut self) {
+    if self.size == 0 {
+      let initial = self.max_size.min(INITIAL_SIZE);
+      self.packets = vec![None; initial as usize];
+      self.size = initial;
+      self.mask = initial - 1;
+    }
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn grow(&mut self) {
+    debug_assert!(self.size > 0 && self.size < self.max_size);
+    let new_size = (self.size << 1).min(self.max_size);
+    let new_mask = new_size - 1;
+    let mut new_packets = Vec::with_capacity(new_size as usize);
+    new_packets.resize_with(new_size as usize, || None);
+    for packet in self.packets.drain(..).flatten() {
+      let idx = (packet.header.sequence_number & new_mask) as usize;
+      new_packets[idx] = Some(packet);
+    }
+    self.packets = new_packets;
+    self.size = new_size;
+    self.mask = new_mask;
+  }
+
+  #[inline]
+  fn grow_for_seq(
+    &mut self,
+    seq: u16,
+    diff: u16,
+    is_live: &impl Fn(u16) -> bool,
+  ) {
+    if self.size >= self.max_size {
+      return;
+    }
+    if diff == 1 {
+      // Fast path: sequential packet — grow only if the single target slot holds a live packet.
+      while self.size < self.max_size
+        && self.packets[(seq & self.mask) as usize]
+          .as_ref()
+          .is_some_and(|p| {
+            p.header.sequence_number != seq && is_live(p.header.sequence_number)
+          })
+      {
+        self.grow();
+      }
+    } else if diff < UINT16_SIZE_HALF {
+      while self.size < self.max_size {
+        let steps = diff.min(self.size);
+        let mut collision = false;
+        let mut i = self.highest_added.wrapping_add(1);
+        for _ in 0..steps {
+          if let Some(p) = self.packets[(i & self.mask) as usize].as_ref()
+            && p.header.sequence_number != i
+            && seq.wrapping_sub(p.header.sequence_number) < self.max_size
+            && is_live(p.header.sequence_number)
+          {
+            collision = true;
+            break;
+          }
+          i = i.wrapping_add(1);
+        }
+        if collision {
+          self.grow();
+        } else {
+          break;
+        }
+      }
+    } else {
+      let back = self.highest_added.wrapping_sub(seq);
+      if back < self.max_size {
+        while self.size < self.max_size && back >= self.size {
+          self.grow();
+        }
+      }
+    }
+  }
+
   /// Add a copy of `packet` to the buffer, reusing the evicted slot's `csrc` and `extensions`
   /// `Vec` allocations when overwriting an occupied ring slot (0 heap allocations in steady
-  /// state).
-  pub(crate) fn add_cloned(&mut self, packet: &rtp::Packet) {
+  /// state). Grows the ring lazily up to `max_size` only if a slot to be overwritten holds a
+  /// packet for which `is_live(existing_seq)` returns `true`.
+  pub(crate) fn add_cloned_with_live(
+    &mut self,
+    packet: &rtp::Packet,
+    is_live: impl Fn(u16) -> bool,
+  ) {
+    self.ensure_allocated();
     let seq = packet.header.sequence_number;
 
     if !self.started {
@@ -60,9 +152,12 @@ impl SendBuffer {
     let diff = seq.wrapping_sub(self.highest_added);
     if diff == 0 {
       return;
-    } else if diff < UINT16_SIZE_HALF {
+    }
+    self.grow_for_seq(seq, diff, &is_live);
+    if diff < UINT16_SIZE_HALF {
+      let clear_count = diff.saturating_sub(1).min(self.size);
       let mut i = self.highest_added.wrapping_add(1);
-      while i != seq {
+      for _ in 0..clear_count {
         let idx = (i & self.mask) as usize;
         self.packets[idx] = None;
         i = i.wrapping_add(1);
@@ -92,8 +187,10 @@ impl SendBuffer {
     }
   }
 
-  /// Add an RTP packet to the buffer.
+  /// Add an RTP packet to the buffer, growing up to `max_size` as needed.
+  #[cfg(test)]
   pub(crate) fn add(&mut self, packet: rtp::Packet) {
+    self.ensure_allocated();
     let seq = packet.header.sequence_number;
 
     if !self.started {
@@ -107,11 +204,14 @@ impl SendBuffer {
     if diff == 0 {
       // Duplicate, ignore
       return;
-    } else if diff < UINT16_SIZE_HALF {
+    }
+    self.grow_for_seq(seq, diff, &|_| true);
+    if diff < UINT16_SIZE_HALF {
       // Positive diff: seq > highest_added
       // Clear packets between highest_added and seq
+      let clear_count = diff.saturating_sub(1).min(self.size);
       let mut i = self.highest_added.wrapping_add(1);
-      while i != seq {
+      for _ in 0..clear_count {
         let idx = (i & self.mask) as usize;
         self.packets[idx] = None;
         i = i.wrapping_add(1);
@@ -129,7 +229,7 @@ impl SendBuffer {
   /// Returns `None` if the packet is not in the buffer (either too old,
   /// never received, or was cleared).
   pub(crate) fn get(&self, seq: u16) -> Option<&rtp::Packet> {
-    if !self.started {
+    if !self.started || self.size == 0 {
       return None;
     }
 

@@ -1086,6 +1086,9 @@ pub struct RTCPeerConnection {
   /// The marked media flows watched for blocking, and those turned back to Default
   /// Forwarding (RFC 8835 section 4.2; `priority.rs`).
   pub(crate) dscp_fallback: Option<Box<priority::DscpFallback>>,
+  /// Sorted `(ssrc, effective_dscp)` cache for O(log N) outbound RTP DSCP lookup when a
+  /// peer connection has more than 2 transceivers (`priority.rs`).
+  pub(crate) rtp_dscp_cache: Option<Box<[(u32, u8)]>>,
   /// The data channels' send rate and the bound on their association (RFC 8836 section 2,
   /// requirement 6a; `priority.rs`).
   pub(crate) data_channel_coupling: priority::DataChannelCoupling,
@@ -3779,6 +3782,15 @@ impl RTCPeerConnection {
         }
       }
 
+      // Share identical negotiated codec lists across transceivers (big RSS win in
+      // multi-track rooms where N-1 video sections negotiate the same codec table).
+      if self.rtp_transceivers.len() > 1 {
+        let mut codec_pool = Vec::with_capacity(4);
+        for transceiver in &mut self.rtp_transceivers {
+          transceiver.dedup_codec_lists(&mut codec_pool);
+        }
+      }
+
       // A remote description that describes one of this side's SSRCs (RFC 5576 5).
       self.resolve_signalled_ssrc_collisions(parsed_remote_description);
 
@@ -6015,6 +6027,7 @@ impl RTCPeerConnection {
           );
           self.inherit_header_extensions_to_negotiate(&mut transceiver);
           self.rtp_transceivers.push(transceiver);
+          self.rtp_dscp_cache = None;
         }
       }
     }

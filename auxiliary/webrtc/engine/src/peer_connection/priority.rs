@@ -471,6 +471,12 @@ impl crate::peer_connection::RTCPeerConnection {
   /// controller (`interceptor::FlowCodepoints`).
   pub(crate) fn write_flow_codepoints(&mut self) -> crate::Result<()> {
     let codepoints = self.flow_codepoints();
+    self.rtp_dscp_cache =
+      if self.rtp_transceivers.len() > 2 && !codepoints.is_empty() {
+        Some(codepoints.clone().into_boxed_slice())
+      } else {
+        None
+      };
     let now = self.pipeline_context.now;
     Ok(self.interceptor.handle_write(
       interceptor::FlowCodepoints::new(codepoints).into_packet(now),
@@ -865,6 +871,12 @@ impl crate::peer_connection::RTCPeerConnection {
   /// The DSCP of the encoding that sends (or repairs) `ssrc`: its RFC 8837 codepoint, or DF
   /// once the fallback turned the flow back.
   fn rtp_dscp(&self, ssrc: u32) -> Option<u8> {
+    if let Some(cache) = self.rtp_dscp_cache.as_deref() {
+      return cache
+        .binary_search_by_key(&ssrc, |&(s, _)| s)
+        .ok()
+        .map(|idx| cache[idx].1);
+    }
     let (primary, dscp) = self.flow_dscp(ssrc)?;
     Some(
       if self

@@ -555,6 +555,9 @@ pub struct PacerInterceptor {
   flows: Vec<FairFlow>,
   /// Start-time fair queuing's virtual time: the start tag of the new media served last.
   virtual_time: f64,
+  /// Cached result of [`Self::compute_next_index`] for the current queue/flow state so
+  /// repeated `poll_timeout` calls avoid rescanning the queue.
+  cached_next_index: Option<usize>,
   /// The RTP timestamp of the newest frame discarded on each stream: its packets written
   /// later are discarded too.
   discarded_frame: BTreeMap<u32, u32>,
@@ -616,6 +619,7 @@ impl PacerInterceptor {
       priorities: Vec::new(),
       flows: Vec::new(),
       virtual_time: 0.0,
+      cached_next_index: None,
       discarded_frame: BTreeMap::new(),
       paused: false,
       pause_began: None,
@@ -854,6 +858,7 @@ impl PacerInterceptor {
     let key = self.flow_key(rtp.header.ssrc);
     let index = self.flow_index(key);
     self.flows[index].queued += 1;
+    self.cached_next_index = None;
   }
 
   /// Queued new media leaves the queue without being sent (discarded or dropped).
@@ -864,6 +869,7 @@ impl PacerInterceptor {
     if let Some(index) = self.flow_of(packet) {
       let flow = &mut self.flows[index];
       flow.queued = flow.queued.saturating_sub(1);
+      self.cached_next_index = None;
     }
   }
 
@@ -888,15 +894,24 @@ impl PacerInterceptor {
       flow.queued = flow.queued.saturating_sub(1);
       self.virtual_time = start;
     }
+    self.cached_next_index = None;
   }
 
   /// The index in the queue of the packet to leave next when the budget allows (see the
   /// order of service): the front while it is a retransmission (they wait at the front) or
   /// while one stream has new media waiting; otherwise the oldest packet of the stream
-  /// whose start tag is lowest, the older stream's on a tie. Allocates nothing: the flows
-  /// are a few entries, and the queue is searched only as far as that stream's oldest
-  /// packet.
-  fn next_index(&self) -> usize {
+  /// whose start tag is lowest, the older stream's on a tie. Cached across `poll_timeout`
+  /// calls until the queue or flow state changes.
+  fn next_index(&mut self) -> usize {
+    if let Some(index) = self.cached_next_index {
+      return index;
+    }
+    let index = self.compute_next_index();
+    self.cached_next_index = Some(index);
+    index
+  }
+
+  fn compute_next_index(&self) -> usize {
     if self.flows.len() < 2 {
       return 0;
     }
@@ -908,15 +923,33 @@ impl PacerInterceptor {
     }
     let mut waiting = 0;
     let mut lowest = f64::INFINITY;
+    let mut lowest_ssrc = 0u32;
+    let mut lowest_count = 0usize;
     // Held audio is not in this queue (see `audio_turn`).
     for flow in self.flows.iter().filter(|flow| !flow.audio) {
       if flow.queued > 0 {
         waiting += 1;
-        lowest = lowest.min(flow.start(self.virtual_time));
+        let start = flow.start(self.virtual_time);
+        if start < lowest {
+          lowest = start;
+          lowest_ssrc = flow.ssrc;
+          lowest_count = 1;
+        } else if start == lowest {
+          lowest_count += 1;
+        }
       }
     }
     if waiting < 2 {
       return 0;
+    }
+    if lowest_count == 1 && self.repaired_by.is_empty() {
+      return self
+                .queue
+                .iter()
+                .position(|packet| {
+                    matches!(&packet.message.packet, Packet::Rtp(rtp) if rtp.header.ssrc == lowest_ssrc)
+                })
+                .unwrap_or(0);
     }
     self
       .queue
@@ -979,6 +1012,7 @@ impl PacerInterceptor {
       flow.queued = flow.queued.saturating_sub(1);
     }
     self.virtual_time = start;
+    self.cached_next_index = None;
   }
 
   /// Holds an audio packet above its stream's share until its turn (see the order of
@@ -1108,7 +1142,7 @@ impl PacerInterceptor {
 
   /// The instant the next packet can be released: the head of the media queue, or of the
   /// padding while no media waits (padding has no queue time bound to wake for).
-  fn next_release(&self) -> Option<Instant> {
+  fn next_release(&mut self) -> Option<Instant> {
     let media = self.next_queue_release();
     if self.held_audio.is_empty() {
       return media;
@@ -1126,14 +1160,16 @@ impl PacerInterceptor {
   }
 
   /// [`Self::next_release`] of the media queue and the padding.
-  fn next_queue_release(&self) -> Option<Instant> {
-    let Some(head) = self.queue.front() else {
+  fn next_queue_release(&mut self) -> Option<Instant> {
+    if self.queue.is_empty() {
       let (_, head) = self.padding.front()?;
       return self.bucket().releasable_at(Self::bits_of(head));
-    };
+    }
     // The budget is waited for by the packet whose turn it is (the share by priority), the
     // queue time bound by the oldest.
-    let next = self.queue.get(self.next_index()).unwrap_or(head);
+    let index = self.next_index();
+    let head = self.queue.front()?;
+    let next = self.queue.get(index).unwrap_or(head);
     let by_budget =
       self.bucket().releasable_at(Self::bits_of(next)).map(|at| {
         // While the rate is raised it moves with every call, and the instant computed at
@@ -1394,6 +1430,7 @@ impl PacerInterceptor {
     self.release_held_audio(now);
     self.flows.clear();
     self.virtual_time = 0.0;
+    self.cached_next_index = None;
     self.flushes += 1;
     let mut asked: BTreeSet<u32> = BTreeSet::new();
     for (ssrc, packets) in &streams {
@@ -1539,6 +1576,7 @@ impl PacerInterceptor {
   fn set_priorities(&mut self, weights: &[(u32, f64)]) {
     self.priorities.clear();
     self.priorities.extend_from_slice(weights);
+    self.cached_next_index = None;
     for index in 0..self.flows.len() {
       self.flows[index].weight = self.weight_for(self.flows[index].ssrc);
     }
@@ -1590,6 +1628,7 @@ impl PacerInterceptor {
       }
     }
     self.queue = kept;
+    self.cached_next_index = None;
     if self.queue.is_empty() {
       self.queued_bits = 0.0;
     }
@@ -1666,6 +1705,7 @@ impl PacerInterceptor {
       }
     }
     self.queue = kept;
+    self.cached_next_index = None;
     for packet in &discarded {
       self.uncount(packet);
     }
@@ -1938,6 +1978,10 @@ struct ActiveProbe {
   bucket: LeakyBucket,
   remaining_bits: f64,
   started: Instant,
+  /// `true` once padding written for this cluster has been queued, so when `padding` drains
+  /// empty the cluster closes immediately rather than staying open for slow media to dilute
+  /// its send span.
+  padded: bool,
 }
 
 impl Protocol<TaggedPacket, TaggedPacket, ()> for PacerInterceptor {
@@ -1992,14 +2036,30 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for PacerInterceptor {
     if let Some(request) = msg.message.custom::<ProbeRequest>().copied() {
       // A cluster still being sent is over: the new one takes its place.
       self.end_probe();
-      let mut bucket = LeakyBucket::new(request.bits_per_second)
-        .with_burst_bits(crate::pacing::pacer::MIN_BURST_BITS);
+      // Keep the burst at least `MIN_BURST_BITS` (1 packet for low/medium rates <= 6 Mbit/s),
+      // while scaling with a 2 ms burst window at high rates (capped at 1/3 of the cluster so
+      // departure timestamps always span multiple ticks for `probe_estimate`). Otherwise a
+      // 1-packet burst at 30+ Mbit/s asks for sub-millisecond timer wakes that stall behind
+      // 1 ms OS poll granularity and collapse the probe's effective send rate.
+      const PROBE_BURST_TIME: Duration = Duration::from_millis(2);
+      // Cap the burst at 1/3 of the effective padded cluster (at most 64 × 267 B when
+      // padded) so departure timestamps always span multiple ticks for `probe_estimate`.
+      const MAX_PADDED_CLUSTER_BITS: f64 = 64.0 * 267.0 * 8.0;
+      let cluster_bits = request.octets as f64 * 8.0;
+      let burst_cap = (cluster_bits.min(MAX_PADDED_CLUSTER_BITS)) / 3.0;
+      let probe_burst = (request.bits_per_second
+        * PROBE_BURST_TIME.as_secs_f64())
+      .min(burst_cap)
+      .max(crate::pacing::pacer::MIN_BURST_BITS);
+      let mut bucket =
+        LeakyBucket::new(request.bits_per_second).with_burst_bits(probe_burst);
       bucket.refill(msg.now);
       self.probe = Some(ActiveProbe {
         cluster: request.cluster,
         bucket,
-        remaining_bits: request.octets as f64 * 8.0,
+        remaining_bits: cluster_bits,
         started: msg.now,
+        padded: false,
       });
       // What waits in the media queue leaves first and fills the cluster: the
       // responder is asked for the rest only.
@@ -2221,7 +2281,10 @@ impl PacerInterceptor {
       if self.padding.len() >= self.queue_limit {
         self.padding_discarded += 1;
       } else {
-        let cluster = self.probe.as_ref().map(|probe| probe.cluster);
+        let cluster = self.probe.as_mut().map(|probe| {
+          probe.padded = true;
+          probe.cluster
+        });
         self.padding.push_back((cluster, msg));
       }
       return Ok(not_sending);
@@ -2258,6 +2321,7 @@ impl PacerInterceptor {
         }
         _ => {
           if let Some(mut oldest) = self.queue.pop_front() {
+            self.cached_next_index = None;
             let bits = Self::bits_of(&oldest);
             self.queued_bits -= bits;
             if self.queue_overflow == QueueOverflow::Drain {
@@ -2313,6 +2377,7 @@ impl PacerInterceptor {
             .unwrap_or(end)
         });
       self.queue.insert(at, msg);
+      self.cached_next_index = None;
       if at == 0 {
         // First in line now: it may leave at once if the budget allows.
         self.release_due(now);
@@ -2322,6 +2387,7 @@ impl PacerInterceptor {
     }
     self.count_queued(&msg);
     self.queue.push_back(msg);
+    self.cached_next_index = None;
     self.follow_queue(now);
     Ok(not_sending)
   }
@@ -2373,6 +2439,7 @@ impl PacerInterceptor {
           // of its stream (see "Discarding media").
           if head.message.has(&Attribute::Retransmission) {
             if let Some(dropped) = self.queue.pop_front() {
+              self.cached_next_index = None;
               self.retransmission_dropped(&dropped);
             }
             self.queued_bits = (self.queued_bits - bits).max(0.0);
@@ -2396,6 +2463,7 @@ impl PacerInterceptor {
 
       let mut packet =
         self.queue.remove(index).expect("index within the queue");
+      self.cached_next_index = None;
       self.charge(&packet);
       self.queued_bits = (self.queued_bits - bits).max(0.0);
       // Rule 3: the packet departs now. Anything below recording departure — the send
@@ -2420,6 +2488,11 @@ impl PacerInterceptor {
           self.padding.pop_front().expect("front just checked");
         packet.now = now;
         self.release(packet, bits);
+      }
+      if self.padding.is_empty()
+        && self.probe.as_ref().is_some_and(|p| p.padded)
+      {
+        self.end_probe();
       }
     }
     self.follow_queue(now);
@@ -2471,9 +2544,86 @@ impl Interceptor for PacerInterceptor {
         self.flexfec_flows.extend(info.ssrc_fec);
       }
     }
+    self.cached_next_index = None;
   }
 
   fn unbind_local_stream(&mut self, info: &StreamInfo) {
+    let is_unbound = |packet: &TaggedPacket| {
+      matches!(
+          &packet.message.packet,
+          Packet::Rtp(rtp)
+              if rtp.header.ssrc == info.ssrc
+                  || info.ssrc_rtx == Some(rtp.header.ssrc)
+                  || info.ssrc_fec == Some(rtp.header.ssrc)
+      )
+    };
+    if !self.queue.is_empty() {
+      let mut kept = VecDeque::with_capacity(self.queue.len());
+      for packet in std::mem::take(&mut self.queue) {
+        if is_unbound(&packet) {
+          self.queued_bits =
+            (self.queued_bits - Self::bits_of(&packet)).max(0.0);
+          self.uncount(&packet);
+          if packet.message.has(&Attribute::Retransmission)
+            && !Self::is_padding(&packet)
+          {
+            self.retransmission_dropped(&packet);
+          }
+        } else {
+          kept.push_back(packet);
+        }
+      }
+      self.queue = kept;
+      if self.queue.is_empty() {
+        self.queued_bits = 0.0;
+      }
+    }
+    if !self.held_audio.is_empty() {
+      for packet in std::mem::take(&mut self.held_audio) {
+        if is_unbound(&packet) {
+          self.unhold(&packet);
+          if packet.message.has(&Attribute::Retransmission)
+            && !Self::is_padding(&packet)
+          {
+            self.retransmission_dropped(&packet);
+          }
+        } else {
+          self.held_audio.push_back(packet);
+        }
+      }
+    }
+    if !self.padding.is_empty() {
+      let mut padding = VecDeque::with_capacity(self.padding.len());
+      for (cluster, packet) in std::mem::take(&mut self.padding) {
+        if is_unbound(&packet) {
+          self.padding_discarded += 1;
+        } else {
+          padding.push_back((cluster, packet));
+        }
+      }
+      self.padding = padding;
+      if self.padding.is_empty()
+        && self.probe.as_ref().is_some_and(|p| p.padded)
+      {
+        self.end_probe();
+      }
+    }
+    if !self.released.is_empty() {
+      let mut released = VecDeque::with_capacity(self.released.len());
+      for packet in std::mem::take(&mut self.released) {
+        if is_unbound(&packet) {
+          if packet.message.has(&Attribute::Retransmission)
+            && !Self::is_padding(&packet)
+          {
+            self.retransmission_dropped(&packet);
+          }
+        } else {
+          released.push_back(packet);
+        }
+      }
+      self.released = released;
+    }
+    self.cached_next_index = None;
     self.video.remove(&info.ssrc);
     for ssrc in crate::twcc::flow_ssrcs(info) {
       self.audio.remove(&ssrc);

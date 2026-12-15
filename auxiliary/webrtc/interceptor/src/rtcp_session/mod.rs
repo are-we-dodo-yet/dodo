@@ -8,6 +8,7 @@ pub(crate) mod scheduler;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
@@ -928,6 +929,7 @@ impl RtcpSessionBuilder {
       started: false,
       left: false,
       locals: Vec::new(),
+      local_indices: HashMap::new(),
       departing: Vec::new(),
       remotes: BTreeMap::new(),
       remote_order: Vec::new(),
@@ -1261,6 +1263,8 @@ pub struct RtcpSessionInterceptor {
   left: bool,
   /// In the order they were bound.
   locals: Vec<Local>,
+  /// O(1) SSRC → index map into `locals`, populated only when `locals.len() > 4`.
+  local_indices: HashMap<u32, usize>,
   /// Local SSRCs unbound since the chain was last driven: each says BYE unless bound again.
   departing: Vec<Local>,
   /// The SDES items of a local SSRC after its CNAME ([`RtcpSessionControl::StreamIdentifiers`]).
@@ -1610,7 +1614,22 @@ impl RtcpSessionInterceptor {
   // ---- who is in the session -------------------------------------------------------
 
   fn local_index(&self, ssrc: u32) -> Option<usize> {
+    if !self.local_indices.is_empty() {
+      return self.local_indices.get(&ssrc).copied();
+    }
     self.locals.iter().position(|local| local.ssrc == ssrc)
+  }
+
+  fn rebuild_local_indices(&mut self) {
+    if self.locals.len() <= 4 {
+      self.local_indices.clear();
+      return;
+    }
+    self.local_indices.clear();
+    self.local_indices.reserve(self.locals.len());
+    for (idx, local) in self.locals.iter().enumerate() {
+      self.local_indices.insert(local.ssrc, idx);
+    }
   }
 
   fn ssrc_in_use(&self, ssrc: u32) -> bool {
@@ -1663,6 +1682,7 @@ impl RtcpSessionInterceptor {
       (true, Some(index)) => {
         let local = self.locals.remove(index);
         self.departing.push(local);
+        self.rebuild_local_indices();
       }
       (false, None) if !self.left => {
         let mut random =
@@ -1676,6 +1696,7 @@ impl RtcpSessionInterceptor {
           90_000,
           self.wall_clock,
         ));
+        self.rebuild_local_indices();
       }
       _ => {}
     }
@@ -2386,6 +2407,7 @@ impl RtcpSessionInterceptor {
         90_000,
         self.wall_clock,
       ));
+      self.rebuild_local_indices();
       self.emit(now, RtcpSessionEvent::SsrcCollision { ssrc, replacement });
       self.needs_sync = true;
       self.sync(now);
@@ -4604,6 +4626,7 @@ impl RtcpSessionInterceptor {
         self.left = true;
         self.needs_sync = true;
         self.departing.append(&mut self.locals);
+        self.local_indices.clear();
         self.pending.clear();
         self.repeats.clear();
         self.early_at = None;
@@ -5317,6 +5340,7 @@ impl Interceptor for RtcpSessionInterceptor {
       local.stream.set_payload_clock_rates(rates);
       self.locals.push(local);
     }
+    self.rebuild_local_indices();
     self.sync_reporter();
     self.needs_sync = true;
   }
@@ -5332,6 +5356,7 @@ impl Interceptor for RtcpSessionInterceptor {
       if let Some(index) = self.local_index(ssrc) {
         let local = self.locals.remove(index);
         self.departing.push(local);
+        self.rebuild_local_indices();
       }
     }
     self.needs_sync = true;
@@ -5349,6 +5374,7 @@ impl Interceptor for RtcpSessionInterceptor {
     {
       if let Some(index) = self.local_index(ssrc) {
         self.locals.remove(index);
+        self.rebuild_local_indices();
       }
     }
     self.needs_sync = true;

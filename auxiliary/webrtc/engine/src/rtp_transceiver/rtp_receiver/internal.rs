@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -115,7 +116,7 @@ pub(crate) struct RTCRtpReceiverInternal {
   /// carries no RID arrives (`InterceptorHandler::bind_declared_in_rid_section`); a packet
   /// that carries a RID is bound by its rid, as without them.
   declared_codings: Vec<RTCRtpCodingParameters>,
-  receive_codecs: Vec<RTCRtpCodecParameters>,
+  receive_codecs: Arc<[RTCRtpCodecParameters]>,
   /// The formats this endpoint's applied answer listed for the section beyond the offer's
   /// (RFC 9429 section 5.3.1: "Any currently available media formats that are not present
   /// in the current remote description MUST be added"), which it is therefore "willing to
@@ -185,7 +186,7 @@ impl RTCRtpReceiverInternal {
       receive_codings,
       declared_codings: vec![],
 
-      receive_codecs: vec![],
+      receive_codecs: Arc::from([]),
       answered_formats: vec![],
       offered: None,
       associated_media_stream_ids: vec![],
@@ -996,7 +997,26 @@ impl RTCRtpReceiverInternal {
     &mut self,
     media_engine: &MediaEngine,
   ) -> RTCRtpReceiveParameters {
-    let mut parameters = self.get_parameters(media_engine).clone();
+    // Avoid eagerly populating `self.last_returned_parameters` during internal stream
+    // binding (saves ~17 KiB of cloned codec parameters per receiver when the application
+    // never calls `RTCRtpReceiver::get_parameters`).
+    let mut parameters =
+      if let Some(cached) = self.last_returned_parameters.as_ref() {
+        cached.clone()
+      } else {
+        let mut rtp_parameters = media_engine.get_rtp_parameters_by_kind(
+          self.kind(),
+          RTCRtpTransceiverDirection::Recvonly,
+        );
+        rtp_parameters.codecs = RTCRtpReceiverInternal::get_codecs(
+          &self.receive_codecs,
+          self.kind(),
+          media_engine,
+          false,
+        );
+        rtp_parameters.rtcp.reduced_size = self.rtcp_reduced_size;
+        RTCRtpReceiveParameters { rtp_parameters }
+      };
     // The header extensions the interceptors are told of: the section's (RFC 8834 section
     // 10), not every id the engine ever negotiated.
     if !self.negotiated_header_extensions.is_empty() {
@@ -1030,10 +1050,21 @@ impl RTCRtpReceiverInternal {
 
   pub(crate) fn set_codec_preferences(
     &mut self,
-    codecs: Vec<RTCRtpCodecParameters>,
+    codecs: impl Into<Arc<[RTCRtpCodecParameters]>>,
   ) {
-    self.receive_codecs = codecs;
+    self.receive_codecs = codecs.into();
     self.last_returned_parameters = None;
+  }
+
+  pub(crate) fn get_receive_codecs_arc(&self) -> Arc<[RTCRtpCodecParameters]> {
+    Arc::clone(&self.receive_codecs)
+  }
+
+  pub(crate) fn share_receive_codecs(
+    &mut self,
+    shared: Arc<[RTCRtpCodecParameters]>,
+  ) {
+    self.receive_codecs = shared;
   }
 
   /// The receive codecs of the last stable state, after a rollback (W3C webrtc-pc

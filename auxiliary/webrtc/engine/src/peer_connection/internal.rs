@@ -753,6 +753,7 @@ impl RTCPeerConnection {
       announced: super::states_events::AnnouncedStates::new(),
       last_data_dscp: None,
       dscp_fallback: None,
+      rtp_dscp_cache: None,
       data_channel_coupling: Default::default(),
       streams,
       candidate_pool: super::candidate_pool::CandidatePool::new(pool_transport),
@@ -2478,6 +2479,7 @@ impl RTCPeerConnection {
   ) -> RTCRtpTransceiverId {
     self.inherit_header_extensions_to_negotiate(&mut t);
     self.rtp_transceivers.push(t);
+    self.rtp_dscp_cache = None;
     self.trigger_negotiation_needed();
     self.rtp_transceivers.len() - 1
   }
@@ -2487,6 +2489,7 @@ impl RTCPeerConnection {
   /// recorded for [`RTCPeerConnection::take_removed_transceivers`].
   fn remove_rtp_transceiver(&mut self, i: RTCRtpTransceiverId) {
     let mut removed = self.rtp_transceivers.remove(i);
+    self.rtp_dscp_cache = None;
     self.end_removed_transceivers_track(&mut removed);
     self
       .cold

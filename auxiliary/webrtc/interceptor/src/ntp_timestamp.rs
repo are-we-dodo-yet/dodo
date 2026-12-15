@@ -115,8 +115,31 @@ impl NtpTimestampBuilder {
       first: Default::default(),
       read_queue: VecDeque::new(),
       write_queue: VecDeque::new(),
-      ext_slab: bytes::BytesMut::new(),
     }
+  }
+}
+
+/// Compact inline representation of an NTP timestamp extension value (0 = absent, 7 = ntp-56,
+/// 8 = ntp-64), avoiding `bytes::Bytes` and slab pinning inside `FirstTransmissions`.
+#[derive(Debug, Clone, Copy, Default)]
+struct NtpStamp {
+  len: u8,
+  bytes: [u8; 8],
+}
+
+impl NtpStamp {
+  fn from_slice(slice: &[u8]) -> Self {
+    let mut bytes = [0u8; 8];
+    let len = slice.len().min(8);
+    bytes[..len].copy_from_slice(&slice[..len]);
+    Self {
+      len: len as u8,
+      bytes,
+    }
+  }
+
+  fn as_slice(&self) -> Option<&[u8]> {
+    (self.len > 0).then_some(&self.bytes[..usize::from(self.len)])
   }
 }
 
@@ -125,6 +148,9 @@ impl NtpTimestampBuilder {
 struct Stamped {
   id: u8,
   short: bool,
+  /// `true` when RTX is negotiated: retransmissions go on the RTX SSRC with fresh sequence
+  /// numbers, so `first` does not need to store a 1024-entry history for this stream.
+  uses_rtx: bool,
   first_packet: Option<Instant>,
   /// The RTP timestamp of the last frame stamped after the initial window, and when.
   last_frame: Option<(u32, Instant)>,
@@ -142,11 +168,9 @@ pub struct NtpTimestampInterceptor {
   /// What each recent packet left with (the extension's value, or none): a packet that
   /// passes again (a retransmission sent as it was, no RTX negotiated) leaves with the
   /// same. See [`crate::first_transmission`].
-  first: crate::first_transmission::FirstTransmissions<Option<bytes::Bytes>>,
+  first: crate::first_transmission::FirstTransmissions<NtpStamp>,
   read_queue: VecDeque<TaggedPacket>,
   write_queue: VecDeque<TaggedPacket>,
-  /// Reusable 4 KiB slab for 7-byte (`ntp-56`) and 8-byte (`ntp-64`) header extensions.
-  ext_slab: bytes::BytesMut,
 }
 
 impl NtpTimestampInterceptor {
@@ -170,7 +194,8 @@ impl NtpTimestampInterceptor {
       return;
     };
     let sequence_number = packet.header.sequence_number;
-    let mut written = None;
+    let uses_rtx = stream.uses_rtx;
+    let mut written = NtpStamp::default();
     let ntp = self
       .wall_clock
       .unwrap_or_else(|| SystemInstant::shared(now))
@@ -197,20 +222,19 @@ impl NtpTimestampInterceptor {
     if !near_leap_second(ntp) && want {
       let be = ntp.to_be_bytes();
       let slice: &[u8] = if stream.short { &be[1..8] } else { &be[..] };
-      if self.ext_slab.capacity() < slice.len() {
-        self.ext_slab = bytes::BytesMut::with_capacity(4096);
-      }
-      self.ext_slab.extend_from_slice(slice);
-      let value = self.ext_slab.split().freeze();
       let before_hdr = packet.header.marshal_size();
       let _ = packet
         .header
         .set_extension_upgrading_slice(stream.id, slice);
       let after_hdr = packet.header.marshal_size();
       *wire_len = (*wire_len + after_hdr).saturating_sub(before_hdr);
-      written = Some(value);
+      if !uses_rtx {
+        written = NtpStamp::from_slice(slice);
+      }
     }
-    self.first.remember(ssrc, sequence_number, written);
+    if !uses_rtx {
+      self.first.remember(ssrc, sequence_number, written);
+    }
   }
 
   /// Whether the packet of RTP timestamp `timestamp` of `stream` sent at `now` carries it.
@@ -272,13 +296,17 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for NtpTimestampInterceptor {
       let (ssrc, sequence_number) =
         (packet.header.ssrc, packet.header.sequence_number);
       if retransmission {
-        if let Some(Some(value)) = self.first.of(ssrc, sequence_number) {
+        if let Some(value) = self
+          .first
+          .of(ssrc, sequence_number)
+          .and_then(NtpStamp::as_slice)
+        {
           let _ = packet
             .header
             .set_extension_upgrading_slice(stream.id, value);
         }
       } else {
-        let mut written = None;
+        let mut written = NtpStamp::default();
         let ntp = self
           .wall_clock
           .unwrap_or_else(|| SystemInstant::shared(msg.now))
@@ -293,17 +321,16 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for NtpTimestampInterceptor {
         {
           let be = ntp.to_be_bytes();
           let slice: &[u8] = if stream.short { &be[1..8] } else { &be[..] };
-          if self.ext_slab.capacity() < slice.len() {
-            self.ext_slab = bytes::BytesMut::with_capacity(4096);
-          }
-          self.ext_slab.extend_from_slice(slice);
-          let value = self.ext_slab.split().freeze();
           let _ = packet
             .header
             .set_extension_upgrading_slice(stream.id, slice);
-          written = Some(value);
+          if !stream.uses_rtx {
+            written = NtpStamp::from_slice(slice);
+          }
         }
-        self.first.remember(ssrc, sequence_number, written);
+        if !stream.uses_rtx {
+          self.first.remember(ssrc, sequence_number, written);
+        }
         if let Some(slot) = self.streams.get_mut(&ssrc) {
           *slot = stream;
         }
@@ -352,14 +379,27 @@ impl Interceptor for NtpTimestampInterceptor {
     let negotiated = id(NTP_64_URI)
       .map(|id| (id, false))
       .or_else(|| id(NTP_56_URI).map(|id| (id, true)));
+    let uses_rtx = info.ssrc_rtx.is_some() && info.payload_type_rtx.is_some();
     match negotiated {
       Some((id, short)) => {
-        self.streams.entry(info.ssrc).or_insert(Stamped {
-          id,
-          short,
-          first_packet: None,
-          last_frame: None,
-        });
+        self
+          .streams
+          .entry(info.ssrc)
+          .and_modify(|s| {
+            s.id = id;
+            s.short = short;
+            s.uses_rtx = uses_rtx;
+          })
+          .or_insert(Stamped {
+            id,
+            short,
+            uses_rtx,
+            first_packet: None,
+            last_frame: None,
+          });
+        if uses_rtx {
+          self.first.forget(info.ssrc);
+        }
       }
       None => {
         self.streams.remove(&info.ssrc);

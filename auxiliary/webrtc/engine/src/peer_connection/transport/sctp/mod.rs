@@ -48,6 +48,17 @@ pub(crate) const DEFAULT_SEND_BUFFER_SIZE: u32 = 16 * 1024 * 1024;
 /// application leaves messages unread.
 pub(crate) const DEFAULT_RECEIVE_BUFFER_SIZE: u32 = 5 * 1024 * 1024;
 
+/// Slow-start growth limit `L` (RFC 9260 section 7.2.1: each SACK grows `cwnd` by at most
+/// `min(acked, L * PMDCS)`). The standalone `rtci-sctp` crate defaults to `L = 1` (the RFC's
+/// SHOULD for an unbatched receiver that emits one SACK every second packet per section 6.2).
+/// `RTCPeerConnection`'s SCTP handler defers `poll_transmit` until `poll_write` so batched
+/// socket reads (e.g., `recvmmsg` bursts of up to 64 datagrams) coalesce into a single SACK;
+/// with `L = 1`, slow start grows linearly at +1 packet per RTT on a 50 ms WAN link and takes
+/// over 10 s to open a 1 MiB window. `L = 32` matches the cwnd growth that 32 uncoalesced
+/// every-other-packet SACKs would produce for a 64-packet batch while still bounding per-SACK
+/// growth (RFC 9260 section 7.2.1 permits `L > 1`; RFC 3465 discusses larger `L`).
+pub(crate) const DEFAULT_SLOW_START_GROWTH_LIMIT: u32 = 32;
+
 /// The default ceiling on the bytes of incomplete inbound messages held above an association
 /// (`SctpSettings::with_inbound_reassembly_limit`): 64 MiB.
 pub(crate) const DEFAULT_INBOUND_REASSEMBLY_LIMIT: usize = 64 * 1024 * 1024;
@@ -945,11 +956,13 @@ impl SctpTransport {
         ::sctp::PathMtuDiscoveryConfig::default()
           .with_max_path_mtu(self.max_packet_budget().unwrap_or(0))
       }));
-    sctp_transport_config = sctp_transport_config.with_max_receive_buffer_size(
-      self
-        .max_receive_buffer_size
-        .unwrap_or(DEFAULT_RECEIVE_BUFFER_SIZE),
-    );
+    sctp_transport_config = sctp_transport_config
+      .with_max_receive_buffer_size(
+        self
+          .max_receive_buffer_size
+          .unwrap_or(DEFAULT_RECEIVE_BUFFER_SIZE),
+      )
+      .with_slow_start_growth_limit(DEFAULT_SLOW_START_GROWTH_LIMIT);
     if let Some(streams) = self.max_streams {
       sctp_transport_config = sctp_transport_config
         .with_max_num_outbound_streams(streams)

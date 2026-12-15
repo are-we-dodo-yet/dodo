@@ -747,13 +747,15 @@ impl ProbeController {
       self.last_recovery = Some(now);
       Some(target * FURTHER_PROBE)
     } else if sending < APPLICATION_LIMITED_SHARE * target
+      && target < 0.90 * self.max_bitrate
       && self.last_probe.is_none_or(|last| {
         now.saturating_duration_since(last)
           >= PROBE_APPLICATION_LIMITED_INTERVAL
       })
     {
       // Sending less than the target allows, the delay-based controller learns nothing
-      // about the room above what is sent.
+      // about the room above what is sent — unless the target is already within 10% of
+      // `max_bitrate`, where periodic padding storms cannot meaningfully raise it further.
       Some(target * FURTHER_PROBE)
     } else {
       None
@@ -1006,9 +1008,14 @@ impl ProbeController {
       return [None, None, None];
     };
     let next = if !self.initial.is_empty() || self.further.is_some() {
-      last + PROBE_SPACING
+      Some(last + PROBE_SPACING)
+    } else if self
+      .last_target
+      .is_some_and(|target| target >= 0.90 * self.max_bitrate)
+    {
+      None
     } else {
-      last + PROBE_APPLICATION_LIMITED_INTERVAL
+      Some(last + PROBE_APPLICATION_LIMITED_INTERVAL)
     };
     let after_drop = self
       .drop
@@ -1019,7 +1026,7 @@ impl ProbeController {
     let recovery = self
       .recovery_deadline()
       .map(|at| at.max(last + PROBE_SPACING));
-    [Some(next), after_drop, recovery]
+    [next, after_drop, recovery]
   }
 }
 
