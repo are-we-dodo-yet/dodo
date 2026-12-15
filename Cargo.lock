@@ -2249,6 +2249,7 @@ dependencies = [
  "indexmap",
  "jsonc-parser",
  "keyring",
+ "laufey-bundle",
  "lax-css",
  "lax-markup",
  "lax-sql",
@@ -3085,6 +3086,40 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "deno_loader_wasm"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "console_error_panic_hook",
+ "deno_ast",
+ "deno_cache_dir",
+ "deno_config",
+ "deno_error",
+ "deno_graph",
+ "deno_npm",
+ "deno_npm_cache",
+ "deno_npm_installer",
+ "deno_npmrc",
+ "deno_path_util",
+ "deno_resolver",
+ "deno_semver",
+ "deno_unsync",
+ "flate2",
+ "js-sys",
+ "log",
+ "node_resolver",
+ "serde",
+ "serde-wasm-bindgen",
+ "sys_traits",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -4058,6 +4093,7 @@ dependencies = [
  "deno_error",
  "deno_lib",
  "deno_runtime",
+ "deno_signals",
  "deno_snapshots",
  "deno_terminal",
  "denort",
@@ -6547,13 +6583,17 @@ dependencies = [
 
 [[package]]
 name = "laufey"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a2a04490eb866f17dcbbb44c8277b45964eeb0f68bb17c444e69c2feff0db94"
+version = "0.8.3"
+source = "git+https://github.com/are-we-dodo-yet/laufey?rev=3e9714b241a290bbab1108e8b249e2d7b009416c#3e9714b241a290bbab1108e8b249e2d7b009416c"
 dependencies = [
  "bindgen 0.72.1",
  "tokio",
 ]
+
+[[package]]
+name = "laufey-bundle"
+version = "0.8.1"
+source = "git+https://github.com/are-we-dodo-yet/laufey?rev=3e9714b241a290bbab1108e8b249e2d7b009416c#3e9714b241a290bbab1108e8b249e2d7b009416c"
 
 [[package]]
 name = "lax-core"

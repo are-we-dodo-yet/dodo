@@ -13,6 +13,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     crane.url = "github:ipetkov/crane";
+    laufey = {
+      url = "github:are-we-dodo-yet/laufey/3e9714b241a290bbab1108e8b249e2d7b009416c";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+      inputs.rust-overlay.follows = "rust-overlay";
+      inputs.crane.follows = "crane";
+    };
   };
 
   outputs =
@@ -24,45 +31,47 @@
       ...
     }:
     let
-      rustyV8Targets = {
+      rustTargets = {
         "x86_64-linux" = "x86_64-unknown-linux-gnu";
         "aarch64-linux" = "aarch64-unknown-linux-gnu";
         "x86_64-darwin" = "x86_64-apple-darwin";
         "aarch64-darwin" = "aarch64-apple-darwin";
       };
+      platforms = builtins.attrNames rustTargets;
     in
     flake-parts.lib.mkFlake { inherit inputs; } {
-      systems = builtins.attrNames rustyV8Targets;
+      systems = platforms;
 
       perSystem =
         {
           system,
+          inputs',
           pkgs,
           lib,
-          config,
           ...
         }:
         let
           inherit (pkgs.stdenv.hostPlatform) isLinux;
+          rustTarget = rustTargets.${system};
 
           rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          rustDev = rust.override {
-            extensions = [
-              "rust-src"
-              "rust-analyzer"
-            ];
-          };
           craneLib = (crane.mkLib pkgs).overrideToolchain rust;
-          craneLibDev = (crane.mkLib pkgs).overrideToolchain rustDev;
+          craneLibDev = (crane.mkLib pkgs).overrideToolchain (
+            rust.override {
+              extensions = [
+                "rust-src"
+                "rust-analyzer"
+              ];
+            }
+          );
 
-          cargoToml = lib.importTOML ./cli/Cargo.toml;
-          denoVersion = cargoToml.package.version;
+          denoVersion = (lib.importTOML ./cli/Cargo.toml).package.version;
+          lockedVersion =
+            name: (lib.head (lib.filter (p: p.name == name) (lib.importTOML ./Cargo.lock).package)).version;
 
-          cargoLock = lib.importTOML ./Cargo.lock;
-          rustyV8Version = (builtins.head (builtins.filter (p: p.name == "v8") cargoLock.package)).version;
-          rustyV8Target = rustyV8Targets.${system};
+          rustyV8Version = lockedVersion "v8";
           rustyV8 = pkgs.fetchurl {
-            url = "https://github.com/denoland/rusty_v8/releases/download/v${rustyV8Version}/librusty_v8_release_${rustyV8Target}.a.gz";
+            url = "https://github.com/denoland/rusty_v8/releases/download/v${rustyV8Version}/librusty_v8_release_${rustTarget}.a.gz";
             sha256 =
               {
                 "x86_64-linux" = "sha256-tmg+mvy3f72MssOs9F001SApqyFrMyUiyVF5wS8P7Tw=";
@@ -73,51 +82,40 @@
               .${system};
           };
 
-          laufeyVersion = (builtins.head (builtins.filter (p: p.name == "laufey") cargoLock.package)).version;
-          laufeySums = lib.listToAttrs (
-            map
-              (
-                line:
-                let
-                  m = builtins.match "([0-9a-f]{64})[[:space:]]+[*]?([^[:space:]]+)[[:space:]]*" line;
-                in
-                lib.nameValuePair (builtins.elemAt m 1) (builtins.elemAt m 0)
-              )
-              (
-                lib.filter (line: builtins.match "[0-9a-f]{64}[[:space:]].*" line != null) (
-                  lib.splitString "\n" (builtins.readFile ./cli/laufey_sums.lock)
-                )
-              )
-          );
-          laufeyBackends = lib.filterAttrs (_: archive: laufeySums ? ${archive}) (
-            lib.mapAttrs (_: name: "laufey-${name}-${rustyV8Target}.tar.gz") {
-              cef = "cef";
-              webview = "webview";
-              raw = "winit";
-            }
-          );
-          laufey =
-            pkgs.runCommand "laufey-${laufeyVersion}"
+          laufeyVersion = lockedVersion "laufey";
+          laufeySums = lib.pipe ./cli/laufey_sums.lock [
+            builtins.readFile
+            (lib.splitString "\n")
+            (map (builtins.match "([0-9a-f]{64})[[:space:]]+[*]?([^[:space:]]+)[[:space:]]*"))
+            (lib.filter (m: m != null))
+            (map (m: lib.nameValuePair (lib.elemAt m 1) (lib.elemAt m 0)))
+            lib.listToAttrs
+          ];
+          laufeyArchives = lib.filterAttrs (_: archive: laufeySums ? ${archive}) (
+            lib.mapAttrs (_: name: "laufey-${name}-${rustTarget}.tar.gz") (
               {
-                meta.platforms = builtins.attrNames rustyV8Targets;
+                webview = "webview";
+                raw = "winit";
               }
-              (
-                lib.concatStrings (
-                  lib.mapAttrsToList (
-                    backend: archive:
-                    let
-                      src = pkgs.fetchurl {
-                        url = "https://github.com/littledivy/laufey/releases/download/v${laufeyVersion}/${archive}";
-                        sha256 = laufeySums.${archive};
-                      };
-                    in
-                    ''
-                      mkdir -p $out/${backend}/${rustyV8Target}
-                      tar -xzf ${src} -C $out/${backend}/${rustyV8Target}
-                    ''
-                  ) laufeyBackends
-                )
-              );
+              // lib.optionalAttrs (!isLinux) { cef = "cef"; }
+            )
+          );
+          laufeyCef = inputs'.laufey.packages.cef;
+          laufey = pkgs.runCommand "laufey-${laufeyVersion}" { meta = { inherit platforms; }; } (
+            lib.concatMapAttrsStringSep "\n" (backend: archive: ''
+              mkdir -p $out/${backend}/${rustTarget}
+              tar -xzf ${
+                pkgs.fetchurl {
+                  url = "https://github.com/are-we-dodo-yet/laufey/releases/download/v${laufeyVersion}/${archive}";
+                  sha256 = laufeySums.${archive};
+                }
+              } -C $out/${backend}/${rustTarget}
+            '') laufeyArchives
+            + lib.optionalString isLinux ''
+              mkdir -p $out/cef
+              ln -s ${laufeyCef} $out/cef/${rustTarget}
+            ''
+          );
 
           commonArgs = {
             src = ./.;
@@ -140,6 +138,8 @@
             RUSTY_V8_ARCHIVE = rustyV8;
 
             outputHashes = {
+              "git+https://github.com/are-we-dodo-yet/laufey?rev=3e9714b241a290bbab1108e8b249e2d7b009416c#3e9714b241a290bbab1108e8b249e2d7b009416c" =
+                "sha256-jkqXKqeWpqDKFTmYGkCaK+xAUFWngBPe+pc8wzLMrc0=";
               "git+https://github.com/are-we-dodo-yet/denokv#2da66c0ee618d9558a23da86348db12dd5da273d" =
                 "sha256-Y+eehqBLA9PGscAg47gm1RAZniciWSElZteZiJrCO/M=";
               "git+https://github.com/are-we-dodo-yet/dprint-plugin-json?rev=68efb846b4951e47aa8ba3324a260cffaa830313#68efb846b4951e47aa8ba3324a260cffaa830313" =
@@ -159,12 +159,17 @@
             '';
           };
 
-          buildDenoBin =
-            pname:
+          buildCrate =
+            {
+              pname,
+              cargoExtraArgs,
+              artifact,
+              meta ? { },
+            }:
             let
               args = commonArgs // {
                 inherit pname;
-                cargoExtraArgs = "--locked --bin ${pname}";
+                cargoExtraArgs = "--locked ${cargoExtraArgs}";
               };
             in
             craneLib.buildPackage (
@@ -178,15 +183,82 @@
                 );
 
                 postFixup = lib.optionalString isLinux ''
-                  patchelf --add-rpath ${lib.makeLibraryPath [ pkgs.vulkan-loader ]} $out/bin/${pname}
+                  patchelf --add-rpath ${lib.makeLibraryPath [ pkgs.vulkan-loader ]} $out/${artifact}
                 '';
 
                 meta = {
-                  mainProgram = pname;
-                  platforms = builtins.attrNames rustyV8Targets;
-                };
+                  inherit platforms;
+                }
+                // meta;
               }
             );
+
+          buildBin =
+            pname:
+            buildCrate {
+              inherit pname;
+              cargoExtraArgs = "--bin ${pname}";
+              artifact = "bin/${pname}";
+              meta.mainProgram = pname;
+            };
+
+          libdenortName = "libdenort${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+
+          denoUnwrapped = buildBin "deno";
+          denort = buildBin "denort";
+          libdenort = buildCrate {
+            pname = "libdenort";
+            cargoExtraArgs = "-p denort_desktop";
+            artifact = "lib/${libdenortName}";
+          };
+
+          wrapDeno =
+            {
+              pname,
+              env,
+              makeWrapperArgs ? [ ],
+            }:
+            pkgs.runCommand "${pname}-${denoVersion}"
+              {
+                nativeBuildInputs = [ pkgs.makeWrapper ];
+                meta = {
+                  inherit platforms;
+                  mainProgram = "deno";
+                };
+              }
+              ''
+                makeWrapper ${lib.getExe denoUnwrapped} $out/bin/deno ${
+                  lib.escapeShellArgs (
+                    lib.concatLists (
+                      lib.mapAttrsToList (k: v: [
+                        "--set-default"
+                        k
+                        v
+                      ]) env
+                    )
+                    ++ makeWrapperArgs
+                  )
+                }
+              '';
+
+          deno = wrapDeno {
+            pname = "deno";
+            env.DENORT_NATIVE_BIN = lib.getExe denort;
+          };
+          deno-desktop = wrapDeno {
+            pname = "deno-desktop";
+            env = {
+              DENORT_NATIVE_BIN = lib.getExe denort;
+              DENORT_DESKTOP_NATIVE_BIN = "${libdenort}/lib/${libdenortName}";
+              DENO_DESKTOP_LAUFEY_DIR = laufey;
+            };
+            makeWrapperArgs = lib.optionals isLinux [
+              "--prefix"
+              "NIX_LD_LIBRARY_PATH"
+              ":"
+              (lib.makeLibraryPath nixLdLibs)
+            ];
+          };
 
           nixLdLibs = with pkgs; [
             glib
@@ -214,32 +286,6 @@
             libsoup_3
             libglvnd
           ];
-
-          libdenortName = "libdenort${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
-          libdenort =
-            let
-              args = commonArgs // {
-                pname = "libdenort";
-                cargoExtraArgs = "--locked -p denort_desktop";
-              };
-            in
-            craneLib.buildPackage (
-              args
-              // {
-                cargoArtifacts = craneLib.buildDepsOnly (
-                  args
-                  // {
-                    buildPhaseCargoCommand = "cargoWithProfile build ${args.cargoExtraArgs}";
-                  }
-                );
-
-                postFixup = lib.optionalString isLinux ''
-                  patchelf --add-rpath ${lib.makeLibraryPath [ pkgs.vulkan-loader ]} $out/lib/${libdenortName}
-                '';
-
-                meta.platforms = builtins.attrNames rustyV8Targets;
-              }
-            );
         in
         {
           _module.args.pkgs = import nixpkgs {
@@ -248,26 +294,16 @@
           };
 
           packages = {
-            deno = buildDenoBin "deno";
-            denort = buildDenoBin "denort";
-            inherit libdenort laufey;
-            deno-desktop =
-              pkgs.runCommand "deno-desktop-${denoVersion}"
-                {
-                  nativeBuildInputs = [ pkgs.makeWrapper ];
-                  meta = {
-                    mainProgram = "deno";
-                    platforms = builtins.attrNames rustyV8Targets;
-                  };
-                }
-                ''
-                  makeWrapper ${lib.getExe config.packages.deno} $out/bin/deno \
-                    --set-default DENORT_DESKTOP_BIN ${libdenort}/lib/${libdenortName} \
-                    --set-default DENO_DESKTOP_LAUFEY_DIR ${laufey} ${lib.optionalString isLinux "--prefix NIX_LD_LIBRARY_PATH : ${lib.makeLibraryPath nixLdLibs}"}
-                '';
-
-            default = config.packages.deno;
-          };
+            inherit
+              deno
+              deno-desktop
+              denort
+              libdenort
+              laufey
+              ;
+            default = deno;
+          }
+          // lib.optionalAttrs isLinux { inherit laufeyCef; };
 
           apps.nix-update-rusty-v8 = {
             type = "app";
@@ -284,7 +320,7 @@
                 }
 
                 ${lib.concatStringsSep "\n" (
-                  lib.mapAttrsToList (sys: target: "update ${sys} ${target}") rustyV8Targets
+                  lib.mapAttrsToList (sys: target: "update ${sys} ${target}") rustTargets
                 )}
               ''
             );
