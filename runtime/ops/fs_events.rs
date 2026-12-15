@@ -102,8 +102,27 @@ impl Drop for FsEventsResource {
         watched_paths.remove(&key);
         // Best-effort: ignore errors (e.g. the watcher already lost track of
         // the path because the path was deleted).
-        let _ = watcher.unwatch(path);
+        release_os_watch(&watched_paths, &mut watcher, path, *mode);
       }
+    }
+  }
+}
+
+fn release_os_watch(
+  watched_paths: &HashMap<(PathBuf, RecursiveMode), usize>,
+  watcher: &mut RecommendedWatcher,
+  path: &Path,
+  released: RecursiveMode,
+) {
+  let still_watched =
+    |mode| watched_paths.contains_key(&(path.to_path_buf(), mode));
+  match released {
+    RecursiveMode::Recursive if still_watched(RecursiveMode::NonRecursive) => {
+      let _ = watcher.watch(path, RecursiveMode::NonRecursive);
+    }
+    RecursiveMode::NonRecursive if still_watched(RecursiveMode::Recursive) => {}
+    _ => {
+      let _ = watcher.unwatch(path);
     }
   }
 }
@@ -206,14 +225,13 @@ fn clone_notify_error(err: &NotifyError) -> NotifyError {
     notify::ErrorKind::PathNotFound => notify::ErrorKind::PathNotFound,
     notify::ErrorKind::WatchNotFound => notify::ErrorKind::WatchNotFound,
     notify::ErrorKind::InvalidConfig(config) => {
-      notify::ErrorKind::InvalidConfig(*config)
+      notify::ErrorKind::InvalidConfig(config.clone())
     }
     notify::ErrorKind::MaxFilesWatch => notify::ErrorKind::MaxFilesWatch,
+    notify::ErrorKind::WatchStartFailed => notify::ErrorKind::WatchStartFailed,
+    _ => notify::ErrorKind::Generic(err.to_string()),
   };
-  NotifyError {
-    kind,
-    paths: err.paths.clone(),
-  }
+  NotifyError::new(kind).set_paths(err.paths.clone())
 }
 
 struct WatcherInner {
@@ -315,6 +333,25 @@ fn is_file_removed(event_path: &Path) -> bool {
   }
 }
 
+fn error_is_for_watcher(err: &NotifyError, ws: &WatchSender) -> bool {
+  if err.paths.is_empty() {
+    return true;
+  }
+  let ignored = !ws.ignore.is_empty()
+    && err.paths.iter().all(|path| {
+      event_matches_watched_paths(path, &ws.ignore, &ws.canonical_ignore)
+    });
+  !ignored
+    && err.paths.iter().any(|path| {
+      event_matches_watched_paths(path, &ws.paths, &ws.canonical_paths)
+        || removed_event_matches_watched_paths(
+          path,
+          &ws.paths,
+          &ws.canonical_paths,
+        )
+    })
+}
+
 // The notify crate's Windows backend reports a missing watch path as a
 // Generic error with this message (see `add_watch` in notify's
 // src/windows.rs), unlike the inotify backend which reports PathNotFound.
@@ -336,6 +373,7 @@ deno_error::js_error_wrapper!(NotifyError, JsNotifyError, |err| {
     notify::ErrorKind::WatchNotFound => "NotFound".into(),
     notify::ErrorKind::InvalidConfig(_) => "InvalidData".into(),
     notify::ErrorKind::MaxFilesWatch => GENERIC_ERROR.into(),
+    _ => GENERIC_ERROR.into(),
   }
 });
 
@@ -452,7 +490,9 @@ fn ensure_watcher(
           // often empty), so deliver them to every watcher rather than
           // dropping them on the floor.
           Err(err) => {
-            ws.send_or_record_overflow(Err(clone_notify_error(err)));
+            if error_is_for_watcher(err, ws) {
+              ws.send_or_record_overflow(Err(clone_notify_error(err)));
+            }
           }
         }
       }
@@ -553,32 +593,34 @@ fn op_fs_events_open(
     RecursiveMode::NonRecursive
   };
 
-  // Register each path with the shared watcher exactly once per
-  // (path, mode) pair. Subsequent resources requesting the same
-  // (path, mode) bump the refcount but skip the `watch` syscall.
-  // This is the core of the duplicate-event fix on Windows (see
-  // denoland/deno#27742): otherwise repeated `watch` calls register
-  // duplicate ReadDirectoryChangesW operations whose callbacks all
-  // fire on every change.
+  // Pass each path to `watch` even when another resource already holds it:
+  // a watch ends when its directory is deleted, and notify replaces an
+  // existing watch for the same path rather than adding a second one
+  // (https://docs.rs/notify/9.0.0/notify/#changes-to-watched-paths), so the
+  // refcount only decides when to `unwatch` (see denoland/deno#27742).
   let mut watched = Vec::with_capacity(resolved_paths.len());
   {
     let mut watched_paths = inner.watched_paths.lock();
     let mut watcher = inner.watcher.lock();
     for path in &resolved_paths {
-      let key = (path.clone(), recursive_mode);
-      let count = watched_paths.entry(key.clone()).or_insert(0);
-      if *count == 0
-        && let Err(e) = watcher.watch(path, recursive_mode)
+      let mode = if watched_paths
+        .contains_key(&(path.clone(), RecursiveMode::Recursive))
       {
+        RecursiveMode::Recursive
+      } else {
+        recursive_mode
+      };
+      if let Err(e) = watcher.watch(path, mode) {
         // Roll back any partial state we accumulated for this call so
         // a failed open doesn't leave dangling refcounts/senders.
-        watched_paths.remove(&key);
         drop(watcher);
         drop(watched_paths);
         rollback_partial_open(&inner, id, &watched);
         return Err(FsEventsError::Notify(JsNotifyError(e)));
       }
-      *count += 1;
+      *watched_paths
+        .entry((path.clone(), recursive_mode))
+        .or_insert(0) += 1;
       watched.push((path.clone(), recursive_mode));
     }
   }
@@ -614,7 +656,7 @@ fn rollback_partial_open(
       *count = count.saturating_sub(1);
       if *count == 0 {
         watched_paths.remove(&key);
-        let _ = watcher.unwatch(path);
+        release_os_watch(&watched_paths, &mut watcher, path, *mode);
       }
     }
   }
@@ -697,16 +739,17 @@ mod tests {
 
   #[test]
   fn maps_windows_missing_path_generic_error_to_not_found() {
-    let err = JsNotifyError(NotifyError {
-      kind: notify::ErrorKind::Generic(WINDOWS_PATH_NOT_FOUND_MSG.to_string()),
-      paths: vec![PathBuf::from("watched/file.txt")],
-    });
+    let err = JsNotifyError(
+      NotifyError::new(notify::ErrorKind::Generic(
+        WINDOWS_PATH_NOT_FOUND_MSG.to_string(),
+      ))
+      .set_paths(vec![PathBuf::from("watched/file.txt")]),
+    );
     assert_eq!(err.get_class(), "NotFound");
 
-    let other = JsNotifyError(NotifyError {
-      kind: notify::ErrorKind::Generic("some other failure".to_string()),
-      paths: vec![],
-    });
+    let other = JsNotifyError(NotifyError::new(notify::ErrorKind::Generic(
+      "some other failure".to_string(),
+    )));
     assert_eq!(other.get_class(), GENERIC_ERROR);
   }
 
@@ -731,11 +774,8 @@ mod tests {
       .expect_err("watching a nonexistent path should fail");
 
     assert!(
-      matches!(
-        &err.kind,
-        notify::ErrorKind::Generic(msg) if msg == WINDOWS_PATH_NOT_FOUND_MSG
-      ),
-      "notify no longer reports the expected Generic message; got {:?}",
+      matches!(&err.kind, notify::ErrorKind::PathNotFound),
+      "notify no longer reports a missing path as PathNotFound; got {:?}",
       err.kind,
     );
     assert_eq!(JsNotifyError(err).get_class(), "NotFound");
@@ -743,13 +783,11 @@ mod tests {
 
   #[test]
   fn clone_notify_error_preserves_kind_and_paths() {
-    let err = NotifyError {
-      kind: notify::ErrorKind::Io(std::io::Error::new(
-        std::io::ErrorKind::PermissionDenied,
-        "denied",
-      )),
-      paths: vec![PathBuf::from("watched/dir")],
-    };
+    let err = NotifyError::new(notify::ErrorKind::Io(std::io::Error::new(
+      std::io::ErrorKind::PermissionDenied,
+      "denied",
+    )))
+    .set_paths(vec![PathBuf::from("watched/dir")]);
 
     let cloned = clone_notify_error(&err);
 
