@@ -1161,7 +1161,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -1326,7 +1326,7 @@ jobs:
     needs:
       - build-debug-macos-aarch64
     if: '!startsWith(github.ref, ''refs/tags/'')'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     defaults:
       run:
@@ -1527,7 +1527,7 @@ jobs:
     needs:
       - pre_build
     if: 'needs.pre_build.outputs.skip_build != ''true'' && needs.pre_build.outputs.docs_only != ''true'' && !(!contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'')'
-    runs-on: macos-15
+    runs-on: macos-26
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -1872,7 +1872,7 @@ jobs:
     needs:
       - build-release-macos-aarch64
     if: '!startsWith(github.ref, ''refs/tags/'') && !(!contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'') && github.repository == ''denoland/deno'''
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     defaults:
       run:
@@ -6844,7 +6844,7 @@ jobs:
             job: lint
           - os: macos
             arch: aarch64
-            runner: macos-15
+            runner: macos-26
             profile: debug
             job: lint
           - os: windows

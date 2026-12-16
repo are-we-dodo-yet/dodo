@@ -31,7 +31,7 @@ const windowsX86Runner = "windows-2022";
 const windowsX86XlRunner = "windows-2022-xl";
 const windowsArmRunner = "windows-11-arm";
 const macosX86Runner = "macos-15-intel";
-const macosArmRunner = "macos-15";
+const macosArmRunner = "macos-26";
 
 // shared conditions
 const isDenoland = conditions.isRepository("denoland/deno");
@@ -567,7 +567,7 @@ const buildItems = handleBuildItems([{
   ...Runners.macosX86,
   profile: "debug",
   // GitHub's hosted macos-15-intel pool is heavily contested; gate PRs on
-  // Apple Silicon (macos-15) and run Intel macOS on main, tags, and ci-full PRs.
+  // Apple Silicon (macos-26) and run Intel macOS on main, tags, and ci-full PRs.
   skip_pr: true,
 }, {
   ...Runners.macosX86,
@@ -1383,8 +1383,8 @@ const buildJobs = buildItems.map((rawBuildItem) => {
 
   if (rawBuildItem.os === "macos") {
     // Consolidate macOS tests into a single warm VM job (no 9-shard matrix,
-    // and folding `test libs` in for debug aarch64). GitHub's hosted macos-15
-    // pool has a 15-minute runner acquisition timeout and tight org
+    // and folding `test libs` in for debug aarch64). GitHub's hosted macOS
+    // pools have a 15-minute runner acquisition timeout and tight org
     // concurrency; running all suites sequentially on one acquired VM cuts
     // macOS runner acquisitions per PR from 12+ down to 3 (lint, build, test)
     // while avoiding repeated clone/cache/download overhead.
