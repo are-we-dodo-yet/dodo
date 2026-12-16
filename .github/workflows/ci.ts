@@ -569,6 +569,9 @@ const notDocsOnly = preBuildJob.outputs.docs_only.notEquals("true");
 const buildItems = handleBuildItems([{
   ...Runners.macosX86,
   profile: "debug",
+  // GitHub's hosted macos-15-intel pool is heavily contested; gate PRs on
+  // Apple Silicon (macos-15) and run Intel macOS on main, tags, and ci-full PRs.
+  skip_pr: true,
 }, {
   ...Runners.macosX86,
   profile: "release",
@@ -1407,8 +1410,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
     const timeoutMinutes = ((rawBuildItem.profile === "debug" &&
         ((rawBuildItem.os === "windows" &&
           rawBuildItem.arch === "aarch64") ||
-          (rawBuildItem.os === "macos" &&
-            rawBuildItem.arch === "x86_64"))) ||
+          rawBuildItem.os === "macos")) ||
         (rawBuildItem.os === "linux" &&
           rawBuildItem.arch === "x86_64"))
       ? 60
@@ -1426,6 +1428,10 @@ const buildJobs = buildItems.map((rawBuildItem) => {
         strategy: {
           matrix: testMatrix,
           failFast: false,
+          // GitHub caps hosted macOS concurrency per org (5 slots); throttle
+          // matrix fan-out so shards queue in the workflow scheduler instead
+          // of timing out on runner acquisition.
+          ...(rawBuildItem.os === "macos" ? { maxParallel: 2 } : {}),
         },
         steps: step.if(isNotTag.and(buildItem.skip.not()).and(shouldRunShard))(
           cloneRepoStep,
@@ -1580,7 +1586,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
       name: jobNameForJob("test libs"),
       needs: [buildJob],
       runsOn: buildItem.testRunner ?? buildItem.runner,
-      timeoutMinutes: 30,
+      timeoutMinutes: rawBuildItem.os === "macos" ? 60 : 30,
       steps: step.if(isNotTag.and(buildItem.skip.not()))(
         cloneRepoStep,
         restoreCacheStep,
