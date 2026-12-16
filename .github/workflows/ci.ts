@@ -1382,12 +1382,12 @@ const buildJobs = buildItems.map((rawBuildItem) => {
   );
 
   if (rawBuildItem.os === "macos") {
-    // Consolidate macOS tests into a single warm VM job (no 9-shard matrix,
-    // and folding `test libs` in for debug aarch64). GitHub's hosted macOS
-    // pools have a 15-minute runner acquisition timeout and tight org
-    // concurrency; running all suites sequentially on one acquired VM cuts
-    // macOS runner acquisitions per PR from 12+ down to 3 (lint, build, test)
-    // while avoiding repeated clone/cache/download overhead.
+    // Consolidate macOS tests (plus `lint.js` and `test libs` for debug aarch64)
+    // into a single warm VM job. GitHub's hosted macOS arm64 pools have a
+    // 15-minute runner acquisition timeout and can starve a second concurrent
+    // macOS job while another is running; serializing `build` -> `test` keeps
+    // max concurrent macOS runners per PR at 1 (2 acquisitions total instead of
+    // 24) and avoids repeated clone/cache/download overhead.
     const {
       restoreCacheStep,
       saveCacheStep,
@@ -1405,7 +1405,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
         needs: [buildJob],
         if: shouldRunMacosTests,
         runsOn: buildItem.testRunner ?? buildItem.runner,
-        timeoutMinutes: 120,
+        timeoutMinutes: 150,
         defaults,
         env,
         steps: step(
@@ -1415,11 +1415,21 @@ const buildJobs = buildItems.map((rawBuildItem) => {
           restoreCacheStep,
           installNodeStep,
           installRustStep,
+          installDenoStep,
+          setupPrebuiltMacStep,
           installLldStep,
           sysRootStep,
           denoArtifact.download(),
           denortArtifact.download(),
           testServerArtifact.download(),
+          ...(libsCondition.isPossiblyTrue()
+            ? [{
+              name: "lint.js",
+              env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+              run:
+                "deno run --allow-write --allow-read --allow-run --allow-net --allow-env ./tools/lint.js",
+            }]
+            : []),
           {
             name: "Set up playwright cache",
             uses: "actions/cache@v5",
@@ -2017,12 +2027,10 @@ const benchPublishJob = job("bench-publish", {
 // === lint job ===
 
 const lintMatrix = defineMatrix({
+  // macOS arm64 lint (`tools/lint.js`) runs inside `test-debug-macos-aarch64`
+  // so `lint` and `build` never compete concurrently for a hosted macOS slot.
   include: [{
     ...Runners.linuxX86,
-    profile: "debug",
-    job: "lint",
-  }, {
-    ...Runners.macosArm,
     profile: "debug",
     job: "lint",
   }, {

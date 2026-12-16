@@ -537,7 +537,7 @@ jobs:
       - build-debug-macos-x86_64
     if: '!startsWith(github.ref, ''refs/tags/'') && !(!contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'')'
     runs-on: macos-15-intel
-    timeout-minutes: 120
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -616,6 +616,13 @@ jobs:
           rm "rustup-init${ext}"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - uses: dsherret/rust-toolchain-file@3551321aa44dd44a0393eb3b6bdfbc5d25ecf621
+      - name: Install Deno
+        uses: denoland/setup-deno@667a34cdef165d8d2b2e98dde39547c9daac7282
+        with:
+          deno-version: v2.x
+      - env:
+          GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
+        run: echo $GITHUB_WORKSPACE/third_party/prebuilt/mac >> $GITHUB_PATH
       - name: Download artifact debug-macos-x86_64-deno
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
         with:
@@ -1004,7 +1011,7 @@ jobs:
       - build-release-macos-x86_64
     if: '!startsWith(github.ref, ''refs/tags/'') && !(!contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'') && github.repository == ''denoland/deno'''
     runs-on: macos-15-intel
-    timeout-minutes: 120
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -1083,6 +1090,13 @@ jobs:
           rm "rustup-init${ext}"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - uses: dsherret/rust-toolchain-file@3551321aa44dd44a0393eb3b6bdfbc5d25ecf621
+      - name: Install Deno
+        uses: denoland/setup-deno@667a34cdef165d8d2b2e98dde39547c9daac7282
+        with:
+          deno-version: v2.x
+      - env:
+          GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
+        run: echo $GITHUB_WORKSPACE/third_party/prebuilt/mac >> $GITHUB_PATH
       - name: Download artifact release-macos-x86_64-deno
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
         with:
@@ -1327,7 +1341,7 @@ jobs:
       - build-debug-macos-aarch64
     if: '!startsWith(github.ref, ''refs/tags/'')'
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -1438,6 +1452,10 @@ jobs:
           path: target/debug
       - name: Set target/debug/test_server permissions
         run: chmod +x target/debug/test_server
+      - name: lint.js
+        env:
+          GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
+        run: deno run --allow-write --allow-read --allow-run --allow-net --allow-env ./tools/lint.js
       - name: Set up playwright cache
         uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
         with:
@@ -1873,7 +1891,7 @@ jobs:
       - build-release-macos-aarch64
     if: '!startsWith(github.ref, ''refs/tags/'') && !(!contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'') && github.repository == ''denoland/deno'''
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -6840,11 +6858,6 @@ jobs:
           - os: linux
             arch: x86_64
             runner: ubuntu-24.04
-            profile: debug
-            job: lint
-          - os: macos
-            arch: aarch64
-            runner: macos-26
             profile: debug
             job: lint
           - os: windows
