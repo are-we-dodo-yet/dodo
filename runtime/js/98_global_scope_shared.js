@@ -1,7 +1,13 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
 import { core, primordials } from "ext:core/mod.js";
-const { SafeArrayIterator } = primordials;
+const {
+  ArrayPrototypeFilter,
+  ObjectKeys,
+  RegExpPrototypeTest,
+  SafeArrayIterator,
+  SafeRegExp,
+} = primordials;
 
 const event = core.loadExtScript("ext:deno_web/02_event.js");
 const loadBase64 = () => core.loadExtScript("ext:deno_web/05_base64.js");
@@ -114,6 +120,50 @@ const loadWebSocketStream = core.createLazyLoader(
 );
 const loadWebTransport = core.createLazyLoader(
   "ext:deno_web/webtransport.js",
+);
+// WebRTC (ext/webrtc): loaded on first access. Each module is a factory that
+// ext/webrtc's 00_frontend.js instantiates over the ops, once.
+const loadWebRtcModule = (name) =>
+  core.loadExtScript("ext:deno_webrtc/00_frontend.js").module(name);
+let _webrtcMod;
+const loadWebRtc = () =>
+  _webrtcMod ?? (_webrtcMod = loadWebRtcModule("webrtc"));
+// WebRTC Encoded Transform (ext/webrtc's 03_encoded_transform.js): loaded on
+// first access. Its frames are Serializable, so every realm can deserialize
+// one before the module is loaded.
+let _encodedTransformMod;
+const loadEncodedTransform = () =>
+  _encodedTransformMod ??
+    (_encodedTransformMod = loadWebRtcModule("encodedTransform"));
+// SFrame (ext/webrtc's 04_sframe.js): loaded on first access.
+let _sframeMod;
+const loadSFrame = () =>
+  _sframeMod ??
+    (_sframeMod = loadWebRtcModule("sframe"));
+core.registerCloneableResource(
+  "RTCEncodedVideoFrame",
+  (data) => loadEncodedTransform().deserializeFrame(data),
+);
+core.registerCloneableResource(
+  "RTCEncodedAudioFrame",
+  (data) => loadEncodedTransform().deserializeFrame(data),
+);
+// RTCCertificate is Serializable: every realm can receive one before WebRTC is
+// loaded there (ext/webrtc's 01_webrtc.js).
+core.registerCloneableResource(
+  "RTCCertificate",
+  (data) => loadWebRtc().deserializeCertificate(data),
+);
+// RTCDataChannel is Transferable, in every realm too (ext/webrtc's
+// 05_transfer.js).
+let _webrtcTransferMod;
+const loadWebRtcTransfer = () =>
+  _webrtcTransferMod ??
+    (_webrtcTransferMod = loadWebRtcModule("transfer"));
+core.registerTransferableResource(
+  "RTCDataChannel",
+  (channel) => loadWebRtcTransfer().transferSteps(channel),
+  (rid) => loadWebRtcTransfer().transferReceivingSteps(rid),
 );
 
 // https://developer.mozilla.org/en-US/docs/Web/API/WindowOrWorkerGlobalScope
@@ -245,6 +295,122 @@ const windowOrWorkerGlobalScope = {
     loadUrlPattern,
   ),
   URLSearchParams: core.propNonEnumerable(url.URLSearchParams),
+  MediaStream: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.MediaStream,
+    loadWebRtc,
+  ),
+  RTCEncodedAudioFrame: core.propNonEnumerableLazyLoaded(
+    (m) => m.RTCEncodedAudioFrame,
+    loadEncodedTransform,
+  ),
+  RTCEncodedVideoFrame: core.propNonEnumerableLazyLoaded(
+    (m) => m.RTCEncodedVideoFrame,
+    loadEncodedTransform,
+  ),
+  SFrameDecryptorStream: core.propNonEnumerableLazyLoaded(
+    (m) => m.SFrameDecryptorStream,
+    loadSFrame,
+  ),
+  SFrameEncryptorStream: core.propNonEnumerableLazyLoaded(
+    (m) => m.SFrameEncryptorStream,
+    loadSFrame,
+  ),
+  SFrameTransformErrorEvent: core.propNonEnumerableLazyLoaded(
+    (m) => m.SFrameTransformErrorEvent,
+    loadSFrame,
+  ),
+  MediaStreamTrack: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.MediaStreamTrack,
+    loadWebRtc,
+  ),
+  MediaStreamTrackEvent: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.MediaStreamTrackEvent,
+    loadWebRtc,
+  ),
+  RTCCertificate: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCCertificate,
+    loadWebRtc,
+  ),
+  RTCDtlsTransport: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCDtlsTransport,
+    loadWebRtc,
+  ),
+  RTCIceTransport: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCIceTransport,
+    loadWebRtc,
+  ),
+  RTCRtpReceiver: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCRtpReceiver,
+    loadWebRtc,
+  ),
+  RTCRtpSender: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCRtpSender,
+    loadWebRtc,
+  ),
+  RTCRtpTransceiver: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCRtpTransceiver,
+    loadWebRtc,
+  ),
+  RTCTrackEvent: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCTrackEvent,
+    loadWebRtc,
+  ),
+  RTCDTMFSender: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCDTMFSender,
+    loadWebRtc,
+  ),
+  RTCDTMFToneChangeEvent: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCDTMFToneChangeEvent,
+    loadWebRtc,
+  ),
+  RTCIceCandidatePair: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCIceCandidatePair,
+    loadWebRtc,
+  ),
+  RTCDataChannel: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCDataChannel,
+    loadWebRtc,
+  ),
+  RTCDataChannelEvent: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCDataChannelEvent,
+    loadWebRtc,
+  ),
+  RTCError: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCError,
+    loadWebRtc,
+  ),
+  RTCErrorEvent: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCErrorEvent,
+    loadWebRtc,
+  ),
+  RTCIceCandidate: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCIceCandidate,
+    loadWebRtc,
+  ),
+  RTCPeerConnection: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCPeerConnection,
+    loadWebRtc,
+  ),
+  RTCPeerConnectionIceErrorEvent: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCPeerConnectionIceErrorEvent,
+    loadWebRtc,
+  ),
+  RTCPeerConnectionIceEvent: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCPeerConnectionIceEvent,
+    loadWebRtc,
+  ),
+  RTCSctpTransport: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCSctpTransport,
+    loadWebRtc,
+  ),
+  RTCSessionDescription: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCSessionDescription,
+    loadWebRtc,
+  ),
+  RTCStatsReport: core.propNonEnumerableLazyLoaded(
+    (webrtc) => webrtc.RTCStatsReport,
+    loadWebRtc,
+  ),
   WebSocket: core.propNonEnumerableLazyLoaded(
     (ws) => ws.WebSocket,
     loadWebSocket,
@@ -580,4 +746,23 @@ unstableForWindowOrWorkerGlobalScope[unstableIds.rawImports] = {
   ),
 };
 
-export { unstableForWindowOrWorkerGlobalScope, windowOrWorkerGlobalScope };
+// The WebRTC interface objects are lazily loaded like the ones above, but
+// become data properties of the global object at bootstrap
+// (`op_webrtc_data_globals`), as Web IDL has an interface object.
+const WEBRTC_GLOBAL = new SafeRegExp(
+  "^(RTC|MediaStream|MediaDevice|SFrame|InputDeviceInfo$|OverconstrainedError$|KeyFrameRequestEvent$)",
+);
+function webrtcGlobalNames(properties) {
+  return ArrayPrototypeFilter(
+    ObjectKeys(properties),
+    (name) => RegExpPrototypeTest(WEBRTC_GLOBAL, name),
+  );
+}
+
+export {
+  loadEncodedTransform,
+  loadSFrame,
+  unstableForWindowOrWorkerGlobalScope,
+  webrtcGlobalNames,
+  windowOrWorkerGlobalScope,
+};

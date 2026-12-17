@@ -271,6 +271,10 @@ pub struct CreateWorkerArgs {
   worker_type: WorkerThreadType,
   close_on_idle: bool,
   resource_limits: Option<ResourceLimits>,
+  /// A worker with no permission at all (the WebRTC identity provider proxy,
+  /// `ext/webrtc/06_identity.js`). Internal callers only; it takes privileges
+  /// away, so it needs no `--unstable-worker-options`.
+  no_permissions: Option<bool>,
 }
 
 #[derive(Debug, thiserror::Error, deno_error::JsError)]
@@ -322,8 +326,11 @@ fn op_create_worker(
   }
 
   let parent_permissions = state.borrow_mut::<PermissionsContainer>();
-  let worker_permissions = if let Some(child_permissions_arg) = args.permissions
-  {
+  let worker_permissions = if args.no_permissions == Some(true) {
+    parent_permissions
+      .create_child_permissions(ChildPermissionsArg::none())
+      .map_err(CreateWorkerError::Permission)?
+  } else if let Some(child_permissions_arg) = args.permissions {
     parent_permissions
       .create_child_permissions(child_permissions_arg)
       .map_err(CreateWorkerError::Permission)?
