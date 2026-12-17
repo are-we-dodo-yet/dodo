@@ -715,10 +715,126 @@ const buildJobs = buildItems.map((rawBuildItem) => {
     if: buildItem.use_sysroot,
     ...sysRootConfig,
   });
+  const libsCondition = isDebug.and(
+    // aarc64 runner seems faster than x86
+    isLinux.and(buildItem.arch.equals("aarch64"))
+      .or(isMacos.and(buildItem.arch.equals("aarch64")))
+      .or(isWindows.and(buildItem.arch.equals("x86_64"))),
+  );
+  // Fold debug tests (+ lint.js and test libs for aarch64) directly into the
+  // macOS debug build job so each PR acquires at most 1 hosted macOS runner
+  // total (eliminating the second queue wait against GitHub's 15-minute
+  // acquisition timeout and reusing the hot ./target directory straight from
+  // the build).
+  const foldTestsIntoBuild = rawBuildItem.os === "macos" &&
+    rawBuildItem.profile === "debug";
+  const macosTestBodySteps = () =>
+    step(
+      cloneSubmodule("./tests/node_compat/runner/suite"),
+      ...(libsCondition.isPossiblyTrue()
+        ? [{
+          name: "lint.js",
+          env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+          run:
+            "deno run --allow-write --allow-read --allow-run --allow-net --allow-env ./tools/lint.js",
+        }]
+        : []),
+      {
+        name: "Set up playwright cache",
+        uses: "actions/cache@v5",
+        with: {
+          path: "./.ms-playwright",
+          key: "playwright-${{ runner.os }}-${{ runner.arch }}",
+        },
+      },
+      {
+        name: "Set up native tsc cache",
+        uses: "actions/cache@v5",
+        with: {
+          // Keyed on native.rs so a pinned-version bump re-downloads.
+          path: "./target/.native_tsc",
+          key:
+            "tsc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/tsc/native.rs') }}",
+        },
+      },
+      {
+        name: "Pre-download native tsc",
+        run: [
+          'DENO_BIN=""',
+          "for c in ./target/release/deno ./target/release/deno.exe ./target/debug/deno ./target/debug/deno.exe; do",
+          '  [ -f "$c" ] && DENO_BIN="$c" && break',
+          "done",
+          '"$DENO_BIN" run -A ./tools/download_tsc.ts',
+        ].join("\n"),
+      },
+      {
+        name: "Build ffi (debug)",
+        if: isDebug,
+        run: "cargo build -p test_ffi",
+      },
+      {
+        name: "Build ffi (release)",
+        if: isRelease,
+        run: "cargo build --release -p test_ffi",
+      },
+      ...testCrates.flatMap((tc) => [
+        {
+          name: `Test ${tc.name} (debug)`,
+          if: isDebug,
+          run: `cargo test -p ${tc.package} --test ${tc.name}`,
+          env: {
+            CARGO_PROFILE_DEV_DEBUG: 0,
+          },
+        },
+        {
+          name: `Test ${tc.name} (release)`,
+          if: isRelease.and(
+            isDenoland.or(buildItem.use_sysroot),
+          ),
+          run: `cargo test -p ${tc.package} --test ${tc.name} --release`,
+        },
+      ]),
+      ...(libsCondition.isPossiblyTrue()
+        ? [{
+          name: "Test libs",
+          run: `cargo test --locked --lib ${
+            [...binCrates, ...libCrates].map((p) => `-p ${p}`).join(" ")
+          }`,
+          env: { CARGO_PROFILE_DEV_DEBUG: 0 },
+        }]
+        : []),
+      {
+        name: "Ensure no git changes",
+        if: isPr,
+        run: [
+          'if [[ -n "$(git status --porcelain)" ]]; then',
+          'echo "❌ Git working directory is dirty. Ensure `cargo test` is not modifying git tracked files."',
+          'echo ""',
+          'echo "📋 Status:"',
+          "git status",
+          'echo ""',
+          "exit 1",
+          "fi",
+        ],
+      },
+      {
+        name: "Upload test results",
+        uses: "actions/upload-artifact@v6",
+        if: conditions.status.always().and(isNotTag),
+        with: {
+          name:
+            `test-results-${buildItem.os}-${buildItem.arch}-${buildItem.profile}`,
+          path: "target/test_results_*.json",
+          "if-no-files-found": "ignore",
+        },
+      },
+    );
   const buildJob = job(
     jobIdForJob("build"),
     {
-      name: jobNameForJob("build"),
+      name: foldTestsIntoBuild
+        ? jobNameForJob("build & test")
+        : jobNameForJob("build"),
       needs: [preBuildJob],
       if: preBuildJob.outputs.skip_build.notEquals("true")
         .and(notDocsOnly)
@@ -1366,6 +1482,15 @@ const buildJobs = buildItems.map((rawBuildItem) => {
           ),
           cargoBuildStep,
           publishStep,
+          ...(foldTestsIntoBuild
+            ? [
+              installNodeStep.if(isNotTag),
+              installDenoStep.if(isNotTag),
+              setupPrebuiltMacStep.if(isNotTag),
+              installLldStep.if(isNotTag),
+              macosTestBodySteps().if(isNotTag),
+            ]
+            : []),
           saveCacheStep.if(buildItem.save_cache),
         );
       })(),
@@ -1374,20 +1499,10 @@ const buildJobs = buildItems.map((rawBuildItem) => {
 
   const additionalJobs = [];
 
-  const libsCondition = isDebug.and(
-    // aarc64 runner seems faster than x86
-    isLinux.and(buildItem.arch.equals("aarch64"))
-      .or(isMacos.and(buildItem.arch.equals("aarch64")))
-      .or(isWindows.and(buildItem.arch.equals("x86_64"))),
-  );
-
-  if (rawBuildItem.os === "macos") {
-    // Consolidate macOS tests (plus `lint.js` and `test libs` for debug aarch64)
-    // into a single warm VM job. GitHub's hosted macOS arm64 pools have a
-    // 15-minute runner acquisition timeout and can starve a second concurrent
-    // macOS job while another is running; serializing `build` -> `test` keeps
-    // max concurrent macOS runners per PR at 1 (2 acquisitions total instead of
-    // 24) and avoids repeated clone/cache/download overhead.
+  if (foldTestsIntoBuild) {
+    // Debug macOS tests (plus lint.js and libs for aarch64) run inside buildJob.
+  } else if (rawBuildItem.os === "macos") {
+    // Consolidate release macOS tests into a single warm VM job.
     const {
       restoreCacheStep,
       saveCacheStep,
@@ -1410,7 +1525,6 @@ const buildJobs = buildItems.map((rawBuildItem) => {
         env,
         steps: step(
           cloneRepoStep,
-          cloneSubmodule("./tests/node_compat/runner/suite"),
           cloneStdSubmoduleStep,
           restoreCacheStep,
           installNodeStep,
@@ -1422,103 +1536,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
           denoArtifact.download(),
           denortArtifact.download(),
           testServerArtifact.download(),
-          ...(libsCondition.isPossiblyTrue()
-            ? [{
-              name: "lint.js",
-              env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
-              run:
-                "deno run --allow-write --allow-read --allow-run --allow-net --allow-env ./tools/lint.js",
-            }]
-            : []),
-          {
-            name: "Set up playwright cache",
-            uses: "actions/cache@v5",
-            with: {
-              path: "./.ms-playwright",
-              key: "playwright-${{ runner.os }}-${{ runner.arch }}",
-            },
-          },
-          {
-            name: "Set up native tsc cache",
-            uses: "actions/cache@v5",
-            with: {
-              // Keyed on native.rs so a pinned-version bump re-downloads.
-              path: "./target/.native_tsc",
-              key:
-                "tsc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/tsc/native.rs') }}",
-            },
-          },
-          {
-            name: "Pre-download native tsc",
-            run: [
-              'DENO_BIN=""',
-              "for c in ./target/release/deno ./target/release/deno.exe ./target/debug/deno ./target/debug/deno.exe; do",
-              '  [ -f "$c" ] && DENO_BIN="$c" && break',
-              "done",
-              '"$DENO_BIN" run -A ./tools/download_tsc.ts',
-            ].join("\n"),
-          },
-          {
-            name: "Build ffi (debug)",
-            if: isDebug,
-            run: "cargo build -p test_ffi",
-          },
-          {
-            name: "Build ffi (release)",
-            if: isRelease,
-            run: "cargo build --release -p test_ffi",
-          },
-          ...testCrates.flatMap((tc) => [
-            {
-              name: `Test ${tc.name} (debug)`,
-              if: isDebug,
-              run: `cargo test -p ${tc.package} --test ${tc.name}`,
-              env: {
-                CARGO_PROFILE_DEV_DEBUG: 0,
-              },
-            },
-            {
-              name: `Test ${tc.name} (release)`,
-              if: isRelease.and(
-                isDenoland.or(buildItem.use_sysroot),
-              ),
-              run: `cargo test -p ${tc.package} --test ${tc.name} --release`,
-            },
-          ]),
-          ...(libsCondition.isPossiblyTrue()
-            ? [{
-              name: "Test libs",
-              run: `cargo test --locked --lib ${
-                [...binCrates, ...libCrates].map((p) => `-p ${p}`).join(" ")
-              }`,
-              env: { CARGO_PROFILE_DEV_DEBUG: 0 },
-            }]
-            : []),
-          {
-            name: "Ensure no git changes",
-            if: isPr,
-            run: [
-              'if [[ -n "$(git status --porcelain)" ]]; then',
-              'echo "❌ Git working directory is dirty. Ensure `cargo test` is not modifying git tracked files."',
-              'echo ""',
-              'echo "📋 Status:"',
-              "git status",
-              'echo ""',
-              "exit 1",
-              "fi",
-            ],
-          },
-          {
-            name: "Upload test results",
-            uses: "actions/upload-artifact@v6",
-            if: conditions.status.always().and(isNotTag),
-            with: {
-              name:
-                `test-results-${buildItem.os}-${buildItem.arch}-${buildItem.profile}`,
-              path: "target/test_results_*.json",
-              "if-no-files-found": "ignore",
-            },
-          },
+          macosTestBodySteps(),
           saveCacheStep.if(buildItem.save_cache),
         ),
       },
