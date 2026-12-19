@@ -116,8 +116,31 @@ fn run_test(test: &CollectedTest) -> TestResult {
     deno = deno.arg("--unstable-worker-options");
   }
 
+  // WebRTC peers gather on loopback only so tests don't depend on host
+  // interfaces or trigger firewall prompts.
+  if test.name.ends_with("::webrtc_test")
+    || test.name.ends_with("::webrtc_datachannel_test")
+    || test.name.ends_with("::webrtc_codecs_test")
+    || test.name.ends_with("::webrtc_identity_test")
+    || test.name.ends_with("::webrtc_ice_test")
+    || test.name.ends_with("::webrtc_hdrext_test")
+  {
+    deno = deno.env("DENO_WEBRTC_LOOPBACK_ONLY", "1");
+  }
+
+  if test.name.ends_with("::webrtc_media_test")
+    || test.name.ends_with("::webrtc_stats_test")
+    || test.name.ends_with("::webrtc_transform_test")
+  {
+    deno = deno
+      .env("DENO_WEBRTC_LOOPBACK_ONLY", "1")
+      .env("DENO_FAKE_MEDIA_DEVICES", "1");
+  }
+
   // Some tests require the root CA cert file to be loaded.
-  if test.name.ends_with("::websocket_test") {
+  if test.name.ends_with("::websocket_test")
+    || test.name.ends_with("::webrtc_identity_test")
+  {
     deno = deno.arg(format!(
       "--cert={}",
       util::testdata_path()

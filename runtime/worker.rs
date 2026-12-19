@@ -1233,6 +1233,7 @@ fn common_extensions<
     deno_process::deno_process::lazy_init(),
     deno_node_crypto::deno_node_crypto::init(),
     deno_node_sqlite::deno_node_sqlite::init(),
+    deno_webrtc::deno_webrtc::init(),
     deno_node::deno_node::lazy_init::<
       TInNpmPackageChecker,
       TNpmPackageFolderResolver,
