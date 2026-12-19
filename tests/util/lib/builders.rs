@@ -690,6 +690,8 @@ impl TestCommandBuilder {
         envs.entry(key).or_insert(value);
       }
     }
+    // Remove NODE_CHANNEL_FD after re-injecting parent env vars.
+    envs.remove("NODE_CHANNEL_FD");
 
     let command_path = self.build_command_path();
 
@@ -901,6 +903,8 @@ impl TestCommandBuilder {
     }
     let envs = self.build_envs(&cwd);
     command.envs(envs);
+    // Ensure NODE_CHANNEL_FD is never inherited by child processes.
+    command.env_remove("NODE_CHANNEL_FD");
     command.stdin(Stdio::piped());
     #[cfg(unix)]
     if self.disable_core_files {
@@ -1004,6 +1008,9 @@ impl TestCommandBuilder {
 
   fn build_envs(&self, cwd: &Path) -> HashMap<String, String> {
     let mut envs = self.envs.clone();
+    // Remove NODE_CHANNEL_FD to prevent Node.js interop from inheriting
+    // a stale file descriptor from the parent process.
+    envs.remove("NODE_CHANNEL_FD");
     if !envs.contains_key("DENO_DIR") {
       envs.insert("DENO_DIR".to_string(), self.deno_dir.path().to_string());
     }
