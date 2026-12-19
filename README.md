@@ -30,23 +30,20 @@ building Dodo from source can be found
 
 ## Why fork?
 
-Deno's core lives across multiple `denoland` repos (`deno_graph`, `deno_ast`,
-`deno_doc`, `deno_lint`, `deno_media_type`, and more), which reach _this_ repo
-via pinned crates.io releases. This means that each change has to be merged and
-released to multiple packages, which makes outside contributions very difficult.
+We believe in Deno's mission and wish to carry it forward.
 
-We also plan to compartmentalize many of Deno's auxiliary features _(a.k.a.
+We plan to compartmentalize many of Deno's auxiliary features _(a.k.a.
 anything not critical to Deno's internal libraries)_ as **dynamically-linked
 extensions**. The hope is that this will allow the community to decentralize the
 maintenance burden and enable developers to keep their runtimes lean.
 
 ---
 
-## Your first Deno program
+## Your first Dodo program
 
-Deno can be used for many different applications, but is most commonly used to
-build web servers. Create a file called `server.ts` and include the following
-TypeScript code:
+Dodo is currently backwards-compatible with Deno. Dodo can be used for many
+different applications, but is most commonly used to build web servers. Create
+a file called `server.ts` and include the following TypeScript code:
 
 ```ts
 Deno.serve((_req: Request) => {
@@ -79,7 +76,7 @@ Learn more about writing and running Deno programs
 
 ## Contributing
 
-We appreciate your help! Open pull requests against the `trunk` branch of
+We appreciate your help! Open pull requests against the `main` branch of
 [are-we-dodo-yet/dodo](https://github.com/are-we-dodo-yet/dodo), and please read
 the [contributing instructions](.github/CONTRIBUTING.md).
 
