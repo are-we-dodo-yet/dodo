@@ -17,19 +17,17 @@ crate-type = ["cdylib"]
 
 [features]
 default = ["v8"]
+jsc = ["deno_core/jsc", "denort/jsc", "v8/jsc"]
 quickjs = ["deno_core/quickjs", "denort/quickjs", "v8/quickjs"]
+system_jsc = ["deno_core/system_jsc", "denort/system_jsc", "v8/system_jsc"]
 v8 = ["deno_core/v8", "denort/v8", "v8/v8"]
-
-[build-dependencies]
-deno_runtime.workspace = true
-deno_core.workspace = true
-v8.workspace = true
 
 [dependencies]
 deno_core.workspace = true
 deno_error.workspace = true
 deno_lib.workspace = true
 deno_runtime.workspace = true
+deno_signals.workspace = true
 deno_snapshots.workspace = true
 deno_terminal.workspace = true
 denort.workspace = true

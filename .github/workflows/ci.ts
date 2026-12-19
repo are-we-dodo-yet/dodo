@@ -31,7 +31,7 @@ const windowsX86Runner = "windows-2022";
 const windowsX86XlRunner = "windows-2022-xl";
 const windowsArmRunner = "windows-11-arm";
 const macosX86Runner = "macos-15-intel";
-const macosArmRunner = "macos-14";
+const macosArmRunner = "macos-15";
 
 // shared conditions
 const isDenoland = conditions.isRepository("denoland/deno");
@@ -119,9 +119,9 @@ const { binCrates, libCrates } = resolveWorkspaceCrates(
 );
 
 // Note that you may need to add more version to the `apt-get remove` line below if you change this
-const llvmVersion = 22;
+const llvmVersion = 23;
 const installPkgsCommand =
-  `sudo apt-get install -y --no-install-recommends clang-${llvmVersion} lld-${llvmVersion} clang-tools-${llvmVersion} clang-format-${llvmVersion} clang-tidy-${llvmVersion}`;
+  `sudo apt-get install -y --no-install-recommends clang-${llvmVersion} clang-tools-${llvmVersion} clang-format-${llvmVersion} clang-tidy-${llvmVersion}`;
 const sysRootConfig = {
   name: "Set up incremental LTO and sysroot build",
   // This normally takes under a minute, but `apt-get update` has been seen to
@@ -129,13 +129,15 @@ const sysRootConfig = {
   // timeout before a single test runs. Fail fast instead.
   timeoutMinutes: 10,
   run: `# Setting up sysroot
+RUST_GCC_LD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+test -x "$RUST_GCC_LD/ld.lld"
 export DEBIAN_FRONTEND=noninteractive
 # Avoid running man-db triggers, which sometimes takes several minutes
 # to complete.
 sudo apt-get -qq remove --purge -y man-db > /dev/null 2> /dev/null
 # Remove older clang before we install
 sudo apt-get -qq remove \
-  'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' > /dev/null 2> /dev/null
+  'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'clang-22*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'llvm-22*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' 'lld-22*' > /dev/null 2> /dev/null
 
 # Install clang-XXX, lld-XXX, and debootstrap.
 echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-${llvmVersion} main" |
@@ -184,12 +186,14 @@ CARGO_PROFILE_RELEASE_INCREMENTAL=false
 RUSTFLAGS<<__1
   -C linker-plugin-lto=true
   -C linker=clang-${llvmVersion}
-  -C link-arg=-fuse-ld=lld-${llvmVersion}
+  -C link-arg=-fuse-ld=lld
+  -C link-arg=-B$RUST_GCC_LD
   -C link-arg=-Wl,--icf=safe
   -C link-arg=-ldl
   -C link-arg=-Wl,--allow-shlib-undefined
   -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
   -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+  -C link-arg=-Wl,--thinlto-jobs=2
   -C link-arg=/tmp/memfd_create_shim.o
   -C link-arg=/tmp/glibc_math_shim.o
   -C link-arg=-Wl,--wrap=expf
@@ -203,12 +207,14 @@ __1
 RUSTDOCFLAGS<<__1
   -C linker-plugin-lto=true
   -C linker=clang-${llvmVersion}
-  -C link-arg=-fuse-ld=lld-${llvmVersion}
+  -C link-arg=-fuse-ld=lld
+  -C link-arg=-B$RUST_GCC_LD
   -C link-arg=-Wl,--icf=safe
   -C link-arg=-ldl
   -C link-arg=-Wl,--allow-shlib-undefined
   -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
   -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+  -C link-arg=-Wl,--thinlto-jobs=2
   -C link-arg=/tmp/memfd_create_shim.o
   -C link-arg=/tmp/glibc_math_shim.o
   -C link-arg=-Wl,--wrap=expf
@@ -997,12 +1003,27 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             ],
           }),
         );
-        const packagesToBuild = ["deno", "denort", "test_server"]
-          .map((name) => `-p ${name}`).join(" ");
-        const binsToBuild = ["dodo", "denort", "test_server"]
-          .map((name) => `--bin ${name}`).join(" ");
-        const cargoBuildReleaseCommand =
-          `cargo build${buildStdArgs} --release --locked ${packagesToBuild} ${binsToBuild} --features=${panicTraceFeatures}`;
+        const buildTargets: Array<{ name: string; releaseFeatures?: string }> =
+          [
+            { name: "deno", releaseFeatures: panicTraceFeatures },
+            { name: "denort" },
+            { name: "test_server" },
+          ];
+        const packagesToBuild = buildTargets
+          .map(({ name }) => `-p ${name}`).join(" ");
+        const binsToBuild = buildTargets
+          .map(({ name }) => `--bin ${name}`).join(" ");
+        // Build each release binary sequentially so lld never runs concurrent
+        // ThinLTO links for `deno`, `denort`, and `test_server` at the same
+        // time (which exhausts 16 GB RAM on standard ubuntu-24.04 runners).
+        // Shared crate rlibs are still compiled once and reused from target/.
+        const cargoBuildReleaseCommands = buildTargets.map(
+          ({ name, releaseFeatures }) =>
+            `cargo build${buildStdArgs} --release --locked -p ${name} --bin ${name}${
+              releaseFeatures ? ` --features=${releaseFeatures}` : ""
+            }`,
+        );
+        const cargoBuildReleaseDenoCommand = cargoBuildReleaseCommands[0];
         const cargoBuildReleaseStep = step
           .if(
             isRelease.and(isDenoland.or(buildItem.use_sysroot)),
@@ -1049,7 +1070,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
               run: [
                 // output fs space before and after building
                 "df -h",
-                cargoBuildReleaseCommand,
+                ...cargoBuildReleaseCommands,
                 // Build the desktop runtime shared library (libdenort cdylib) for
                 // laufey-based desktop apps. It is a separate invocation, but
                 // still needs the frame-pointer standard library before its
@@ -1083,7 +1104,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
               }, {
                 name: "Relink release dodo with startup order",
                 if: runStartupOrder,
-                run: cargoBuildReleaseCommand,
+                run: cargoBuildReleaseDenoCommand,
                 env: {
                   DENO_SNAPSHOT_MINIFY_SOURCES: "1",
                   DENO_USE_STARTUP_ORDER: "1",
@@ -1862,7 +1883,7 @@ const lintMatrix = defineMatrix({
     profile: "debug",
     job: "lint",
   }, {
-    ...Runners.macosX86,
+    ...Runners.macosArm,
     profile: "debug",
     job: "lint",
   }, {
@@ -1877,7 +1898,7 @@ const lintJob = job("lint", {
   needs: [preBuildJob],
   if: preBuildJob.outputs.skip_build.notEquals("true"),
   runsOn: lintMatrix.runner,
-  timeoutMinutes: 30,
+  timeoutMinutes: 90,
   defaults: {
     run: {
       shell: "bash",
@@ -1894,12 +1915,22 @@ const lintJob = job("lint", {
       ...lintMatrix,
       cachePrefix: "lint",
     });
+    const {
+      setupPrebuiltMacStep,
+      installLldStep,
+    } = getOsSpecificSteps({
+      isWindows: lintMatrix.os.equals("windows"),
+      isMacos: lintMatrix.os.equals("macos"),
+      isAarch64: lintMatrix.arch.equals("aarch64"),
+    });
     return step(
       cloneRepoStep,
       cloneStdSubmoduleStep,
       restoreCacheStep,
       installRustStep,
       installDenoStep,
+      setupPrebuiltMacStep,
+      installLldStep,
       step.if(lintMatrix.os.equals("linux"))(
         {
           name: "test_format.js",
@@ -2045,7 +2076,7 @@ const denoCoreTestJob = job("deno-core-test", {
 // Ported from denoland/deno_core .github/workflows/ci-test-miri/action.yml
 // Runs miri tests for deno_core using a nightly Rust toolchain.
 
-const miriNightlyToolchain = "nightly-2025-11-12";
+const miriNightlyToolchain = "nightly-2026-11-01";
 const denoCoreMiriJob = job("deno-core-miri", {
   name: "deno_core miri linux-x86_64",
   needs: [preBuildJob],

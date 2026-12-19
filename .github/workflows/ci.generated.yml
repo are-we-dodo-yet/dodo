@@ -132,27 +132,29 @@ jobs:
         timeout-minutes: 10
         run: |-
           # Setting up sysroot
+          RUST_GCC_LD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+          test -x "$RUST_GCC_LD/ld.lld"
           export DEBIAN_FRONTEND=noninteractive
           # Avoid running man-db triggers, which sometimes takes several minutes
           # to complete.
           sudo apt-get -qq remove --purge -y man-db > /dev/null 2> /dev/null
           # Remove older clang before we install
-          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' > /dev/null 2> /dev/null
+          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'clang-22*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'llvm-22*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' 'lld-22*' > /dev/null 2> /dev/null
 
           # Install clang-XXX, lld-XXX, and debootstrap.
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" |
-            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-22.list
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-23.list
           curl https://apt.llvm.org/llvm-snapshot.gpg.key |
             gpg --dearmor                                 |
           sudo dd of=/etc/apt/trusted.gpg.d/llvm-snapshot.gpg
           sudo apt-get update
           # this was unreliable sometimes, so try again if it fails
-          sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22)
+          sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23)
           # Fix alternatives
           (yes '' | sudo update-alternatives --force --all) > /dev/null 2> /dev/null || true
 
-          clang-22 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
-          clang-22 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
+          clang-23 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
+          clang-23 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
 
           echo "Decompressing sysroot..."
           wget -q https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-`uname -m`.tar.xz -O /tmp/sysroot.tar.xz
@@ -185,13 +187,15 @@ jobs:
           CARGO_PROFILE_RELEASE_INCREMENTAL=false
           RUSTFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -204,13 +208,15 @@ jobs:
           __1
           RUSTDOCFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -221,7 +227,7 @@ jobs:
             --cfg tokio_unstable
             $RUSTFLAGS
           __1
-          CC=/usr/bin/clang-22
+          CC=/usr/bin/clang-23
           CFLAGS=$CFLAGS
           " > $GITHUB_ENV
       - name: Install Deno
@@ -1319,7 +1325,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: macos-14
+    runs-on: macos-15
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -1483,7 +1489,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}debug macos-aarch64'
     needs:
       - build-debug-macos-aarch64
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     defaults:
       run:
@@ -1735,7 +1741,7 @@ jobs:
     name: test libs debug macos-aarch64
     needs:
       - build-debug-macos-aarch64
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - name: Configure git
@@ -1849,7 +1855,7 @@ jobs:
         if: '!startsWith(github.ref, ''refs/tags/'')'
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
-        run: cargo test --locked --lib -p deno -p denort -p node_shim -p bsdiff_helper -p deno_doc_wasm -p deno_graph_wasm -p deno_ast -p deno_doc -p deno_graph -p deno_lint -p deno_media_type -p deno_lib -p denort_desktop -p deno_snapshots -p deno_bundle_runtime -p deno_cache -p deno_canvas -p deno_cron -p deno_crypto -p deno_fetch -p deno_ffi -p deno_fs -p deno_http -p deno_image -p deno_io -p deno_kv -p deno_napi -p napi_sym -p deno_net -p deno_node -p deno_node_crypto -p deno_node_sqlite -p denort_helper -p deno_signals -p deno_telemetry -p deno_url -p deno_web -p deno_webgpu -p deno_webidl -p deno_websocket -p deno_webstorage -p deno_cache_dir -p deno_cli_parser -p deno_config -p deno_crypto_provider -p deno_dotenv -p eszip -p deno_http_h1 -p deno_inspector_server -p deno_lockfile -p deno_maybe_sync -p napi_sys -p node_resolver -p deno_npm -p deno_npm_cache -p deno_npm_installer -p deno_npmrc -p deno_package_json -p deno_print -p deno_resolver -p deno_runtime -p deno_features -p deno_permissions -p deno_subprocess_windows
+        run: cargo test --locked --lib -p deno -p denort -p node_shim -p bsdiff_helper -p deno_doc_wasm -p deno_graph_wasm -p deno_loader_wasm -p deno_ast -p deno_doc -p deno_graph -p deno_lint -p deno_media_type -p deno_lib -p denort_desktop -p deno_snapshots -p deno_bundle_runtime -p deno_cache -p deno_canvas -p deno_cron -p deno_crypto -p deno_fetch -p deno_ffi -p deno_fs -p deno_http -p deno_image -p deno_io -p deno_kv -p deno_napi -p napi_sym -p deno_net -p deno_node -p deno_node_crypto -p deno_node_sqlite -p denort_helper -p deno_signals -p deno_telemetry -p deno_url -p deno_web -p deno_webgpu -p deno_webidl -p deno_websocket -p deno_webstorage -p deno_cache_dir -p deno_cli_parser -p deno_config -p deno_crypto_provider -p deno_dotenv -p eszip -p deno_http_h1 -p deno_inspector_server -p deno_lockfile -p deno_maybe_sync -p napi_sys -p node_resolver -p deno_npm -p deno_npm_cache -p deno_npm_installer -p deno_npmrc -p deno_package_json -p deno_print -p deno_resolver -p deno_runtime -p deno_features -p deno_permissions -p deno_subprocess_windows
       - name: Cache cargo home
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         if: '!startsWith(github.ref, ''refs/tags/'') && github.ref == ''refs/heads/main'''
@@ -1878,7 +1884,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''macos-14'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''macos-15'' }}'
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -2235,7 +2241,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}release macos-aarch64'
     needs:
       - build-release-macos-aarch64
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''macos-14'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''macos-15'' }}'
     timeout-minutes: 30
     defaults:
       run:
@@ -2927,7 +2933,7 @@ jobs:
         if: '!startsWith(github.ref, ''refs/tags/'')'
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
-        run: cargo test --locked --lib -p deno -p denort -p node_shim -p bsdiff_helper -p deno_doc_wasm -p deno_graph_wasm -p deno_ast -p deno_doc -p deno_graph -p deno_lint -p deno_media_type -p deno_lib -p denort_desktop -p deno_snapshots -p deno_bundle_runtime -p deno_cache -p deno_canvas -p deno_cron -p deno_crypto -p deno_fetch -p deno_ffi -p deno_fs -p deno_http -p deno_image -p deno_io -p deno_kv -p deno_napi -p napi_sym -p deno_net -p deno_node -p deno_node_crypto -p deno_node_sqlite -p denort_helper -p deno_signals -p deno_telemetry -p deno_url -p deno_web -p deno_webgpu -p deno_webidl -p deno_websocket -p deno_webstorage -p deno_cache_dir -p deno_cli_parser -p deno_config -p deno_crypto_provider -p deno_dotenv -p eszip -p deno_http_h1 -p deno_inspector_server -p deno_lockfile -p deno_maybe_sync -p napi_sys -p node_resolver -p deno_npm -p deno_npm_cache -p deno_npm_installer -p deno_npmrc -p deno_package_json -p deno_print -p deno_resolver -p deno_runtime -p deno_features -p deno_permissions -p deno_subprocess_windows
+        run: cargo test --locked --lib -p deno -p denort -p node_shim -p bsdiff_helper -p deno_doc_wasm -p deno_graph_wasm -p deno_loader_wasm -p deno_ast -p deno_doc -p deno_graph -p deno_lint -p deno_media_type -p deno_lib -p denort_desktop -p deno_snapshots -p deno_bundle_runtime -p deno_cache -p deno_canvas -p deno_cron -p deno_crypto -p deno_fetch -p deno_ffi -p deno_fs -p deno_http -p deno_image -p deno_io -p deno_kv -p deno_napi -p napi_sym -p deno_net -p deno_node -p deno_node_crypto -p deno_node_sqlite -p denort_helper -p deno_signals -p deno_telemetry -p deno_url -p deno_web -p deno_webgpu -p deno_webidl -p deno_websocket -p deno_webstorage -p deno_cache_dir -p deno_cli_parser -p deno_config -p deno_crypto_provider -p deno_dotenv -p eszip -p deno_http_h1 -p deno_inspector_server -p deno_lockfile -p deno_maybe_sync -p napi_sys -p node_resolver -p deno_npm -p deno_npm_cache -p deno_npm_installer -p deno_npmrc -p deno_package_json -p deno_print -p deno_resolver -p deno_runtime -p deno_features -p deno_permissions -p deno_subprocess_windows
       - name: Cache cargo home
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         if: '!startsWith(github.ref, ''refs/tags/'') && github.ref == ''refs/heads/main'''
@@ -4489,27 +4495,29 @@ jobs:
         timeout-minutes: 10
         run: |-
           # Setting up sysroot
+          RUST_GCC_LD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+          test -x "$RUST_GCC_LD/ld.lld"
           export DEBIAN_FRONTEND=noninteractive
           # Avoid running man-db triggers, which sometimes takes several minutes
           # to complete.
           sudo apt-get -qq remove --purge -y man-db > /dev/null 2> /dev/null
           # Remove older clang before we install
-          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' > /dev/null 2> /dev/null
+          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'clang-22*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'llvm-22*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' 'lld-22*' > /dev/null 2> /dev/null
 
           # Install clang-XXX, lld-XXX, and debootstrap.
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" |
-            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-22.list
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-23.list
           curl https://apt.llvm.org/llvm-snapshot.gpg.key |
             gpg --dearmor                                 |
           sudo dd of=/etc/apt/trusted.gpg.d/llvm-snapshot.gpg
           sudo apt-get update
           # this was unreliable sometimes, so try again if it fails
-          sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22)
+          sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23)
           # Fix alternatives
           (yes '' | sudo update-alternatives --force --all) > /dev/null 2> /dev/null || true
 
-          clang-22 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
-          clang-22 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
+          clang-23 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
+          clang-23 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
 
           echo "Decompressing sysroot..."
           wget -q https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-`uname -m`.tar.xz -O /tmp/sysroot.tar.xz
@@ -4542,13 +4550,15 @@ jobs:
           CARGO_PROFILE_RELEASE_INCREMENTAL=false
           RUSTFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -4561,13 +4571,15 @@ jobs:
           __1
           RUSTDOCFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -4578,7 +4590,7 @@ jobs:
             --cfg tokio_unstable
             $RUSTFLAGS
           __1
-          CC=/usr/bin/clang-22
+          CC=/usr/bin/clang-23
           CFLAGS=$CFLAGS
           " > $GITHUB_ENV
       - name: Configure canary build
@@ -4997,27 +5009,29 @@ jobs:
         timeout-minutes: 10
         run: |-
           # Setting up sysroot
+          RUST_GCC_LD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+          test -x "$RUST_GCC_LD/ld.lld"
           export DEBIAN_FRONTEND=noninteractive
           # Avoid running man-db triggers, which sometimes takes several minutes
           # to complete.
           sudo apt-get -qq remove --purge -y man-db > /dev/null 2> /dev/null
           # Remove older clang before we install
-          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' > /dev/null 2> /dev/null
+          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'clang-22*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'llvm-22*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' 'lld-22*' > /dev/null 2> /dev/null
 
           # Install clang-XXX, lld-XXX, and debootstrap.
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" |
-            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-22.list
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-23.list
           curl https://apt.llvm.org/llvm-snapshot.gpg.key |
             gpg --dearmor                                 |
           sudo dd of=/etc/apt/trusted.gpg.d/llvm-snapshot.gpg
           sudo apt-get update
           # this was unreliable sometimes, so try again if it fails
-          sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22)
+          sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23)
           # Fix alternatives
           (yes '' | sudo update-alternatives --force --all) > /dev/null 2> /dev/null || true
 
-          clang-22 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
-          clang-22 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
+          clang-23 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
+          clang-23 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
 
           echo "Decompressing sysroot..."
           wget -q https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-`uname -m`.tar.xz -O /tmp/sysroot.tar.xz
@@ -5050,13 +5064,15 @@ jobs:
           CARGO_PROFILE_RELEASE_INCREMENTAL=false
           RUSTFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -5069,13 +5085,15 @@ jobs:
           __1
           RUSTDOCFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -5086,7 +5104,7 @@ jobs:
             --cfg tokio_unstable
             $RUSTFLAGS
           __1
-          CC=/usr/bin/clang-22
+          CC=/usr/bin/clang-23
           CFLAGS=$CFLAGS
           " > $GITHUB_ENV
       - name: Download artifact release-linux-x86_64-dodo
@@ -5391,27 +5409,29 @@ jobs:
         timeout-minutes: 10
         run: |-
           # Setting up sysroot
+          RUST_GCC_LD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+          test -x "$RUST_GCC_LD/ld.lld"
           export DEBIAN_FRONTEND=noninteractive
           # Avoid running man-db triggers, which sometimes takes several minutes
           # to complete.
           sudo apt-get -qq remove --purge -y man-db > /dev/null 2> /dev/null
           # Remove older clang before we install
-          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' > /dev/null 2> /dev/null
+          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'clang-22*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'llvm-22*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' 'lld-22*' > /dev/null 2> /dev/null
 
           # Install clang-XXX, lld-XXX, and debootstrap.
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" |
-            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-22.list
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-23.list
           curl https://apt.llvm.org/llvm-snapshot.gpg.key |
             gpg --dearmor                                 |
           sudo dd of=/etc/apt/trusted.gpg.d/llvm-snapshot.gpg
           sudo apt-get update
           # this was unreliable sometimes, so try again if it fails
-          sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22)
+          sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23)
           # Fix alternatives
           (yes '' | sudo update-alternatives --force --all) > /dev/null 2> /dev/null || true
 
-          clang-22 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
-          clang-22 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
+          clang-23 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
+          clang-23 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
 
           echo "Decompressing sysroot..."
           wget -q https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-`uname -m`.tar.xz -O /tmp/sysroot.tar.xz
@@ -5444,13 +5464,15 @@ jobs:
           CARGO_PROFILE_RELEASE_INCREMENTAL=false
           RUSTFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -5463,13 +5485,15 @@ jobs:
           __1
           RUSTDOCFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -5480,7 +5504,7 @@ jobs:
             --cfg tokio_unstable
             $RUSTFLAGS
           __1
-          CC=/usr/bin/clang-22
+          CC=/usr/bin/clang-23
           CFLAGS=$CFLAGS
           " > $GITHUB_ENV
       - name: Build debug
@@ -5684,27 +5708,29 @@ jobs:
         timeout-minutes: 10
         run: |-
           # Setting up sysroot
+          RUST_GCC_LD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+          test -x "$RUST_GCC_LD/ld.lld"
           export DEBIAN_FRONTEND=noninteractive
           # Avoid running man-db triggers, which sometimes takes several minutes
           # to complete.
           sudo apt-get -qq remove --purge -y man-db > /dev/null 2> /dev/null
           # Remove older clang before we install
-          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' > /dev/null 2> /dev/null
+          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'clang-22*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'llvm-22*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' 'lld-22*' > /dev/null 2> /dev/null
 
           # Install clang-XXX, lld-XXX, and debootstrap.
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" |
-            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-22.list
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-23.list
           curl https://apt.llvm.org/llvm-snapshot.gpg.key |
             gpg --dearmor                                 |
           sudo dd of=/etc/apt/trusted.gpg.d/llvm-snapshot.gpg
           sudo apt-get update
           # this was unreliable sometimes, so try again if it fails
-          sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22)
+          sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23)
           # Fix alternatives
           (yes '' | sudo update-alternatives --force --all) > /dev/null 2> /dev/null || true
 
-          clang-22 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
-          clang-22 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
+          clang-23 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
+          clang-23 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
 
           echo "Decompressing sysroot..."
           wget -q https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-`uname -m`.tar.xz -O /tmp/sysroot.tar.xz
@@ -5737,13 +5763,15 @@ jobs:
           CARGO_PROFILE_RELEASE_INCREMENTAL=false
           RUSTFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -5756,13 +5784,15 @@ jobs:
           __1
           RUSTDOCFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -5773,7 +5803,7 @@ jobs:
             --cfg tokio_unstable
             $RUSTFLAGS
           __1
-          CC=/usr/bin/clang-22
+          CC=/usr/bin/clang-23
           CFLAGS=$CFLAGS
           " > $GITHUB_ENV
       - name: Download artifact debug-linux-x86_64-dodo
@@ -6475,7 +6505,7 @@ jobs:
         if: '!startsWith(github.ref, ''refs/tags/'')'
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
-        run: cargo test --locked --lib -p deno -p denort -p node_shim -p bsdiff_helper -p deno_doc_wasm -p deno_graph_wasm -p deno_ast -p deno_doc -p deno_graph -p deno_lint -p deno_media_type -p deno_lib -p denort_desktop -p deno_snapshots -p deno_bundle_runtime -p deno_cache -p deno_canvas -p deno_cron -p deno_crypto -p deno_fetch -p deno_ffi -p deno_fs -p deno_http -p deno_image -p deno_io -p deno_kv -p deno_napi -p napi_sym -p deno_net -p deno_node -p deno_node_crypto -p deno_node_sqlite -p denort_helper -p deno_signals -p deno_telemetry -p deno_url -p deno_web -p deno_webgpu -p deno_webidl -p deno_websocket -p deno_webstorage -p deno_cache_dir -p deno_cli_parser -p deno_config -p deno_crypto_provider -p deno_dotenv -p eszip -p deno_http_h1 -p deno_inspector_server -p deno_lockfile -p deno_maybe_sync -p napi_sys -p node_resolver -p deno_npm -p deno_npm_cache -p deno_npm_installer -p deno_npmrc -p deno_package_json -p deno_print -p deno_resolver -p deno_runtime -p deno_features -p deno_permissions -p deno_subprocess_windows
+        run: cargo test --locked --lib -p deno -p denort -p node_shim -p bsdiff_helper -p deno_doc_wasm -p deno_graph_wasm -p deno_loader_wasm -p deno_ast -p deno_doc -p deno_graph -p deno_lint -p deno_media_type -p deno_lib -p denort_desktop -p deno_snapshots -p deno_bundle_runtime -p deno_cache -p deno_canvas -p deno_cron -p deno_crypto -p deno_fetch -p deno_ffi -p deno_fs -p deno_http -p deno_image -p deno_io -p deno_kv -p deno_napi -p napi_sym -p deno_net -p deno_node -p deno_node_crypto -p deno_node_sqlite -p denort_helper -p deno_signals -p deno_telemetry -p deno_url -p deno_web -p deno_webgpu -p deno_webidl -p deno_websocket -p deno_webstorage -p deno_cache_dir -p deno_cli_parser -p deno_config -p deno_crypto_provider -p deno_dotenv -p eszip -p deno_http_h1 -p deno_inspector_server -p deno_lockfile -p deno_maybe_sync -p napi_sys -p node_resolver -p deno_npm -p deno_npm_cache -p deno_npm_installer -p deno_npmrc -p deno_package_json -p deno_print -p deno_resolver -p deno_runtime -p deno_features -p deno_permissions -p deno_subprocess_windows
       - name: Cache cargo home
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         if: '!startsWith(github.ref, ''refs/tags/'') && github.ref == ''refs/heads/main'''
@@ -6611,27 +6641,29 @@ jobs:
         timeout-minutes: 10
         run: |-
           # Setting up sysroot
+          RUST_GCC_LD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+          test -x "$RUST_GCC_LD/ld.lld"
           export DEBIAN_FRONTEND=noninteractive
           # Avoid running man-db triggers, which sometimes takes several minutes
           # to complete.
           sudo apt-get -qq remove --purge -y man-db > /dev/null 2> /dev/null
           # Remove older clang before we install
-          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' > /dev/null 2> /dev/null
+          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'clang-22*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'llvm-22*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' 'lld-22*' > /dev/null 2> /dev/null
 
           # Install clang-XXX, lld-XXX, and debootstrap.
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" |
-            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-22.list
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-23.list
           curl https://apt.llvm.org/llvm-snapshot.gpg.key |
             gpg --dearmor                                 |
           sudo dd of=/etc/apt/trusted.gpg.d/llvm-snapshot.gpg
           sudo apt-get update
           # this was unreliable sometimes, so try again if it fails
-          sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22)
+          sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23)
           # Fix alternatives
           (yes '' | sudo update-alternatives --force --all) > /dev/null 2> /dev/null || true
 
-          clang-22 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
-          clang-22 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
+          clang-23 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
+          clang-23 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
 
           echo "Decompressing sysroot..."
           wget -q https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-`uname -m`.tar.xz -O /tmp/sysroot.tar.xz
@@ -6664,13 +6696,15 @@ jobs:
           CARGO_PROFILE_RELEASE_INCREMENTAL=false
           RUSTFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -6683,13 +6717,15 @@ jobs:
           __1
           RUSTDOCFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -6700,7 +6736,7 @@ jobs:
             --cfg tokio_unstable
             $RUSTFLAGS
           __1
-          CC=/usr/bin/clang-22
+          CC=/usr/bin/clang-23
           CFLAGS=$CFLAGS
           " > $GITHUB_ENV
       - name: Configure canary build
@@ -7106,27 +7142,29 @@ jobs:
         timeout-minutes: 10
         run: |-
           # Setting up sysroot
+          RUST_GCC_LD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+          test -x "$RUST_GCC_LD/ld.lld"
           export DEBIAN_FRONTEND=noninteractive
           # Avoid running man-db triggers, which sometimes takes several minutes
           # to complete.
           sudo apt-get -qq remove --purge -y man-db > /dev/null 2> /dev/null
           # Remove older clang before we install
-          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' > /dev/null 2> /dev/null
+          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'clang-22*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'llvm-22*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' 'lld-22*' > /dev/null 2> /dev/null
 
           # Install clang-XXX, lld-XXX, and debootstrap.
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" |
-            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-22.list
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-23.list
           curl https://apt.llvm.org/llvm-snapshot.gpg.key |
             gpg --dearmor                                 |
           sudo dd of=/etc/apt/trusted.gpg.d/llvm-snapshot.gpg
           sudo apt-get update
           # this was unreliable sometimes, so try again if it fails
-          sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22)
+          sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23)
           # Fix alternatives
           (yes '' | sudo update-alternatives --force --all) > /dev/null 2> /dev/null || true
 
-          clang-22 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
-          clang-22 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
+          clang-23 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
+          clang-23 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
 
           echo "Decompressing sysroot..."
           wget -q https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-`uname -m`.tar.xz -O /tmp/sysroot.tar.xz
@@ -7159,13 +7197,15 @@ jobs:
           CARGO_PROFILE_RELEASE_INCREMENTAL=false
           RUSTFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -7178,13 +7218,15 @@ jobs:
           __1
           RUSTDOCFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -7195,7 +7237,7 @@ jobs:
             --cfg tokio_unstable
             $RUSTFLAGS
           __1
-          CC=/usr/bin/clang-22
+          CC=/usr/bin/clang-23
           CFLAGS=$CFLAGS
           " > $GITHUB_ENV
       - name: Download artifact release-linux-aarch64-dodo
@@ -7280,7 +7322,7 @@ jobs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true'
     runs-on: '${{ matrix.runner }}'
-    timeout-minutes: 30
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -7293,8 +7335,8 @@ jobs:
             profile: debug
             job: lint
           - os: macos
-            arch: x86_64
-            runner: macos-15-intel
+            arch: aarch64
+            runner: macos-15
             profile: debug
             job: lint
           - os: windows
@@ -7371,6 +7413,15 @@ jobs:
         uses: denoland/setup-deno@667a34cdef165d8d2b2e98dde39547c9daac7282
         with:
           deno-version: v2.x
+      - if: matrix.os == 'macos'
+        env:
+          GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
+        run: echo $GITHUB_WORKSPACE/third_party/prebuilt/mac >> $GITHUB_PATH
+      - name: Install macOS aarch64 lld
+        if: matrix.os == 'macos' && matrix.arch == 'aarch64'
+        env:
+          GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
+        run: ./tools/install_prebuilt.js ld64.lld
       - name: test_format.js
         if: matrix.os == 'linux'
         run: deno run --allow-write --allow-read --allow-run --allow-net ./tools/format.js --check
@@ -7501,27 +7552,29 @@ jobs:
         timeout-minutes: 10
         run: |-
           # Setting up sysroot
+          RUST_GCC_LD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+          test -x "$RUST_GCC_LD/ld.lld"
           export DEBIAN_FRONTEND=noninteractive
           # Avoid running man-db triggers, which sometimes takes several minutes
           # to complete.
           sudo apt-get -qq remove --purge -y man-db > /dev/null 2> /dev/null
           # Remove older clang before we install
-          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' > /dev/null 2> /dev/null
+          sudo apt-get -qq remove   'clang-12*' 'clang-13*' 'clang-14*' 'clang-15*' 'clang-16*' 'clang-17*' 'clang-18*' 'clang-19*' 'clang-20*' 'clang-21*' 'clang-22*' 'llvm-12*' 'llvm-13*' 'llvm-14*' 'llvm-15*' 'llvm-16*' 'llvm-17*' 'llvm-18*' 'llvm-19*' 'llvm-20*' 'llvm-21*' 'llvm-22*' 'lld-12*' 'lld-13*' 'lld-14*' 'lld-15*' 'lld-16*' 'lld-17*' 'lld-18*' 'lld-19*' 'lld-20*' 'lld-21*' 'lld-22*' > /dev/null 2> /dev/null
 
           # Install clang-XXX, lld-XXX, and debootstrap.
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" |
-            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-22.list
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" |
+            sudo dd of=/etc/apt/sources.list.d/llvm-toolchain-noble-23.list
           curl https://apt.llvm.org/llvm-snapshot.gpg.key |
             gpg --dearmor                                 |
           sudo dd of=/etc/apt/trusted.gpg.d/llvm-snapshot.gpg
           sudo apt-get update
           # this was unreliable sometimes, so try again if it fails
-          sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-22 lld-22 clang-tools-22 clang-format-22 clang-tidy-22)
+          sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23 || (echo 'Failed. Trying again.' && sudo apt-get clean && sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-23 clang-tools-23 clang-format-23 clang-tidy-23)
           # Fix alternatives
           (yes '' | sudo update-alternatives --force --all) > /dev/null 2> /dev/null || true
 
-          clang-22 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
-          clang-22 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
+          clang-23 -c -o /tmp/memfd_create_shim.o tools/memfd_create_shim.c -fPIC
+          clang-23 -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
 
           echo "Decompressing sysroot..."
           wget -q https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-`uname -m`.tar.xz -O /tmp/sysroot.tar.xz
@@ -7554,13 +7607,15 @@ jobs:
           CARGO_PROFILE_RELEASE_INCREMENTAL=false
           RUSTFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -7573,13 +7628,15 @@ jobs:
           __1
           RUSTDOCFLAGS<<__1
             -C linker-plugin-lto=true
-            -C linker=clang-22
-            -C link-arg=-fuse-ld=lld-22
+            -C linker=clang-23
+            -C link-arg=-fuse-ld=lld
+            -C link-arg=-B$RUST_GCC_LD
             -C link-arg=-Wl,--icf=safe
             -C link-arg=-ldl
             -C link-arg=-Wl,--allow-shlib-undefined
             -C link-arg=-Wl,--thinlto-cache-dir=$(pwd)/target/release/lto-cache
             -C link-arg=-Wl,--thinlto-cache-policy,cache_size_bytes=700m
+            -C link-arg=-Wl,--thinlto-jobs=2
             -C link-arg=/tmp/memfd_create_shim.o
             -C link-arg=/tmp/glibc_math_shim.o
             -C link-arg=-Wl,--wrap=expf
@@ -7590,7 +7647,7 @@ jobs:
             --cfg tokio_unstable
             $RUSTFLAGS
           __1
-          CC=/usr/bin/clang-22
+          CC=/usr/bin/clang-23
           CFLAGS=$CFLAGS
           " > $GITHUB_ENV
       - name: Install cargo-binstall
@@ -7668,14 +7725,14 @@ jobs:
         uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9
         if: '!startsWith(github.ref, ''refs/tags/'')'
         with:
-          toolchain: nightly-2025-11-12
+          toolchain: nightly-2026-11-01
       - name: Cargo test (miri)
         if: '!startsWith(github.ref, ''refs/tags/'')'
         run: |-
           cargo clean
-          rustup component add --toolchain nightly-2025-11-12 miri
+          rustup component add --toolchain nightly-2026-11-01 miri
           # This somehow prints errors in CI that don't show up locally
-          RUSTFLAGS=-Awarnings cargo +nightly-2025-11-12 miri test -p deno_core --features v8
+          RUSTFLAGS=-Awarnings cargo +nightly-2026-11-01 miri test -p deno_core --features v8
   ci-status:
     name: ci status
     needs:

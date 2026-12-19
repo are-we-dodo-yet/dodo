@@ -32,6 +32,7 @@ pub const DESKTOP_JS: &str = r#"
     op_desktop_prompt,
     op_desktop_read_clipboard_text,
     op_desktop_write_clipboard_text,
+    op_desktop_set_quit_on_last_window_closed,
     op_desktop_request_notification_permission,
     op_desktop_query_notification_permission,
   } = internals.core.ops;
@@ -330,6 +331,10 @@ pub const DESKTOP_JS: &str = r#"
 
   const dock = new OrigDock();
   Object.defineProperty(Deno, "dock", internals.core.propReadOnly(dock));
+
+  Deno.setQuitOnLastWindowClosed = function(quit) {
+    op_desktop_set_quit_on_last_window_closed(Boolean(quit));
+  };
 
   const TrayPrototype = Tray.prototype;
   Object.setPrototypeOf(TrayPrototype, EventTarget.prototype);
