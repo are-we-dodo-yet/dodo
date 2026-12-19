@@ -1,0 +1,25 @@
+# Copyright 2018-2026 the Deno authors. MIT license.
+
+[package]
+name = "deno_opfs"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+description = "The Origin Private File System (navigator.storage.getDirectory()) for the Deno runtime"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+deno_core.workspace = true
+deno_error.workspace = true
+deno_fs.workspace = true
+deno_io.workspace = true
+deno_permissions.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

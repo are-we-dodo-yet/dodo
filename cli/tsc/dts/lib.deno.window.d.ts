@@ -364,6 +364,15 @@ interface Navigator {
   readonly languages: string[];
   readonly platform: string;
   readonly userAgentData: NavigatorUAData;
+  /**
+   * The origin's storage manager: the origin private file system
+   * (`navigator.storage.getDirectory()`), kept in Deno's origin data folder
+   * for the program's storage key (`--location`, the `deno.json`, else the
+   * main module), with no permission needed.
+   *
+   * @category Storage
+   */
+  readonly storage: StorageManager;
 }
 
 /**

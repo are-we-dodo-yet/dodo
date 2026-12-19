@@ -412,6 +412,9 @@ pub struct WebWorkerOptions {
   pub format_js_error_fn: Option<Arc<FormatJsErrorFn>>,
   pub worker_type: WorkerThreadType,
   pub cache_storage_dir: Option<std::path::PathBuf>,
+  /// The origin private file system's folder (ext/opfs): the one of the
+  /// program that made the worker, as a worker shares its origin.
+  pub opfs_dir: Option<std::path::PathBuf>,
   pub stdio: Stdio,
   pub trace_ops: Option<Vec<String>>,
   pub close_on_idle: bool,
@@ -601,6 +604,7 @@ impl WebWorker {
       deno_process::deno_process::init(services.npm_process_state_provider),
       deno_node_crypto::deno_node_crypto::init(),
       deno_node_sqlite::deno_node_sqlite::init(),
+      deno_opfs::deno_opfs::init(options.opfs_dir.clone()),
       deno_node::deno_node::init::<
         TInNpmPackageChecker,
         TNpmPackageFolderResolver,
