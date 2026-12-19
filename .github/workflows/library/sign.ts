@@ -58,8 +58,8 @@ export function sign(
     {
       shell: windows ? "pwsh" : "bash",
       env: platform === SUPPORTED_PLATFORM.MACOS
-        ? { ARCH: String(ARCH), ...APPLE_SIGNING_OPTIONS }
-        : { ARCH: String(ARCH) },
+        ? { ARCH, ...APPLE_SIGNING_OPTIONS }
+        : { ARCH },
     },
   );
 

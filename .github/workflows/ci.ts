@@ -701,9 +701,9 @@ const buildJobs = buildItems.map((rawBuildItem) => {
     if: buildItem.use_sysroot,
     ...sysRootConfig,
   });
-  const platform = buildItem.platform.equals("linux")
+  const platform = buildItem.os.equals("linux")
     ? SUPPORTED_PLATFORM.LINUX
-    : buildItem.platform.equals("macos")
+    : buildItem.os.equals("macos")
     ? SUPPORTED_PLATFORM.MACOS
     : SUPPORTED_PLATFORM.WINDOWS;
   const arch = buildItem.arch.equals("aarch64")
@@ -726,7 +726,6 @@ const buildJobs = buildItems.map((rawBuildItem) => {
       env,
       steps: (() => {
         const {
-          restoreCacheStep,
           saveCacheStep,
         } = createCacheSteps({
           ...buildItem,
@@ -843,7 +842,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             ],
             if: buildItem.os.equals("macos"),
           },
-          restoreCacheStep,
+          // TODO: where is cache restored?
           ...build({
             release: isRelease,
             platform,
@@ -851,6 +850,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             useSysroot: buildItem.use_sysroot,
             traceStartupOrder: isMainOrTag.or(hasCiFullLabel),
           }).getAll(),
+          // TODO: add checks back
           ...(isRelease ? sign({ platform, arch }).getAll() : []),
           publishStep,
           saveCacheStep.if(buildItem.save_cache),

@@ -41,7 +41,7 @@ export const WINDOWS_SIGNING_OPTIONS = {
 
 export const AZURE_LOGIN = {
   "client-id": "{{ secrets.AZURE_CLIENT_ID }}",
-  "tenant-id": "{{ secrets.AZURE_TENANT_ID }",
+  "tenant-id": "{{ secrets.AZURE_TENANT_ID }}",
   "subscription-id": "{{ secrets.AZURE_SUBSCRIPTION_ID }}",
   "enable-AzPSSession": true,
 };
@@ -53,12 +53,12 @@ export const APPLE_SIGNING_OPTIONS = {
 
 
 export enum SUPPORTED_PLATFORM {
-  LINUX,
-  MACOS,
-  WINDOWS
+  LINUX = "linux",
+  MACOS = "macos",
+  WINDOWS = "windows"
 };
 
 export enum SUPPORTED_ARCHITECTURE {
-  ARM64,
-  X86
+  ARM64 = "aarch64",
+  X86 = "x86_64"
 }

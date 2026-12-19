@@ -170,7 +170,7 @@ export function build({
         ? "./scripts/quickjs_build.ps1"
         : "./scripts/quickjs_build.sh",
       {
-        env: {/* TODO: BIN, LIB */},
+        env: SUPPORTED_PLATFORM.LINUX ? { LIB: ".so" } : { LIB: ".dylib" },
       },
     );
 

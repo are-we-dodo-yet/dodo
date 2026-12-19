@@ -27,7 +27,7 @@ $(sudo apt-get install -y --no-install-recommends "clang-${LLVM_VERSION}" "clang
 "clang-${LLVM_VERSION}" -c -o /tmp/glibc_math_shim.o tools/glibc_math_shim.c -fPIC
 
 echo "Decompressing sysroot..."
-wget -q "https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-${BACKTICK}uname" "-m${BACKTICK}.tar.xz" -O /tmp/sysroot.tar.xz
+wget -q "https://github.com/denoland/deno_sysroot_build/releases/download/sysroot-20250207/sysroot-\`uname" "-m\`.tar.xz" -O /tmp/sysroot.tar.xz
 cd /
 xzcat /tmp/sysroot.tar.xz | sudo tar -x
 sudo mount --rbind /dev /sysroot/dev
