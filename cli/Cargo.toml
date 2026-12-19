@@ -232,5 +232,5 @@ harness = false
 # This section defines the metadata that appears in the dodo.exe PE header.
 OriginalFilename = "dodo.exe"
 LegalCopyright = "© Deno contributors & Deno Land Inc. MIT licensed."
-ProductName = "Deno"
-FileDescription = "Deno: A secure runtime for JavaScript and TypeScript"
+ProductName = "Dodo"
+FileDescription = "Dodo: A secure runtime for JavaScript and TypeScript"
