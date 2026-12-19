@@ -1,0 +1,6 @@
+unused embedded: false
+dependency embedded: true
+declared embedded: false
+cjs dependency embedded: true
+unimported file embedded: false
+declarations embedded: false

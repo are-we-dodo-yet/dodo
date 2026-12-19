@@ -71,6 +71,154 @@ fn will_snapshot2() {
 }
 
 #[test]
+fn layered_snapshot_keeps_inherited_extension_sources() {
+  let _snapshot_lock = super::snapshot_test_lock();
+  deno_core::extension!(
+    layered_base,
+    esm_entry_point = "ext:layered_base/mod.js",
+    esm = ["ext:layered_base/mod.js" =
+      { source = "globalThis.baseFn = function baseFn() { return 'base'; };" },]
+  );
+  let snapshot = {
+    let runtime = JsRuntimeForSnapshot::new(RuntimeOptions {
+      extensions: vec![layered_base::init()],
+      ..Default::default()
+    });
+    Box::leak(runtime.snapshot())
+  };
+  let snapshot2 = {
+    let mut runtime = JsRuntimeForSnapshot::new(RuntimeOptions {
+      startup_snapshot: Some(snapshot),
+      extensions: vec![layered_base::init()],
+      ..Default::default()
+    });
+    runtime
+      .execute_script("user.js", "globalThis.userFn = () => baseFn() + '!';")
+      .unwrap();
+    Box::leak(runtime.snapshot())
+  };
+  let mut runtime = JsRuntime::new(RuntimeOptions {
+    startup_snapshot: Some(snapshot2),
+    extensions: vec![layered_base::init()],
+    ..Default::default()
+  });
+  runtime
+    .execute_script(
+      "check.js",
+      "if (userFn() !== 'base!' || !String(baseFn).includes('base')) throw Error('x')",
+    )
+    .unwrap();
+}
+
+#[test]
+fn snapshot_after_timer_ran() {
+  let _snapshot_lock = super::snapshot_test_lock();
+  let tokio = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .unwrap();
+  let snapshot = tokio.block_on(async {
+    let mut runtime = JsRuntimeForSnapshot::new(Default::default());
+    runtime
+      .execute_script(
+        "a.js",
+        "globalThis.fired = 0; Deno.core.createTimer(() => { fired++; }, 1, undefined, false, true, false);",
+      )
+      .unwrap();
+    runtime.run_event_loop(Default::default()).await.unwrap();
+    runtime.snapshot()
+  });
+  let snapshot = Box::leak(snapshot);
+  let mut runtime = JsRuntime::new(RuntimeOptions {
+    startup_snapshot: Some(snapshot),
+    ..Default::default()
+  });
+  runtime
+    .execute_script("check.js", "if (fired !== 1) throw Error('x')")
+    .unwrap();
+}
+
+#[test]
+fn layered_snapshot_typed_array() {
+  let _snapshot_lock = super::snapshot_test_lock();
+  let snapshot = {
+    let mut runtime = JsRuntimeForSnapshot::new(Default::default());
+    runtime
+      .execute_script(
+        "a.js",
+        "{ let n = { buf: new Float64Array(4) }; for (let i = 0; i < 200; i++) n = { n }; globalThis.deep = n; } globalThis.untouched = new Float64Array(4); globalThis.small = new Float64Array(4); globalThis.big = new Uint8Array(1024); big[7] = 7;",
+      )
+      .unwrap();
+    runtime.snapshot()
+  };
+  let snapshot = Box::leak(snapshot);
+  let snapshot2 = {
+    let mut runtime = JsRuntimeForSnapshot::new(RuntimeOptions {
+      startup_snapshot: Some(snapshot),
+      ..Default::default()
+    });
+    runtime.execute_script("b.js", "small[1] = 2;").unwrap();
+    runtime.snapshot()
+  };
+  let snapshot2 = Box::leak(snapshot2);
+  let mut runtime = JsRuntime::new(RuntimeOptions {
+    startup_snapshot: Some(snapshot2),
+    ..Default::default()
+  });
+  runtime
+    .execute_script(
+      "check.js",
+      "if (small[1] !== 2 || big[7] !== 7) throw Error('x')",
+    )
+    .unwrap();
+}
+
+#[test]
+fn snapshot_after_deno_global_replaced() {
+  let _snapshot_lock = super::snapshot_test_lock();
+  let snapshot = {
+    let mut runtime = JsRuntimeForSnapshot::new(Default::default());
+    runtime
+      .execute_script(
+        "a.js",
+        r#"
+        const core = Deno.core;
+        core.ops.op_set_format_exception_callback((e) => "formatted: " + e);
+        globalThis.voidAsync = () => core.ops.op_void_async();
+        globalThis.Deno = { replaced: true };
+    "#,
+      )
+      .unwrap();
+    runtime.snapshot()
+  };
+
+  let snapshot = Box::leak(snapshot);
+  let mut runtime2 = JsRuntime::new(RuntimeOptions {
+    startup_snapshot: Some(snapshot),
+    ..Default::default()
+  });
+  runtime2
+    .execute_script("check.js", "if (!Deno.replaced) throw Error('x')")
+    .unwrap();
+
+  let val = runtime2
+    .execute_script("async.js", "voidAsync().then(() => 42)")
+    .unwrap();
+  #[allow(deprecated, reason = "test code")]
+  let val = futures::executor::block_on(runtime2.resolve_value(val)).unwrap();
+  {
+    deno_core::scope!(scope, runtime2);
+    let value = v8::Local::new(scope, val);
+    assert_eq!(value.int32_value(scope), Some(42));
+  }
+
+  let err = runtime2
+    .execute_script("throw.js", "throw 'boom'")
+    .unwrap_err();
+  assert_eq!(err.exception_message, "formatted: boom");
+}
+
+#[test]
 fn test_snapshot_callbacks() {
   let _snapshot_lock = super::snapshot_test_lock();
   let snapshot = {
@@ -686,4 +834,53 @@ fn lazy_loaded_esm_not_snapshotted_but_metadata_survives() {
       "lazy_loaded_esm module should now be in the module map after loading"
     );
   }
+}
+
+#[test]
+fn externalized_sources_stay_out_of_v8_blob() {
+  let _snapshot_lock = super::snapshot_test_lock();
+  deno_core::extension!(
+    source_drop,
+    esm_entry_point = "ext:source_drop/mod.js",
+    esm = ["ext:source_drop/mod.js" = {
+      source = "globalThis.compiled = function compiledFn() { return 'SOURCE_TEXT_MARKER'.length; };\ncompiled();\n"
+    },]
+  );
+  let snapshot = {
+    let runtime = JsRuntimeForSnapshot::new(RuntimeOptions {
+      extensions: vec![source_drop::init()],
+      ..Default::default()
+    });
+    runtime.snapshot()
+  };
+  let v8_len = usize::from_le_bytes(
+    snapshot[snapshot.len() - std::mem::size_of::<usize>()..]
+      .try_into()
+      .unwrap(),
+  );
+  let contains =
+    |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+  let source_snippet = b"'SOURCE_TEXT_MARKER'.length";
+  assert!(!contains(&snapshot[..v8_len], source_snippet));
+  assert!(contains(&snapshot[v8_len..], source_snippet));
+
+  let mut patched = snapshot.to_vec();
+  let start = v8_len
+    + snapshot[v8_len..]
+      .windows(source_snippet.len())
+      .position(|w| w == source_snippet)
+      .unwrap();
+  patched[start..start + source_snippet.len()].fill(b' ');
+  let patched: &'static [u8] = Box::leak(patched.into_boxed_slice());
+  let mut runtime = JsRuntime::new(RuntimeOptions {
+    startup_snapshot: Some(patched),
+    extensions: vec![source_drop::init()],
+    ..Default::default()
+  });
+  runtime
+    .execute_script(
+      "check.js",
+      "if (compiled() !== 18 || compiled.toString().includes('SOURCE_TEXT_MARKER')) throw Error('x')",
+    )
+    .unwrap();
 }

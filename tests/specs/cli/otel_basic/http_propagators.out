@@ -20,7 +20,7 @@
         {
           "key": "url.full",
           "value": {
-            "stringValue": "http://localhost:8000/"
+            "stringValue": "http://localhost:[WILDLINE]
           }
         },
         {
@@ -78,7 +78,7 @@
         {
           "key": "url.full",
           "value": {
-            "stringValue": "http://localhost:8000/"
+            "stringValue": "http://localhost:[WILDLINE]
           }
         },
         {
@@ -136,7 +136,7 @@
         {
           "key": "url.full",
           "value": {
-            "stringValue": "http://localhost:8001/"
+            "stringValue": "http://localhost:[WILDLINE]
           }
         },
         {
@@ -194,7 +194,7 @@
         {
           "key": "url.full",
           "value": {
-            "stringValue": "http://localhost:8001/"
+            "stringValue": "http://localhost:[WILDLINE]
           }
         },
         {

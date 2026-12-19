@@ -398,6 +398,8 @@ async fn install_global_compiled(
     minify: false,
     exclude_unused_npm: false,
     engine: Default::default(),
+    snapshot: false,
+    strip_sources: false,
   };
 
   let mut new_flags = flags.as_ref().clone();

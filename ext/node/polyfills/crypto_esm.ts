@@ -63,12 +63,24 @@ export const {
   setFips,
   Sign,
   sign,
-  subtle,
   timingSafeEqual,
   Verify,
   verify,
-  webcrypto,
   X509Certificate,
 } = mod;
+
+export let subtle = mod.subtle;
+export let webcrypto = mod.webcrypto;
+
+core.addSnapshotHooks(
+  () => {
+    subtle = undefined;
+    webcrypto = undefined;
+  },
+  () => {
+    subtle = mod.subtle;
+    webcrypto = mod.webcrypto;
+  },
+);
 
 export default mod.default;

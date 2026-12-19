@@ -4,20 +4,20 @@ import { join } from "@std/path";
 const tmpDir = Deno.makeTempDirSync();
 
 const file1 = join(tmpDir, "1");
+const file2 = join(tmpDir, "2");
 const command1 = new Deno.Command(Deno.execPath(), {
   env: {
     "OTEL_DENO_METRICS": "false",
     "OTEL_SERVICE_NAME": "server_1",
     "DENO_UNSTABLE_OTEL_DETERMINISTIC": "1",
   },
-  args: ["run", "-A", "-q", "http_propagators_1.ts", file1],
+  args: ["run", "-A", "-q", "http_propagators_1.ts", file1, file2],
   stdout: "inherit",
   stderr: "inherit",
 });
 
 const p1 = command1.output();
 
-const file2 = join(tmpDir, "2");
 const command2 = new Deno.Command(Deno.execPath(), {
   env: {
     "OTEL_DENO_METRICS": "false",
@@ -48,7 +48,7 @@ while (true) {
 
 console.log("Both servers started");
 
-const res = await fetch("http://localhost:8000", {
+const res = await fetch(`http://localhost:${Deno.readTextFileSync(file1)}`, {
   headers: { "baggage": "userId=alice" },
 });
 assertEquals(await res.text(), "Hello World!");

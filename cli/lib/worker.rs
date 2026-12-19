@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use boxed_error::Boxed;
 use deno_bundle_runtime::BundleProvider;
+use deno_core::ModuleId;
 use deno_core::ModuleSpecifier;
 use deno_core::error::JsError;
 use deno_node::NodeRequireLoaderRc;
@@ -300,7 +301,19 @@ pub struct LibMainWorkerOptions {
   pub maybe_initial_cwd: Option<Url>,
   /// When true, the `OffscreenCanvas` global is removed at bootstrap.
   pub disable_offscreen_canvas: bool,
+  pub main_startup_snapshot: Option<&'static [u8]>,
+  pub will_snapshot: bool,
+  pub main_trailing_external_references: Vec<ExternalPointer>,
 }
+
+#[derive(Clone, Copy)]
+pub struct ExternalPointer(pub *mut std::ffi::c_void);
+
+// SAFETY: the pointers are only handed to V8 as external references and are
+// never dereferenced from Rust through this type.
+unsafe impl Send for ExternalPointer {}
+// SAFETY: see above.
+unsafe impl Sync for ExternalPointer {}
 
 #[derive(Default, Clone)]
 pub struct LibWorkerFactoryRoots {
@@ -757,7 +770,10 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
         disable_offscreen_canvas: shared.options.disable_offscreen_canvas,
       },
       extensions: custom_extensions,
-      startup_snapshot: shared.options.startup_snapshot,
+      startup_snapshot: shared
+        .options
+        .main_startup_snapshot
+        .or(shared.options.startup_snapshot),
       residual_lazy_js_sources: shared.options.residual_lazy_js_sources,
       residual_lazy_esm_sources: shared.options.residual_lazy_esm_sources,
       create_params: create_isolate_create_params(&shared.sys),
@@ -780,6 +796,13 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
       enable_raw_imports: shared.options.enable_raw_imports,
       enable_stack_trace_arg_in_ops: has_trace_permissions_enabled(&shared.sys),
       unconfigured_runtime,
+      will_snapshot: shared.options.will_snapshot,
+      trailing_external_references: shared
+        .options
+        .main_trailing_external_references
+        .iter()
+        .map(|p| v8::ExternalReference { pointer: p.0 })
+        .collect(),
     };
 
     let mut worker =
@@ -792,9 +815,11 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
     }
 
     // Store the main inspector session sender for worker debugging
-    let inspector = worker.js_runtime.inspector();
-    let session_tx = inspector.get_session_sender();
-    shared.main_inspector_session_tx.set(session_tx);
+    if worker.js_runtime.has_inspector() {
+      let inspector = worker.js_runtime.inspector();
+      let session_tx = inspector.get_session_sender();
+      shared.main_inspector_session_tx.set(session_tx);
+    }
 
     Ok(LibMainWorker {
       main_module,
@@ -1006,10 +1031,15 @@ impl LibMainWorker {
   /// runtime tags them as a `DesktopStartupError`) can wrap just this call
   /// without hand-copying the rest of `run`.
   pub async fn execute_load_phase(&mut self) -> Result<(), CoreError> {
-    // Run preload modules first if they were defined
-    self.execute_preload_modules().await?;
+    if self.worker.has_snapshotted_main_module() {
+      self.worker.run_snapshot_deserialize_callbacks().await?;
+      self.worker.call_snapshotted_main_module()?;
+    } else {
+      // Run preload modules first if they were defined
+      self.execute_preload_modules().await?;
 
-    self.execute_main_module().await?;
+      self.execute_main_module().await?;
+    }
     self.worker.dispatch_load_event()?;
 
     Ok(())
@@ -1048,6 +1078,23 @@ impl LibMainWorker {
 
     self.execute_load_phase().await?;
     self.run_event_loop_to_completion().await
+  }
+
+  pub async fn prepare_snapshot(&mut self) -> Result<ModuleId, CoreError> {
+    self.execute_preload_modules().await?;
+    let id = self.worker.preload_side_module(&self.main_module).await?;
+    self.worker.evaluate_module(id).await?;
+    self.worker.check_snapshot_evaluation()?;
+    self.worker.run_snapshot_serialize_callbacks().await?;
+    self
+      .worker
+      .prepare_snapshot(Some(id))
+      .map_err(|err| deno_core::error::CoreErrorKind::JsBox(err).into_box())?;
+    Ok(id)
+  }
+
+  pub fn snapshot(self, main_module: ModuleId) -> Box<[u8]> {
+    self.worker.snapshot(Some(main_module))
   }
 
   #[inline]

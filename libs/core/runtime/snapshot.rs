@@ -307,6 +307,10 @@ pub fn create_snapshot(
 /// decoded as a borrow of the `&'static [u8]` snapshot blob.
 pub(crate) struct SnapshottedData<'snapshot> {
   pub js_handled_promise_rejection_cb: Option<u32>,
+  pub js_format_exception_cb: Option<u32>,
+  pub js_wasm_streaming_cb: Option<u32>,
+  pub deno_core_obj: Option<u32>,
+  pub embedder_data: Vec<u32>,
   pub ext_import_meta_proto: Option<u32>,
   pub module_map_data: ModuleMapSnapshotData,
   pub function_templates_data: FunctionTemplateSnapshotData,
@@ -314,6 +318,7 @@ pub(crate) struct SnapshottedData<'snapshot> {
   pub op_count: usize,
   pub source_count: usize,
   pub addl_refs_count: usize,
+  pub trailing_refs_count: usize,
   pub ext_source_maps: HashMap<&'snapshot str, &'snapshot [u8]>,
   pub external_strings: Vec<&'snapshot [u8]>,
 }
@@ -321,6 +326,10 @@ pub(crate) struct SnapshottedData<'snapshot> {
 impl SnapshottedData<'_> {
   fn encode(&self, e: &mut Encoder) {
     e.option(self.js_handled_promise_rejection_cb, |e, v| e.u32(v));
+    e.option(self.js_format_exception_cb, |e, v| e.u32(v));
+    e.option(self.js_wasm_streaming_cb, |e, v| e.u32(v));
+    e.option(self.deno_core_obj, |e, v| e.u32(v));
+    e.seq(self.embedder_data.iter(), |e, v| e.u32(*v));
     e.option(self.ext_import_meta_proto, |e, v| e.u32(v));
     self.module_map_data.encode(e);
     self.function_templates_data.encode(e);
@@ -328,6 +337,7 @@ impl SnapshottedData<'_> {
     e.usize(self.op_count);
     e.usize(self.source_count);
     e.usize(self.addl_refs_count);
+    e.usize(self.trailing_refs_count);
     e.seq(self.ext_source_maps.iter(), |e, (k, v)| {
       e.str(k);
       e.bytes(v);
@@ -340,6 +350,10 @@ impl SnapshottedData<'static> {
   fn decode(d: &mut Decoder) -> SnapshotResult<Self> {
     Ok(Self {
       js_handled_promise_rejection_cb: d.option(|d| d.u32())?,
+      js_format_exception_cb: d.option(|d| d.u32())?,
+      js_wasm_streaming_cb: d.option(|d| d.u32())?,
+      deno_core_obj: d.option(|d| d.u32())?,
+      embedder_data: d.seq(|d| d.u32())?,
       ext_import_meta_proto: d.option(|d| d.u32())?,
       module_map_data: ModuleMapSnapshotData::decode(d)?,
       function_templates_data: FunctionTemplateSnapshotData::decode(d)?,
@@ -347,6 +361,7 @@ impl SnapshottedData<'static> {
       op_count: d.usize()?,
       source_count: d.usize()?,
       addl_refs_count: d.usize()?,
+      trailing_refs_count: d.usize()?,
       ext_source_maps: d.map(|d| Ok((d.str()?.0, d.bytes()?)))?,
       external_strings: d.seq(|d| d.bytes())?,
     })
