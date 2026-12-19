@@ -238,10 +238,10 @@ impl FsStat {
     }
 
     #[inline(always)]
-    fn get_ctime(ctime_secs: i64) -> Option<i64> {
+    fn get_ctime(ctime_secs: i64, ctime_nsec: i64) -> Option<i64> {
       if ctime_secs != 0 {
         // ctime is seconds since epoch; convert to milliseconds
-        Some(ctime_secs * 1000)
+        Some(ctime_secs * 1000 + ctime_nsec / 1_000_000)
       } else {
         None
       }
@@ -256,7 +256,7 @@ impl FsStat {
       mtime: to_msec(metadata.modified()),
       atime: to_msec(metadata.accessed()),
       birthtime: to_msec(metadata.created()),
-      ctime: get_ctime(unix_or_zero!(ctime)),
+      ctime: get_ctime(unix_or_zero!(ctime), unix_or_zero!(ctime_nsec)),
 
       dev: unix_or_zero!(dev),
       ino: unix_some_or_none!(ino),

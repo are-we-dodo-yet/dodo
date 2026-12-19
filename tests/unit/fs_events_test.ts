@@ -1,6 +1,12 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
-import { assert, assertEquals, assertThrows, delay } from "./test_util.ts";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertThrows,
+  delay,
+} from "./test_util.ts";
 
 // TODO(ry) Add more tests to specify format.
 
@@ -576,5 +582,132 @@ Deno.test(
         break;
       }
     }
+  },
+);
+
+Deno.test(
+  {
+    ignore: Deno.build.os !== "linux" || Deno.uid() === 0,
+    permissions: { read: true, write: true },
+  },
+  async function watchFsChildErrorOnlyReachesCoveringWatcher() {
+    const otherDir = await makeTempDir();
+    const rootDir = await makeTempDir();
+    const lockedDir = rootDir + "/locked";
+    Deno.mkdirSync(lockedDir);
+    Deno.chmodSync(lockedDir, 0o000);
+    try {
+      using otherWatcher = Deno.watchFs(otherDir);
+      using rootWatcher = Deno.watchFs(rootDir);
+      await assertRejects(
+        () => rootWatcher[Symbol.asyncIterator]().next(),
+        Deno.errors.PermissionDenied,
+      );
+      Deno.writeFileSync(otherDir + "/file.txt", new Uint8Array([1]));
+      const { value } = await otherWatcher[Symbol.asyncIterator]().next();
+      assertEquals(value?.kind, "create");
+    } finally {
+      Deno.chmodSync(lockedDir, 0o755);
+    }
+  },
+);
+
+Deno.test(
+  { permissions: { read: true, write: true } },
+  async function watchFsClosingNonRecursiveKeepsRecursiveOnSamePath() {
+    const testDir = await makeTempDir();
+    Deno.mkdirSync(testDir + "/sub");
+    using recursive = Deno.watchFs(testDir, { recursive: true });
+    Deno.watchFs(testDir, { recursive: false }).close();
+    await delay(100);
+
+    const iterator = recursive[Symbol.asyncIterator]();
+    const seen = (async () => {
+      while (true) {
+        const { value, done } = await iterator.next();
+        if (done) return "closed";
+        if (value.paths.some((path) => path.endsWith("nested.txt"))) {
+          return "seen";
+        }
+      }
+    })();
+    Deno.writeFileSync(testDir + "/sub/nested.txt", new Uint8Array([1]));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), 2000);
+    });
+    try {
+      assertEquals(await Promise.race([seen, timeout]), "seen");
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+);
+
+async function seesWrite(
+  watcher: Deno.FsWatcher,
+  path: string,
+): Promise<string> {
+  const iterator = watcher[Symbol.asyncIterator]();
+  const seen = (async () => {
+    while (true) {
+      const { value, done } = await iterator.next();
+      if (done) return "closed";
+      if (value.paths.some((p) => p === path)) return "seen";
+    }
+  })();
+  Deno.writeFileSync(path, new Uint8Array([1]));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), 2000);
+  });
+  try {
+    return await Promise.race([seen, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+Deno.test(
+  { permissions: { read: true, write: true } },
+  async function watchFsRecreatedDirectoryWhileAnotherWatcherHoldsIt() {
+    for (const recursive of [false, true]) {
+      const testDir = await makeTempDir();
+      const sub = testDir + "/sub";
+      Deno.mkdirSync(sub);
+      using _old = Deno.watchFs(sub, { recursive });
+      Deno.removeSync(sub, { recursive: true });
+      await delay(100);
+      Deno.mkdirSync(sub + "/deep", { recursive: true });
+      using fresh = Deno.watchFs(sub, { recursive });
+      await delay(100);
+      assertEquals(
+        await seesWrite(fresh, sub + "/probe.txt"),
+        "seen",
+        `recursive: ${recursive}`,
+      );
+      if (recursive) {
+        assertEquals(
+          await seesWrite(fresh, sub + "/deep/probe.txt"),
+          "seen",
+          `recursive: ${recursive}`,
+        );
+      }
+    }
+  },
+);
+
+Deno.test(
+  { permissions: { read: true, write: true } },
+  async function watchFsOpeningNonRecursiveKeepsRecursiveOnSamePath() {
+    const testDir = await makeTempDir();
+    Deno.mkdirSync(testDir + "/sub");
+    using recursive = Deno.watchFs(testDir, { recursive: true });
+    using _flat = Deno.watchFs(testDir, { recursive: false });
+    await delay(100);
+    assertEquals(
+      await seesWrite(recursive, testDir + "/sub/nested.txt"),
+      "seen",
+    );
   },
 );
