@@ -40,9 +40,14 @@ use crate::util::progress_bar::ProgressBar;
 use crate::util::progress_bar::ProgressBarStyle;
 
 static RELEASE_URL: &str = "https://github.com/denoland/deno/releases";
+// dl.deno.land is owned by Deno Land — we have no access to it.
+// Everything that fetches from there uses the original "deno" binary name.
+// When we ship our own release infrastructure we will rename accordingly.
+
 static CANARY_URL: &str = "https://dl.deno.land/canary";
 static DL_RELEASE_URL: &str = "https://dl.deno.land/release";
 
+// Archive name uses the original "deno" prefix — matches dl.deno.land releases.
 pub static ARCHIVE_NAME: Lazy<String> =
   Lazy::new(|| format!("deno-{}.zip", env!("TARGET")));
 
@@ -1137,7 +1142,7 @@ pub async fn upgrade(
     );
 
     archive::unpack_into_dir(archive::UnpackArgs {
-      exe_name: if cfg!(windows) { "dodo.exe" } else { "dodo" },
+      exe_name: if cfg!(windows) { "deno.exe" } else { "deno" }, // dl.deno.land releases contain the original binary name
       archive_name: &ARCHIVE_NAME,
       archive_data: &archive_data,
       dest_path: temp_dir.path(),

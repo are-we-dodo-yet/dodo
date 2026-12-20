@@ -596,6 +596,8 @@ impl<'a> DenoCompileBinaryWriter<'a> {
     output_path: &Path,
     binary_path_suffix: &str,
   ) -> Result<Vec<u8>, AnyError> {
+    // dl.deno.land — see upgrade.rs for context on binary naming.
+
     let download_url = format!("https://dl.deno.land/{binary_path_suffix}");
     let response = {
       let progress_bars = ProgressBar::new(ProgressBarStyle::DownloadBars);
