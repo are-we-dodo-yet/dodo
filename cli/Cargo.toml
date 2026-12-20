@@ -233,4 +233,4 @@ harness = false
 OriginalFilename = "dodo.exe"
 LegalCopyright = "© Deno contributors & Deno Land Inc. MIT licensed."
 ProductName = "Dodo"
-FileDescription = "Dodo: A secure runtime for JavaScript and TypeScript"
+FileDescription = "Dodo: A community fork of Deno, the secure runtime for JavaScript and TypeScript"
