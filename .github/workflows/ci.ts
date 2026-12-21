@@ -1003,23 +1003,23 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             ],
           }),
         );
-        const buildTargets: Array<{ name: string; releaseFeatures?: string }> =
+        const buildTargets: Array<{ name: string; releaseFeatures?: string, bin: string }> =
           [
-            { name: "deno", releaseFeatures: panicTraceFeatures },
-            { name: "denort" },
-            { name: "test_server" },
+            { name: "deno", releaseFeatures: panicTraceFeatures, bin: "dodo" },
+            { name: "denort", bin: "denort" },
+            { name: "test_server", bin: "test_server" },
           ];
         const packagesToBuild = buildTargets
           .map(({ name }) => `-p ${name}`).join(" ");
         const binsToBuild = buildTargets
-          .map(({ name }) => `--bin ${name}`).join(" ");
+          .map(({ bin }) => `--bin ${bin}`).join(" ");
         // Build each release binary sequentially so lld never runs concurrent
         // ThinLTO links for `deno`, `denort`, and `test_server` at the same
         // time (which exhausts 16 GB RAM on standard ubuntu-24.04 runners).
         // Shared crate rlibs are still compiled once and reused from target/.
         const cargoBuildReleaseCommands = buildTargets.map(
-          ({ name, releaseFeatures }) =>
-            `cargo build${buildStdArgs} --release --locked -p ${name} --bin ${name}${
+          ({ name, bin, releaseFeatures }) =>
+            `cargo build${buildStdArgs} --release --locked -p ${name} --bin ${bin}${
               releaseFeatures ? ` --features=${releaseFeatures}` : ""
             }`,
         );
