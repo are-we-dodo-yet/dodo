@@ -1003,7 +1003,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             ],
           }),
         );
-        const buildTargets: Array<{ name: string; releaseFeatures?: string, bin: string }> =
+        const buildTargets: Array<{ name: string; releaseFeatures?: string; bin: string }> =
           [
             { name: "deno", releaseFeatures: panicTraceFeatures, bin: "dodo" },
             { name: "denort", bin: "denort" },
