@@ -95,7 +95,7 @@ fn get_user_data_dir() -> Result<PathBuf, AnyError> {
 pub fn status(maybe_name: Option<&str>) -> Result<(), AnyError> {
   let user_data_dir = get_user_data_dir()?;
 
-  let kernel_name = maybe_name.unwrap_or("deno");
+  let kernel_name = maybe_name.unwrap_or("dodo");
   let kernel_spec_dir_path = user_data_dir.join("kernels").join(kernel_name);
   let kernel_spec_path = kernel_spec_dir_path.join("kernel.json");
 
@@ -106,7 +106,7 @@ pub fn status(maybe_name: Option<&str>) -> Result<(), AnyError> {
     );
     Ok(())
   } else {
-    let mut install_cmd = "deno jupyter --install".to_string();
+    let mut install_cmd = "dodo jupyter --install".to_string();
     if let Some(name) = maybe_name {
       install_cmd.push_str(" --name ");
       install_cmd.push_str(name);
@@ -137,7 +137,7 @@ pub fn install(
 ) -> Result<(), AnyError> {
   let user_data_dir = get_user_data_dir()?;
 
-  let kernel_name = maybe_name.unwrap_or("deno");
+  let kernel_name = maybe_name.unwrap_or("dodo");
   let kernel_spec_dir_path = user_data_dir.join("kernels").join(kernel_name);
   let kernel_spec_path = kernel_spec_dir_path.join("kernel.json");
 
@@ -205,14 +205,14 @@ mod tests {
     // Simulates a Homebrew install: the running binary is the resolved,
     // versioned `Cellar` path, while `PATH` contains a stable symlink to it.
     let tmp = tempfile::tempdir().unwrap();
-    let cellar_dir = tmp.path().join("Cellar").join("deno").join("1.0.0");
+    let cellar_dir = tmp.path().join("Cellar").join("dodo").join("1.0.0");
     let bin_dir = tmp.path().join("bin");
     std::fs::create_dir_all(&cellar_dir).unwrap();
     std::fs::create_dir_all(&bin_dir).unwrap();
 
-    let resolved_exe = cellar_dir.join("deno");
+    let resolved_exe = cellar_dir.join("dodo");
     std::fs::write(&resolved_exe, b"").unwrap();
-    let symlinked_exe = bin_dir.join("deno");
+    let symlinked_exe = bin_dir.join("dodo");
     symlink(&resolved_exe, &symlinked_exe).unwrap();
 
     let path_var = OsString::from(bin_dir.to_string_lossy().into_owned());
@@ -225,7 +225,7 @@ mod tests {
   #[test]
   fn stable_exe_path_without_match_falls_back() {
     let tmp = tempfile::tempdir().unwrap();
-    let resolved_exe = tmp.path().join("deno");
+    let resolved_exe = tmp.path().join("dodo");
     std::fs::write(&resolved_exe, b"").unwrap();
 
     // No PATH at all.
@@ -259,7 +259,7 @@ mod tests {
 
     let bin_dir = tmp.path().join("bin");
     std::fs::create_dir_all(&bin_dir).unwrap();
-    std::fs::write(bin_dir.join("deno"), b"").unwrap();
+    std::fs::write(bin_dir.join("dodo"), b"").unwrap();
 
     let path_var = OsString::from(bin_dir.to_string_lossy().into_owned());
     // `real_exe`'s file name is `real-deno`, so no candidate matches; even if

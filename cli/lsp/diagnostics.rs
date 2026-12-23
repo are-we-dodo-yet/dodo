@@ -88,7 +88,7 @@ pub enum DiagnosticSource {
 impl DiagnosticSource {
   pub fn as_lsp_source(&self) -> &'static str {
     match self {
-      Self::Deno => "deno",
+      Self::Deno => "dodo",
       Self::Doc => "deno-doc",
       Self::Lint => "deno-lint",
       Self::Ts => "deno-ts",
@@ -520,7 +520,7 @@ fn compute_document_lint_diagnostics(
   }
 }
 
-/// Computes an LSP range to highlight for a `deno doc --lint` diagnostic.
+/// Computes an LSP range to highlight for a `dodo doc --lint` diagnostic.
 ///
 /// `deno_doc` only reports the byte offset of the start of the offending
 /// symbol, so highlight the identifier-like token that begins there (falling
@@ -556,7 +556,7 @@ fn doc_diagnostic_range(
   }
 }
 
-/// Generates `deno doc --lint` diagnostics for a module that is a published
+/// Generates `dodo doc --lint` diagnostics for a module that is a published
 /// package's export entrypoint, caching them on the module instance. Like lint
 /// diagnostics, these are derived solely from the module's own contents, so a
 /// given module instance always produces the same result.
@@ -1324,7 +1324,7 @@ fn diagnose_resolution(
 /// Surface an unresolved import of a `.d.ts` entrypoint as a resolution error.
 ///
 /// A `.d.ts` document is itself an entrypoint in the editor, so its own
-/// unresolved imports should be reported (e.g. `TS2307` from `deno check`).
+/// unresolved imports should be reported (e.g. `TS2307` from `dodo check`).
 /// However deno_graph records a bare specifier in a `.d.ts` as
 /// `Resolution::None` (a `.ts` file records `Resolution::Err`), which
 /// `diagnose_resolution()` ignores, and tsc skips them under `skipLibCheck`. So
@@ -1415,7 +1415,7 @@ fn diagnose_dependency(
 
   if referrer_module.media_type.is_declaration() {
     // A `.d.ts` document opened in the editor is itself an entrypoint, so its
-    // own unresolved imports should be surfaced (matching `deno check`, which
+    // own unresolved imports should be surfaced (matching `dodo check`, which
     // reports `TS2307` for them). This must happen regardless of `skipLibCheck`
     // and before the early return below, mirroring `cli/type_checker.rs`.
     diagnose_dts_entrypoint_unresolved_import(
@@ -1944,7 +1944,7 @@ pub async fn generate_module_diagnostics(
 
 /// Returns the `no-slow-types` (fast check) diagnostics that land on `module`.
 ///
-/// These diagnostics are reported by `deno publish` / `deno lint` for
+/// These diagnostics are reported by `dodo publish` / `dodo lint` for
 /// publishable JSR packages and require a fully built fast check module graph
 /// of the whole package. Because a single slow type can produce diagnostics on
 /// any module reachable from a package's exports, the graph is built once per
@@ -1978,7 +1978,7 @@ async fn generate_no_slow_types_diagnostics(
   }
   // Respect the lint configuration: if `no-slow-types` is excluded (or not
   // otherwise enabled) for this document, don't report its diagnostics. This
-  // keeps the LSP in sync with `deno lint`, which filters the rule out.
+  // keeps the LSP in sync with `dodo lint`, which filters the rule out.
   let linter = snapshot.linter_resolver.for_module(module);
   if !linter.inner.has_package_rule("no-slow-types") {
     return Vec::new();
@@ -2117,8 +2117,8 @@ fn no_slow_types_diagnostic_to_lsp(
 }
 
 /// Returns whether the module is an export entrypoint of a publishable
-/// (JSR) package in the workspace, i.e. a file that `deno doc --lint` and
-/// `deno publish` would check for documentation issues.
+/// (JSR) package in the workspace, i.e. a file that `dodo doc --lint` and
+/// `dodo publish` would check for documentation issues.
 fn module_is_package_export(
   snapshot: &StateSnapshot,
   module: &DocumentModule,
@@ -2318,7 +2318,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-map-diagnostic",
-              "source": "deno",
+              "source": "dodo",
               "message": "Invalid address \"null\" for the specifier key \"bad\". Addresses must be strings.",
             },
             {
@@ -2328,7 +2328,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-map-diagnostic",
-              "source": "deno",
+              "source": "dodo",
               "message": "Invalid top-level key \"unexpected\". Only \"imports\" and \"scopes\" can be present.",
             },
             {
@@ -2338,7 +2338,7 @@ mod tests {
               },
               "severity": 1,
               "code": "no-cache",
-              "source": "deno",
+              "source": "dodo",
               "message": "Uncached or missing remote URL: https://deno.land/x/example/mod.ts",
               "data": {
                 "specifier": "https://deno.land/x/example/mod.ts",
@@ -2376,7 +2376,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-map-diagnostic",
-              "source": "deno",
+              "source": "dodo",
               "message": "Unable to parse import map JSON: EOF while parsing a value at line 1 column 13",
             },
           ],
@@ -2439,7 +2439,7 @@ mod tests {
               },
               "severity": 4,
               "code": "import-map-remap",
-              "source": "deno",
+              "source": "dodo",
               "message": "The import specifier can be remapped to \"/~/std/assert/mod.ts\" which will resolve it via the active import map.",
               "data": {
                 "from": "../std/assert/mod.ts",
@@ -2467,7 +2467,7 @@ mod tests {
       },
       severity: Some(lsp::DiagnosticSeverity::HINT),
       code: Some(lsp::NumberOrString::String("import-map-remap".to_string())),
-      source: Some("deno".to_string()),
+      source: Some("dodo".to_string()),
       message: "The import specifier can be remapped to \"/~/std/assert/mod.ts\" which will resolve it via the active import map.".to_string(),
       data: Some(json!({
         "from": "../std/assert/mod.ts",
@@ -2496,7 +2496,7 @@ mod tests {
             },
             "severity": 4,
             "code": "import-map-remap",
-            "source": "deno",
+            "source": "dodo",
             "message": "The import specifier can be remapped to \"/~/std/assert/mod.ts\" which will resolve it via the active import map.",
             "data": {
               "from": "../std/assert/mod.ts",
@@ -2557,7 +2557,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-prefix-missing",
-              "source": "deno",
+              "source": "dodo",
               "message": "Import \"bad.js\" not a dependency",
             },
             {
@@ -2567,7 +2567,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-prefix-missing",
-              "source": "deno",
+              "source": "dodo",
               "message": "Import \"bad.js\" not a dependency",
             },
             {
@@ -2577,7 +2577,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-prefix-missing",
-              "source": "deno",
+              "source": "dodo",
               "message": "Import \"bad.d.ts\" not a dependency",
             },
           ],
@@ -2614,7 +2614,7 @@ mod tests {
               },
               "severity": 1,
               "code": "no-local",
-              "source": "deno",
+              "source": "dodo",
               "message": format!(
                 "Unable to load a local module: {}🦕.ts\nPlease check the file path.",
                 temp_dir.url(),

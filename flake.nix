@@ -260,7 +260,47 @@
             ];
           };
 
-          nixLdLibs = with pkgs; [
+          doCheck = false;
+        };
+      in
+      {
+        packages = {
+          dodo = buildDenoBin { pname = "deno"; };
+          denort = buildDenoBin { pname = "denort"; };
+
+          default = self.packages.${system}.deno;
+        };
+
+        apps.nix-update-rusty-v8 = {
+          type = "app";
+          program = toString (pkgs.writeShellScript "update-rusty-v8" ''
+            set -euo pipefail
+
+            function update() {
+              sys=$1
+              target=$2
+              url="https://github.com/denoland/rusty_v8/releases/download/v${rustyV8Version}/librusty_v8_simdutf_release_$target.a.gz"
+              hash=$(nix store prefetch-file --json "$url" | ${pkgs.lib.getExe pkgs.jq} -r '.hash')
+              sed -i "s|\"$sys\" = \"sha256-[^\"]*\";|\"$sys\" = \"$hash\";|" flake.nix
+            }
+
+            ${concatStringsSep "\n" (mapAttrsToList (sys: target: "update ${sys} ${target}") rustyV8Targets)}
+          '');
+        };
+
+        devShells.default = pkgs.mkShell {
+          buildInputs = with pkgs; [
+            rustToolchain
+            llvmPackages_20.clang
+            lld_20
+            llvmPackages_20.libllvm
+            pkg-config
+            cmake
+            protobuf
+            openssl
+            nodejs_22
+            python3
+          ] ++ lib.optionals stdenv.isLinux [
             glib
             nss
             nspr
