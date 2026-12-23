@@ -88,7 +88,7 @@ pub enum DiagnosticSource {
 impl DiagnosticSource {
   pub fn as_lsp_source(&self) -> &'static str {
     match self {
-      Self::Deno => "deno",
+      Self::Deno => "dodo",
       Self::Doc => "deno-doc",
       Self::Lint => "deno-lint",
       Self::Ts => "deno-ts",
@@ -2318,7 +2318,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-map-diagnostic",
-              "source": "deno",
+              "source": "dodo",
               "message": "Invalid address \"null\" for the specifier key \"bad\". Addresses must be strings.",
             },
             {
@@ -2328,7 +2328,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-map-diagnostic",
-              "source": "deno",
+              "source": "dodo",
               "message": "Invalid top-level key \"unexpected\". Only \"imports\" and \"scopes\" can be present.",
             },
             {
@@ -2338,7 +2338,7 @@ mod tests {
               },
               "severity": 1,
               "code": "no-cache",
-              "source": "deno",
+              "source": "dodo",
               "message": "Uncached or missing remote URL: https://deno.land/x/example/mod.ts",
               "data": {
                 "specifier": "https://deno.land/x/example/mod.ts",
@@ -2376,7 +2376,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-map-diagnostic",
-              "source": "deno",
+              "source": "dodo",
               "message": "Unable to parse import map JSON: EOF while parsing a value at line 1 column 13",
             },
           ],
@@ -2439,7 +2439,7 @@ mod tests {
               },
               "severity": 4,
               "code": "import-map-remap",
-              "source": "deno",
+              "source": "dodo",
               "message": "The import specifier can be remapped to \"/~/std/assert/mod.ts\" which will resolve it via the active import map.",
               "data": {
                 "from": "../std/assert/mod.ts",
@@ -2467,7 +2467,7 @@ mod tests {
       },
       severity: Some(lsp::DiagnosticSeverity::HINT),
       code: Some(lsp::NumberOrString::String("import-map-remap".to_string())),
-      source: Some("deno".to_string()),
+      source: Some("dodo".to_string()),
       message: "The import specifier can be remapped to \"/~/std/assert/mod.ts\" which will resolve it via the active import map.".to_string(),
       data: Some(json!({
         "from": "../std/assert/mod.ts",
@@ -2496,7 +2496,7 @@ mod tests {
             },
             "severity": 4,
             "code": "import-map-remap",
-            "source": "deno",
+            "source": "dodo",
             "message": "The import specifier can be remapped to \"/~/std/assert/mod.ts\" which will resolve it via the active import map.",
             "data": {
               "from": "../std/assert/mod.ts",
@@ -2557,7 +2557,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-prefix-missing",
-              "source": "deno",
+              "source": "dodo",
               "message": "Import \"bad.js\" not a dependency",
             },
             {
@@ -2567,7 +2567,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-prefix-missing",
-              "source": "deno",
+              "source": "dodo",
               "message": "Import \"bad.js\" not a dependency",
             },
             {
@@ -2577,7 +2577,7 @@ mod tests {
               },
               "severity": 1,
               "code": "import-prefix-missing",
-              "source": "deno",
+              "source": "dodo",
               "message": "Import \"bad.d.ts\" not a dependency",
             },
           ],
@@ -2614,7 +2614,7 @@ mod tests {
               },
               "severity": 1,
               "code": "no-local",
-              "source": "deno",
+              "source": "dodo",
               "message": format!(
                 "Unable to load a local module: {}🦕.ts\nPlease check the file path.",
                 temp_dir.url(),

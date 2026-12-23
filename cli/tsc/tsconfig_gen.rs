@@ -783,7 +783,7 @@ fn build_tsconfig(
   if let Some(node_types_root) = node_types_root {
     compiler_options
       .insert("typeRoots".to_string(), json!(["./types", node_types_root]));
-    compiler_options.insert("types".to_string(), json!(["deno", "node"]));
+    compiler_options.insert("types".to_string(), json!(["dodo", "node"]));
   }
 
   // Merge user's deno.json compilerOptions (filtered to stock-tsc-compatible
@@ -1701,7 +1701,7 @@ fn base_compiler_options() -> Map<String, Value> {
     // collide with Deno's runtime types when this file is read by Deno's
     // own checker.
     "typeRoots": ["./types"],
-    "types": ["deno"],
+    "types": ["dodo"],
 
     // Skip checking node_modules types for speed. TypeScript's own default is
     // false, but turning it off currently surfaces a raft of duplicate-identifier
@@ -2083,7 +2083,7 @@ interface AlsoKeep {
 
   #[test]
   fn test_merge_user_types() {
-    let mut base = vec![json!("deno"), json!("node")];
+    let mut base = vec![json!("dodo"), json!("node")];
     let user = vec![
       // unscoped bare package -> resolves via typeRoots/node_modules, kept
       json!("react"),
@@ -2103,7 +2103,7 @@ interface AlsoKeep {
     assert_eq!(
       base,
       vec![
-        json!("deno"),
+        json!("dodo"),
         json!("node"),
         json!("react"),
         json!("@types/react"),

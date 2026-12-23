@@ -1140,7 +1140,7 @@ impl EsbuildBundler {
       mangle_cache: None,
       node_paths: vec![],
       plugins: Some(vec![protocol::BuildPlugin {
-        name: "deno".into(),
+        name: "dodo".into(),
         on_start: false,
         on_end: matches!(self.mode, BundlingMode::Watch),
         on_resolve: (vec![protocol::OnResolveSetupOptions {
@@ -1592,8 +1592,8 @@ impl esbuild_client::PluginHandler for DenoPluginHandler {
     {
       return Ok(Some(esbuild_client::OnResolveResult {
         path: Some(args.path),
-        plugin_name: Some("deno".to_string()),
-        namespace: Some("deno".to_string()),
+        plugin_name: Some("dodo".to_string()),
+        namespace: Some("dodo".to_string()),
         ..Default::default()
       }));
     }
@@ -1604,7 +1604,7 @@ impl esbuild_client::PluginHandler for DenoPluginHandler {
       return Ok(Some(esbuild_client::OnResolveResult {
         external: Some(true),
         path: Some(args.path),
-        plugin_name: Some("deno".to_string()),
+        plugin_name: Some("dodo".to_string()),
         plugin_data: None,
         ..Default::default()
       }));
@@ -1624,7 +1624,7 @@ impl esbuild_client::PluginHandler for DenoPluginHandler {
       return Ok(Some(esbuild_client::OnResolveResult {
         external: Some(true),
         path: Some(args.path),
-        plugin_name: Some("deno".to_string()),
+        plugin_name: Some("dodo".to_string()),
         plugin_data: None,
         ..Default::default()
       }));
@@ -1647,15 +1647,15 @@ impl esbuild_client::PluginHandler for DenoPluginHandler {
         if let Some(orig) = browser_map_disabled_specifier(&e) {
           return Ok(Some(esbuild_client::OnResolveResult {
             path: Some(format!("{BROWSER_DISABLED_PREFIX}{orig}")),
-            namespace: Some("deno".into()),
-            plugin_name: Some("deno".to_string()),
+            namespace: Some("dodo".into()),
+            plugin_name: Some("dodo".to_string()),
             ..Default::default()
           }));
         }
         return Ok(Some(esbuild_client::OnResolveResult {
           errors: Some(vec![esbuild_client::protocol::PartialMessage {
             id: "deno_error".into(),
-            plugin_name: "deno".into(),
+            plugin_name: "dodo".into(),
             text: e.to_string(),
             ..Default::default()
           }]),
@@ -1694,13 +1694,13 @@ impl esbuild_client::PluginHandler for DenoPluginHandler {
           || r.starts_with("http:")
           || r.starts_with("data:")
         {
-          Some("deno".into())
+          Some("dodo".into())
         } else {
           None
         },
         external: Some(is_external),
         path: Some(r),
-        plugin_name: Some("deno".to_string()),
+        plugin_name: Some("dodo".to_string()),
         plugin_data: None,
         side_effects,
         ..Default::default()
@@ -1742,11 +1742,11 @@ impl esbuild_client::PluginHandler for DenoPluginHandler {
         }
         return Ok(Some(esbuild_client::OnLoadResult {
           errors: Some(vec![esbuild_client::protocol::PartialMessage {
-            plugin_name: "deno".into(),
+            plugin_name: "dodo".into(),
             text: e.to_string(),
             ..Default::default()
           }]),
-          plugin_name: Some("deno".to_string()),
+          plugin_name: Some("dodo".to_string()),
           ..Default::default()
         }));
       }

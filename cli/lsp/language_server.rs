@@ -2177,7 +2177,7 @@ impl Inner {
         .diagnostics
         .iter()
         .filter(|diagnostic| {
-          diagnostic.source.as_deref() == Some("deno")
+          diagnostic.source.as_deref() == Some("dodo")
             && diagnostics::DenoDiagnostic::is_fixable(diagnostic)
         })
         .filter_map(|diagnostic| {
@@ -2309,7 +2309,7 @@ impl Inner {
     .shared();
     for diagnostic in &params.context.diagnostics {
       match diagnostic.source.as_deref() {
-        Some("deno") => {
+        Some("dodo") => {
           if !diagnostics::DenoDiagnostic::is_fixable(diagnostic) {
             continue;
           }

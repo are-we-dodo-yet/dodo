@@ -154,15 +154,15 @@ mod tests {
   #[test]
   fn unpacks_executable_without_extension() {
     let temp_dir = tempfile::TempDir::new().unwrap();
-    let data = make_zip("deno", b"fake exe");
+    let data = make_zip("dodo", b"fake exe");
     let path = unpack_into_dir(UnpackArgs {
-      exe_name: "deno",
+      exe_name: "dodo",
       archive_name: "deno-aarch64-apple-darwin.zip",
       archive_data: &data,
       dest_path: temp_dir.path(),
     })
     .unwrap();
-    assert_eq!(path, temp_dir.path().join("deno"));
+    assert_eq!(path, temp_dir.path().join("dodo"));
     assert_eq!(std::fs::read(&path).unwrap(), b"fake exe");
   }
 
