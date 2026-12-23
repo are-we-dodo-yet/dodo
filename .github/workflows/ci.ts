@@ -1003,12 +1003,13 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             ],
           }),
         );
-        const buildTargets: Array<{ name: string; releaseFeatures?: string; bin: string }> =
-          [
-            { name: "deno", releaseFeatures: panicTraceFeatures, bin: "dodo" },
-            { name: "denort", bin: "denort" },
-            { name: "test_server", bin: "test_server" },
-          ];
+        const buildTargets: Array<
+          { name: string; releaseFeatures?: string; bin: string }
+        > = [
+          { name: "deno", releaseFeatures: panicTraceFeatures, bin: "dodo" },
+          { name: "denort", bin: "denort" },
+          { name: "test_server", bin: "test_server" },
+        ];
         const packagesToBuild = buildTargets
           .map(({ name }) => `-p ${name}`).join(" ");
         const binsToBuild = buildTargets
