@@ -707,3 +707,89 @@ Deno.test(
     );
   },
 );
+
+async function kindsUntil(
+  watcher: Deno.FsWatcher,
+  sentinel: string,
+): Promise<Map<string, Set<string>>> {
+  const kinds = new Map<string, Set<string>>();
+  const deadline = setTimeout(() => watcher.close(), 10_000);
+  try {
+    for await (const event of watcher) {
+      for (const path of event.paths) {
+        const name = toSlashes(path);
+        kinds.set(name, (kinds.get(name) ?? new Set()).add(event.kind));
+      }
+      if (kinds.has(toSlashes(sentinel))) return kinds;
+    }
+  } finally {
+    clearTimeout(deadline);
+  }
+  throw new Error(`no event for ${sentinel}`);
+}
+
+Deno.test(
+  { permissions: { read: true, write: true } },
+  async function watchFsRecursiveSymlinkLoop() {
+    const testDir = await makeTempDir();
+    const deep = testDir + "/a/b";
+    Deno.mkdirSync(deep, { recursive: true });
+    Deno.symlinkSync(testDir + "/a", deep + "/loop", { type: "dir" });
+    Deno.symlinkSync(testDir + "/self", testDir + "/self", { type: "dir" });
+    await delay(100);
+
+    using watcher = Deno.watchFs(testDir);
+    const events = kindsUntil(watcher, deep + "/probe.txt");
+    const addedLoop = toSlashes(deep + "/added");
+    const addedSelf = toSlashes(testDir + "/added");
+    Deno.symlinkSync(testDir + "/a", addedLoop, { type: "dir" });
+    Deno.symlinkSync(addedSelf, addedSelf, { type: "dir" });
+    await delay(100);
+    Deno.writeFileSync(deep + "/probe.txt", new Uint8Array([1]));
+
+    const kinds = await events;
+    assert(kinds.get(addedLoop)?.has("create"));
+    assert(kinds.get(addedSelf)?.has("create"));
+  },
+);
+
+Deno.test(
+  { permissions: { read: true, write: true } },
+  async function watchFsRecursiveReportsSymlinkButNotItsTarget() {
+    const testDir = await makeTempDir();
+    const outside = await makeTempDir();
+    Deno.symlinkSync(outside, testDir + "/existing", { type: "dir" });
+    await delay(100);
+
+    using watcher = Deno.watchFs(testDir);
+    const events = kindsUntil(watcher, testDir + "/probe.txt");
+    Deno.symlinkSync(outside, testDir + "/added", { type: "dir" });
+    await delay(100);
+    Deno.writeFileSync(outside + "/hidden.txt", new Uint8Array([1]));
+    await delay(100);
+    Deno.removeSync(testDir + "/existing");
+    await delay(100);
+    Deno.writeFileSync(testDir + "/probe.txt", new Uint8Array([1]));
+
+    const kinds = await events;
+    assert(kinds.get(toSlashes(testDir + "/added"))?.has("create"));
+    assert(kinds.get(toSlashes(testDir + "/existing"))?.has("remove"));
+    assertEquals([...kinds.keys()].filter((p) => p.includes("hidden")), []);
+  },
+);
+
+Deno.test(
+  { permissions: { read: true, write: true } },
+  async function watchFsRecursiveSymlinkRoot() {
+    const testDir = await makeTempDir();
+    const target = testDir + "/target";
+    const link = testDir + "/link";
+    Deno.mkdirSync(target + "/sub", { recursive: true });
+    Deno.symlinkSync(target, link, { type: "dir" });
+    await delay(100);
+
+    using watcher = Deno.watchFs(link);
+    await delay(100);
+    assertEquals(await seesWrite(watcher, link + "/sub/probe.txt"), "seen");
+  },
+);

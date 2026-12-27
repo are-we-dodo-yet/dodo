@@ -25,6 +25,7 @@ use deno_core::parking_lot::Mutex;
 use deno_error::JsErrorClass;
 use deno_error::builtin_classes::GENERIC_ERROR;
 use deno_permissions::PermissionsContainer;
+use notify::Config;
 use notify::Error as NotifyError;
 use notify::EventKind;
 use notify::RecommendedWatcher;
@@ -262,6 +263,15 @@ fn canonicalize_path(path: &Path) -> Option<PathBuf> {
   path.canonicalize().ok()
 }
 
+fn canonicalize_entry_path(path: &Path) -> Option<PathBuf> {
+  match (path.parent(), path.file_name()) {
+    (Some(parent), Some(name)) => {
+      canonicalize_path(parent).map(|parent| parent.join(name))
+    }
+    _ => canonicalize_path(path),
+  }
+}
+
 /// Check if `event_path` (or its canonicalized form) matches one of the
 /// watched paths. The watched paths are pre-canonicalized to avoid
 /// repeated syscalls in the hot path.
@@ -271,7 +281,11 @@ fn event_matches_watched_paths(
   canonical_paths: &[Option<PathBuf>],
 ) -> bool {
   // Canonicalize the event path at most once per call.
-  let canonical_event_path = canonicalize_path(event_path);
+  let canonical_event_path = if is_file_removed(event_path) {
+    None
+  } else {
+    canonicalize_entry_path(event_path)
+  };
   for (path, canonical_path) in paths.iter().zip(canonical_paths.iter()) {
     if same_file::is_same_file(event_path, path).unwrap_or(false) {
       return true;
@@ -325,11 +339,14 @@ fn removed_event_matches_watched_paths(
   false
 }
 
+#[allow(
+  clippy::disallowed_methods,
+  reason = "always using real fs with watcher"
+)]
 fn is_file_removed(event_path: &Path) -> bool {
-  let exists_path = std::fs::exists(event_path);
-  match exists_path {
-    Ok(res) => !res,
-    Err(_) => false,
+  match std::fs::symlink_metadata(event_path) {
+    Ok(_) => false,
+    Err(err) => err.kind() == std::io::ErrorKind::NotFound,
   }
 }
 
@@ -497,7 +514,7 @@ fn ensure_watcher(
         }
       }
     },
-    Default::default(),
+    Config::default().with_follow_symlinks(false),
   )
   .map_err(|e| FsEventsError::Notify(JsNotifyError(e)))?;
 
