@@ -17,19 +17,9 @@ Deno.test({ permissions: { read: false } }, function watchFsPermissions() {
 });
 
 Deno.test({ permissions: { read: true } }, function watchFsInvalidPath() {
-  if (Deno.build.os === "windows") {
-    assertThrows(
-      () => {
-        Deno.watchFs("non-existent.file");
-      },
-      Error,
-      "Input watch path is neither a file nor a directory",
-    );
-  } else {
-    assertThrows(() => {
-      Deno.watchFs("non-existent.file");
-    }, Deno.errors.NotFound);
-  }
+  assertThrows(() => {
+    Deno.watchFs("non-existent.file");
+  }, Deno.errors.NotFound);
 });
 
 async function getTwoEvents(
@@ -644,6 +634,10 @@ Deno.test(
   },
 );
 
+function toSlashes(path: string): string {
+  return path.replaceAll("\\", "/");
+}
+
 async function seesWrite(
   watcher: Deno.FsWatcher,
   path: string,
@@ -653,7 +647,9 @@ async function seesWrite(
     while (true) {
       const { value, done } = await iterator.next();
       if (done) return "closed";
-      if (value.paths.some((p) => p === path)) return "seen";
+      if (value.paths.some((p) => toSlashes(p) === toSlashes(path))) {
+        return "seen";
+      }
     }
   })();
   Deno.writeFileSync(path, new Uint8Array([1]));
