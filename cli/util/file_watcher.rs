@@ -21,6 +21,7 @@ use deno_lib::util::result::js_error_downcast_ref;
 use deno_runtime::fmt_errors::format_js_error;
 use deno_signals;
 use log::info;
+use notify::Config;
 use notify::Error as NotifyError;
 use notify::RecommendedWatcher;
 use notify::RecursiveMode;
@@ -522,9 +523,23 @@ struct WatchedPaths {
 
 impl WatchedPaths {
   fn contains(&self, path: &Path) -> bool {
-    self.files.contains(path)
-      || self.dirs.iter().any(|dir| path.starts_with(dir))
+    self.files.contains(path) || self.covers_dir(path)
   }
+
+  fn covers_dir(&self, path: &Path) -> bool {
+    self.dirs.iter().any(|dir| path.starts_with(dir))
+  }
+}
+
+fn canonicalize_entry_path(path: &Path) -> Option<PathBuf> {
+  let name = path.file_name()?;
+  let parent = path.parent()?;
+  let parent = if parent.as_os_str().is_empty() {
+    Path::new(".")
+  } else {
+    parent
+  };
+  Some(canonicalize_path(parent).ok()?.join(name))
 }
 
 struct PathWatcher {
@@ -586,7 +601,7 @@ fn new_watcher(
 
       sender.send(paths).unwrap();
     },
-    Default::default(),
+    Config::default().with_follow_symlinks(false),
   )?;
   Ok(PathWatcher { watcher, watched })
 }
@@ -625,23 +640,28 @@ fn add_paths_to_watcher(
 
     watched_paths.push(path.clone());
     let canonicalized = canonicalize_path(path).ok();
+    if path.is_dir() {
+      let dir = canonicalized.unwrap_or_else(|| path.clone());
+      watcher.watched.lock().dirs.push(dir.clone());
+      let _ = watcher.watcher.watch(&dir, RecursiveMode::Recursive);
+      continue;
+    }
     // https://github.com/denoland/deno/issues/31053
-    if !path.is_dir()
-      && let Some(parent) = path.parent()
+    for file in canonicalize_entry_path(path)
+      .into_iter()
+      .chain(canonicalized)
     {
-      {
+      let Some(parent) = file.parent().map(Path::to_path_buf) else {
+        continue;
+      };
+      let covered = {
         let mut watched = watcher.watched.lock();
-        watched.files.insert(path.clone());
-        watched.files.extend(canonicalized);
+        watched.files.insert(file);
+        watched.covers_dir(&parent)
+      };
+      if !covered {
+        let _ = watcher.watcher.watch(&parent, RecursiveMode::NonRecursive);
       }
-      let _ = watcher.watcher.watch(parent, RecursiveMode::NonRecursive);
-    } else {
-      {
-        let mut watched = watcher.watched.lock();
-        watched.dirs.push(path.clone());
-        watched.dirs.extend(canonicalized);
-      }
-      let _ = watcher.watcher.watch(path, RecursiveMode::Recursive);
     }
   }
   log::debug!("Watching paths: {:?}", watched_paths);
