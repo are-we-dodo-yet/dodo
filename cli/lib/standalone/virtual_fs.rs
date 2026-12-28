@@ -519,6 +519,7 @@ pub struct VfsBuilder {
   min_root_dir: Option<WindowsSystemRootablePath>,
   case_sensitivity: FileSystemCaseSensitivity,
   exclude_paths: HashSet<PathBuf>,
+  stripped_paths: HashSet<PathBuf>,
   /// Cache of path canonicalization results. Maps original paths to their
   /// canonical forms, used to detect aliased parent directories.
   /// - `None` = path is already canonical (no changes needed)
@@ -554,6 +555,7 @@ impl VfsBuilder {
         FileSystemCaseSensitivity::Sensitive
       },
       exclude_paths: Default::default(),
+      stripped_paths: Default::default(),
       canonical_path_cache: Default::default(),
       added_dirs: Default::default(),
       include_symlinked_package_deps: false,
@@ -574,6 +576,15 @@ impl VfsBuilder {
 
   pub fn add_exclude_path(&mut self, path: PathBuf) {
     self.exclude_paths.insert(path);
+  }
+
+  pub fn add_stripped_path(&mut self, path: PathBuf) {
+    self.stripped_paths.insert(path);
+  }
+
+  fn is_excluded(&self, path: &Path) -> bool {
+    !self.exclude_paths.is_empty()
+      && path.ancestors().any(|p| self.exclude_paths.contains(p))
   }
 
   /// Add a directory that might be the minimum root directory
@@ -618,7 +629,7 @@ impl VfsBuilder {
   }
 
   pub fn add_dir_recursive(&mut self, path: &Path) -> Result<(), AnyError> {
-    if self.exclude_paths.contains(path) {
+    if self.is_excluded(path) {
       return Ok(());
     }
     let canonical = self.ensure_canonical_dir(path);
@@ -649,7 +660,7 @@ impl VfsBuilder {
     &mut self,
     dir_path: &CanonicalPath,
   ) -> Result<(), AnyError> {
-    if self.exclude_paths.contains(dir_path.as_ref()) {
+    if self.is_excluded(dir_path.as_ref()) {
       return Ok(());
     }
     if !self.added_dirs.insert(dir_path.as_ref().to_path_buf()) {
@@ -686,7 +697,7 @@ impl VfsBuilder {
     path: &CanonicalParentPath,
     file_type: std::fs::FileType,
   ) -> Result<(), AnyError> {
-    if self.exclude_paths.contains(path.as_ref()) {
+    if self.is_excluded(path.as_ref()) {
       return Ok(());
     }
     if file_type.is_dir() {
@@ -791,7 +802,7 @@ impl VfsBuilder {
     &mut self,
     path: &CanonicalPath,
   ) -> Result<(), AnyError> {
-    if self.exclude_paths.contains(path.as_ref()) {
+    if self.is_excluded(path.as_ref()) {
       return Ok(());
     }
     let (file_bytes, mtime) = self.read_file_bytes_and_mtime(path)?;
@@ -1086,6 +1097,17 @@ impl VfsBuilder {
   ) -> Result<(), AnyError> {
     log::debug!("Adding file '{}'", path.display());
     let case_sensitivity = self.case_sensitivity;
+    let options = if self.stripped_paths.contains(path.as_ref()) {
+      AddFileDataOptions {
+        data: Vec::new(),
+        maybe_transpiled: None,
+        maybe_source_map: None,
+        maybe_cjs_export_analysis: options.maybe_cjs_export_analysis,
+        mtime: options.mtime,
+      }
+    } else {
+      options
+    };
 
     let is_valid_utf8 = is_valid_utf8(&options.data);
     let offset_and_len = self.files.add_data(options.data);

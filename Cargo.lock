@@ -2255,6 +2255,7 @@ dependencies = [
  "lax-sql",
  "lazy-regex",
  "libc",
+ "libloading 0.9.1",
  "liblzma",
  "libsui",
  "log",

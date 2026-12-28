@@ -1,0 +1,8 @@
+{
+  "name": "app",
+  "type": "module",
+  "dependencies": {
+    "@denotest/strict-esm": "1.0.0",
+    "@denotest/linked": "link:../linked"
+  }
+}

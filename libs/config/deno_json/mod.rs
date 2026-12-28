@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -13,6 +14,7 @@ use deno_path_util::url_parent;
 use deno_path_util::url_to_file_path;
 use deno_semver::VersionReq;
 use deno_semver::jsr::JsrDepPackageReq;
+use deno_semver::package::PackageName;
 use deno_semver::package::PackageReq;
 use import_map::ImportMapWithDiagnostics;
 use indexmap::IndexMap;
@@ -1272,6 +1274,87 @@ pub struct NodeModulesDirParseError {
 
 #[derive(Debug, Error, JsError)]
 #[class(type)]
+#[error(
+  "Unsupported \"strictNpm\" value. Expected true, false or {{ \"packages\": [...], \"pruneUnused\": true }}."
+)]
+pub struct StrictNpmParseError {
+  #[source]
+  pub source: serde_json::Error,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NpmSources {
+  #[default]
+  None,
+  All,
+  Matching(PackageNamePatterns),
+}
+
+impl NpmSources {
+  pub fn is_none(&self) -> bool {
+    matches!(self, NpmSources::None)
+  }
+
+  pub fn includes(&self, package_name: Option<&str>) -> bool {
+    match self {
+      NpmSources::None => false,
+      NpmSources::All => true,
+      NpmSources::Matching(patterns) => {
+        package_name.is_some_and(|name| patterns.matches(name))
+      }
+    }
+  }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StrictNpmConfig {
+  pub packages: NpmSources,
+  pub prune_unused: bool,
+}
+
+impl StrictNpmConfig {
+  pub fn from_value(value: Value) -> Result<Self, StrictNpmParseError> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+      Bool(bool),
+      Object(RawObject),
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct RawObject {
+      #[serde(default)]
+      packages: Vec<String>,
+      #[serde(default = "default_prune_unused")]
+      prune_unused: bool,
+    }
+    fn default_prune_unused() -> bool {
+      true
+    }
+    let raw = serde_json::from_value::<Raw>(value)
+      .map_err(|source| StrictNpmParseError { source })?;
+    Ok(match raw {
+      Raw::Bool(false) => Self::default(),
+      Raw::Bool(true) => Self {
+        packages: NpmSources::All,
+        prune_unused: true,
+      },
+      Raw::Object(object) => Self {
+        packages: if object.packages.is_empty() {
+          NpmSources::None
+        } else {
+          NpmSources::Matching(PackageNamePatterns::new(
+            object.packages.iter().map(String::as_str),
+          ))
+        },
+        prune_unused: object.prune_unused,
+      },
+    })
+  }
+}
+
+#[derive(Debug, Error, JsError)]
+#[class(type)]
 #[error("Unsupported \"nodeModulesLinker\" value.")]
 pub struct NodeModulesLinkerParseError {
   #[source]
@@ -1307,6 +1390,48 @@ struct RawMinimumDependencyAgeConfig {
 pub struct MinimumDependencyAgeConfig {
   pub age: Option<NewestDependencyDate>,
   pub exclude: Vec<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageNamePatterns {
+  #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+  pub exact: BTreeSet<PackageName>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub prefixes: Vec<PackageName>,
+}
+
+impl PackageNamePatterns {
+  pub fn new<'a>(entries: impl IntoIterator<Item = &'a str>) -> Self {
+    let mut exact = BTreeSet::new();
+    let mut prefixes = Vec::new();
+    for entry in entries {
+      match entry.strip_suffix('*') {
+        // an empty prefix (from an invalid entry like `npm:*` that a config
+        // diagnostic warns about) would exclude every package
+        Some(prefix) if !prefix.is_empty() => prefixes.push(prefix.into()),
+        Some(_) => {}
+        None => {
+          exact.insert(entry.into());
+        }
+      }
+    }
+    Self { exact, prefixes }
+  }
+
+  pub fn is_valid_entry(entry: &str) -> bool {
+    match entry.find('*') {
+      Some(index) => index != 0 && index == entry.len() - 1,
+      None => true,
+    }
+  }
+
+  pub fn matches(&self, package_name: &str) -> bool {
+    self.exact.contains(package_name)
+      || self
+        .prefixes
+        .iter()
+        .any(|prefix| package_name.starts_with(prefix.as_str()))
+  }
 }
 
 #[derive(Debug, Error, JsError)]
@@ -1517,6 +1642,7 @@ pub struct ConfigFileJson {
   pub node_modules_dir: Option<Value>,
   pub node_modules_linker: Option<Value>,
   pub jsr_deps_in_node_modules: Option<bool>,
+  pub strict_npm: Option<Value>,
   pub prefer_package_json: Option<bool>,
   pub vendor: Option<bool>,
   pub license: Option<Value>,
@@ -3846,6 +3972,59 @@ mod tests {
         resolved_path,
       );
       assert_eq!(lock_config.frozen(), frozen);
+    }
+  }
+
+  #[test]
+  fn strict_npm_config() {
+    let parse = |value: serde_json::Value| StrictNpmConfig::from_value(value);
+    assert_eq!(parse(json!(false)).unwrap(), StrictNpmConfig::default());
+    assert_eq!(
+      parse(json!(true)).unwrap(),
+      StrictNpmConfig {
+        packages: NpmSources::All,
+        prune_unused: true,
+      }
+    );
+    assert_eq!(
+      parse(json!({ "packages": ["@scope/*"] })).unwrap(),
+      StrictNpmConfig {
+        packages: NpmSources::Matching(PackageNamePatterns::new(["@scope/*"])),
+        prune_unused: true,
+      }
+    );
+    assert_eq!(
+      parse(json!({ "packages": ["a"], "pruneUnused": false })).unwrap(),
+      StrictNpmConfig {
+        packages: NpmSources::Matching(PackageNamePatterns::new(["a"])),
+        prune_unused: false,
+      }
+    );
+    assert_eq!(
+      parse(json!({})).unwrap(),
+      StrictNpmConfig {
+        packages: NpmSources::None,
+        prune_unused: true,
+      }
+    );
+    assert!(parse(json!(["a"])).is_err());
+    assert!(parse(json!({ "package": [] })).is_err());
+  }
+
+  #[test]
+  fn package_name_patterns() {
+    let patterns = PackageNamePatterns::new(["chalk", "@scope/*", "pre*", "*"]);
+    assert!(patterns.matches("chalk"));
+    assert!(!patterns.matches("chalk2"));
+    assert!(patterns.matches("@scope/a"));
+    assert!(!patterns.matches("@scoped/a"));
+    assert!(patterns.matches("prefix"));
+    assert!(!patterns.matches("other"));
+    for entry in ["chalk", "@scope/*", "pre*"] {
+      assert!(PackageNamePatterns::is_valid_entry(entry), "{entry}");
+    }
+    for entry in ["*", "@scope/*/name", "*@scope/name", "@scope/**"] {
+      assert!(!PackageNamePatterns::is_valid_entry(entry), "{entry}");
     }
   }
 

@@ -80,6 +80,17 @@ interface ImportMeta {
    * ```
    */
   resolve(specifier: string): string;
+
+  /** Snapshot api
+   */
+  snapshot?: ImportMetaSnapshot;
+}
+
+/** @category Runtime */
+interface ImportMetaSnapshot {
+  readonly snapshotting: boolean;
+  onSerialize(callback: () => void | Promise<void>): void;
+  onDeserialize(callback: () => void | Promise<void>): void;
 }
 
 /** Deno supports [User Timing Level 3](https://w3c.github.io/user-timing)

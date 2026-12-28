@@ -1,0 +1,5 @@
+[WILDCARD]error: Uncaught Error: boom at top level
+throw new Error("boom at top level");
+      ^
+    at [WILDCARD]top_level_throw_dep.ts:1:7
+error: Creating the startup snapshot failed (exit status: 1)

@@ -971,7 +971,10 @@ impl ModuleGraphBuilder {
       )
       .await?;
 
-    if self.analyze_npm_sources() {
+    if matches!(
+      self.analyze_npm_sources(),
+      deno_resolver::file_fetcher::NpmSources::All
+    ) {
       let has_npm_specifier = graph
         .modules()
         .any(|m| matches!(m, deno_graph::Module::Npm(_)))
@@ -1042,7 +1045,10 @@ impl ModuleGraphBuilder {
       BuildGraphRequest::Roots(roots, imports) => {
         if roots.iter().any(|r| r.scheme() == "npm")
           && self.npm_resolver.is_byonm()
-          && !self.analyze_npm_sources()
+          && !matches!(
+            self.analyze_npm_sources(),
+            deno_resolver::file_fetcher::NpmSources::All
+          )
         {
           return Err(BuildGraphWithNpmResolutionError::UnsupportedNpmSpecifierEntrypointResolutionWay);
         }
@@ -1229,9 +1235,12 @@ impl ModuleGraphBuilder {
     )
   }
 
-  fn analyze_npm_sources(&self) -> bool {
+  fn analyze_npm_sources(&self) -> deno_resolver::file_fetcher::NpmSources {
     // only analyze npm packages with deno_graph for deno doc
-    matches!(self.cli_options.sub_command(), DenoSubcommand::Doc(_))
+    if matches!(self.cli_options.sub_command(), DenoSubcommand::Doc(_)) {
+      return deno_resolver::file_fetcher::NpmSources::All;
+    }
+    self.cli_options.strict_npm().packages
   }
 
   /// Check if `roots` and their deps are available. Returns `Ok(())` if

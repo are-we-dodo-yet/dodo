@@ -1,0 +1,5 @@
+hello item-42 ["a","b"]
+argv ["a","b"]
+fresh uuid true
+same module true 1
+timer in main

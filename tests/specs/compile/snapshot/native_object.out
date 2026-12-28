@@ -1,0 +1,2 @@
+[WILDCARD]error: Cannot create a snapshot while native objects are alive: deno_web::geometry::DOMMatrix x1. Create them inside main() instead of at the top level.
+error: Creating the startup snapshot failed (exit status: 1)

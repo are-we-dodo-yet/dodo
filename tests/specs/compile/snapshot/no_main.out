@@ -1,0 +1,3 @@
+[WILDCARD]only top level
+error: The entrypoint must export a main() function, or a default export with a fetch() handler, to be compiled with a snapshot.
+error: Creating the startup snapshot failed (exit status: 1)

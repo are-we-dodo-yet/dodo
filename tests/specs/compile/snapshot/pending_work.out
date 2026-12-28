@@ -1,0 +1,2 @@
+[WILDCARD]error: Cannot create a snapshot while the event loop has pending work: [WILDLINE]
+error: Creating the startup snapshot failed (exit status: 1)

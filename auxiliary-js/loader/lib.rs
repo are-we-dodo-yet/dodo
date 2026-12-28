@@ -516,7 +516,7 @@ impl DenoLoader {
             file_header_overrides: Default::default(),
             permissions: None,
             reporter: None,
-            include_npm_sources: false,
+            include_npm_sources: deno_resolver::file_fetcher::NpmSources::None,
             file_permission_api_name: None,
           },
         );

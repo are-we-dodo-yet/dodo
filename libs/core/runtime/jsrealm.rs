@@ -89,6 +89,7 @@ pub struct ContextState {
   pub(crate) run_immediate_callbacks_cb:
     RefCell<Option<v8::Global<v8::Function>>>,
   pub(crate) js_wasm_streaming_cb: RefCell<Option<v8::Global<v8::Function>>>,
+  pub(crate) deno_core_obj: RefCell<Option<v8::Global<v8::Object>>>,
   pub(crate) wasm_instance_fn: RefCell<Option<v8::Global<v8::Function>>>,
   // WeakMap<ModuleNamespace, WebAssembly.Instance.exports> shared by the
   // synthetic modules rendered for `.wasm` files, so that a Wasm module
@@ -97,6 +98,7 @@ pub struct ContextState {
   // exposed to JS. Stands in for the [[Instance]] slot of the Wasm module
   // record from the ESM integration proposal (same trick as Node.js).
   pub(crate) wasm_instances_map: RefCell<Option<v8::Global<v8::Object>>>,
+  pub(crate) snapshot_meta: RefCell<Option<v8::Global<v8::Object>>>,
   pub(crate) unrefed_ops: UnrefedOps,
   pub(crate) activity_traces: RuntimeActivityTraces,
   pub(crate) pending_ops: Rc<OpDriverImpl>,
@@ -213,8 +215,10 @@ impl ContextState {
       js_report_exception_cb: Default::default(),
       run_immediate_callbacks_cb: Default::default(),
       js_wasm_streaming_cb: Default::default(),
+      deno_core_obj: Default::default(),
       wasm_instance_fn: Default::default(),
       wasm_instances_map: Default::default(),
+      snapshot_meta: Default::default(),
       activity_traces: Default::default(),
       op_ctxs,
       op_method_decls,
@@ -315,11 +319,8 @@ impl JsRealmInner {
     self.function_templates.clone()
   }
 
-  pub fn destroy(self) {
-    let state = self.state();
-    let raw_ptr = self.state().isolate.unwrap();
-    // SAFETY: We know the isolate outlives the realm
-    let mut isolate = unsafe { v8::Isolate::from_raw_isolate_ptr(raw_ptr) };
+  pub(crate) fn detach_uv_loop(&self, isolate: &mut v8::Isolate) {
+    let state = &self.context_state;
 
     // Close the immediate check/idle handles before the uv loop is dropped.
     // SAFETY: The uv loop is still alive (op_state hasn't been cleared yet).
@@ -339,11 +340,21 @@ impl JsRealmInner {
         let data = (*loop_ptr).data;
         if !data.is_null() {
           let raw = std::ptr::NonNull::new_unchecked(data as *mut v8::Context);
-          let _global = v8::Global::from_raw(&mut isolate, raw);
+          let _global = v8::Global::from_raw(isolate, raw);
           (*loop_ptr).data = std::ptr::null_mut();
         }
       }
     }
+    state.uv_loop_ptr.set(None);
+    state.uv_loop_inner.set(None);
+  }
+
+  pub fn destroy(self) {
+    let state = self.state();
+    let raw_ptr = self.state().isolate.unwrap();
+    // SAFETY: We know the isolate outlives the realm
+    let mut isolate = unsafe { v8::Isolate::from_raw_isolate_ptr(raw_ptr) };
+    self.detach_uv_loop(&mut isolate);
 
     v8::scope!(let scope, &mut isolate);
     // These globals will prevent snapshots from completing, take them
@@ -357,6 +368,7 @@ impl JsRealmInner {
     std::mem::take(&mut *state.js_report_exception_cb.borrow_mut());
     std::mem::take(&mut *state.run_immediate_callbacks_cb.borrow_mut());
     std::mem::take(&mut *state.js_wasm_streaming_cb.borrow_mut());
+    std::mem::take(&mut *state.deno_core_obj.borrow_mut());
 
     {
       let ctx = v8::Local::new(scope, self.context());

@@ -75,8 +75,21 @@ impl ModuleMap {
     )
     .map_err(ModuleConcreteError::WasmParse)?;
 
-    let js_wasm_module_source =
-      render_js_wasm_module(name.as_str(), wasm_module_analysis);
+    let js_wasm_module_source = if self.will_snapshot {
+      let backing_store =
+        v8::ArrayBuffer::new_backing_store_from_vec(bytes.to_vec())
+          .make_shared();
+      let buffer = v8::ArrayBuffer::with_backing_store(scope, &backing_store);
+      let wasm_bytes =
+        v8::Uint8Array::new(scope, buffer, 0, bytes.len()).unwrap();
+      self.wasm_snapshot_bytes.borrow_mut().insert(
+        name.as_str().to_string(),
+        v8::Global::new(scope, wasm_bytes),
+      );
+      render_js_wasm_snapshot_module(name.as_str(), wasm_module_analysis)
+    } else {
+      render_js_wasm_module(name.as_str(), wasm_module_analysis)
+    };
 
     self.new_module_from_js_source(
       scope,
@@ -172,43 +185,174 @@ impl StringBuilder {
   }
 }
 
-fn render_js_wasm_module(specifier: &str, wasm_deps: WasmDeps) -> String {
-  struct NamedImport {
-    escaped_name: String,
-    is_global: bool,
+struct NamedImport {
+  escaped_name: String,
+  is_global: bool,
+}
+
+struct ImportInfo {
+  key_escaped: String,
+  named_imports: Vec<NamedImport>,
+  has_global_import: bool,
+}
+
+fn aggregate_wasm_module_imports<'a>(
+  imports: &'a [wasm_dep_analyzer::Import],
+) -> IndexMap<&'a str, ImportInfo> {
+  let mut imports_map = IndexMap::with_capacity(imports.len());
+
+  for import in imports {
+    let entry =
+      imports_map
+        .entry(import.module)
+        .or_insert_with(|| ImportInfo {
+          key_escaped: import.module.escape_default().to_string(),
+          named_imports: Vec::new(),
+          has_global_import: false,
+        });
+    let is_global = is_wasm_global_import(&import.import_type);
+    entry.has_global_import |= is_global;
+    entry.named_imports.push(NamedImport {
+      escaped_name: import.name.escape_default().to_string(),
+      is_global,
+    });
   }
 
-  struct ImportInfo {
-    key_escaped: String,
-    named_imports: Vec<NamedImport>,
-    has_global_import: bool,
-  }
+  imports_map
+}
 
-  fn aggregate_wasm_module_imports<'a>(
-    imports: &'a [wasm_dep_analyzer::Import],
-  ) -> IndexMap<&'a str, ImportInfo> {
-    let mut imports_map = IndexMap::with_capacity(imports.len());
+const WASM_BINDGEN_START: &str = "__wbindgen_start";
 
-    for import in imports {
-      let entry =
-        imports_map
-          .entry(import.module)
-          .or_insert_with(|| ImportInfo {
-            key_escaped: import.module.escape_default().to_string(),
-            named_imports: Vec::new(),
-            has_global_import: false,
-          });
-      let is_global = is_wasm_global_import(&import.import_type);
-      entry.has_global_import |= is_global;
-      entry.named_imports.push(NamedImport {
-        escaped_name: import.name.escape_default().to_string(),
-        is_global,
-      });
+fn render_js_wasm_snapshot_module(
+  specifier: &str,
+  wasm_deps: WasmDeps,
+) -> String {
+  let aggregated_imports = aggregate_wasm_module_imports(&wasm_deps.imports);
+  let has_global_export = wasm_deps
+    .exports
+    .iter()
+    .any(|e| is_wasm_global_export(&e.export_type));
+  let mut builder = StringBuilder::with_capacity(
+    1024 + 192 * (aggregated_imports.len() + wasm_deps.exports.len()),
+  );
+  for (i, (_, import_info)) in aggregated_imports.iter().enumerate() {
+    builder.append("import { ");
+    for (name_index, named_import) in
+      import_info.named_imports.iter().enumerate()
+    {
+      if name_index > 0 {
+        builder.append(", ");
+      }
+      builder.append('"');
+      builder.append(&named_import.escaped_name);
+      builder.append("\" as import_");
+      builder.append(i);
+      builder.append('_');
+      builder.append(name_index);
     }
-
-    imports_map
+    builder.append(" } from \"");
+    builder.append(&import_info.key_escaped);
+    builder.append("\";\n");
   }
+  builder.append("const wasmSpecifier = \"");
+  builder.append(&specifier.escape_default().to_string());
+  builder.append("\";\n");
+  builder.append("let wasmBytes = import.meta.wasmBytes;\n");
+  builder.append("let modInstance;\n");
+  builder.append("let pendingStarts = 0;\n");
+  builder.append("const snapshotStub = (name) => (...args) => {\n");
+  builder.append("  if (modInstance === undefined) {\n");
+  builder.append("    throw new Error(name + \" of \" + wasmSpecifier + \" was called while building the startup snapshot; call it from main() or an import.meta.snapshot.onDeserialize() callback\");\n");
+  builder.append("  }\n");
+  builder.append("  return modInstance.exports[name](...args);\n");
+  builder.append("};\n");
+  if has_global_export {
+    builder.append(WASM_GLOBAL_UNWRAP_HELPER);
+  }
+  for (idx, export) in wasm_deps.exports.iter().enumerate() {
+    let escaped_name = export.name.escape_default().to_string();
+    builder.append("export let export");
+    builder.append(idx);
+    if export.name == WASM_BINDGEN_START {
+      builder.append(" = (...args) => {\n");
+      builder.append("  if (modInstance === undefined) {\n");
+      builder.append("    pendingStarts++;\n");
+      builder.append("    return;\n");
+      builder.append("  }\n");
+      builder.append("  return modInstance.exports[\"");
+      builder.append(&escaped_name);
+      builder.append("\"](...args);\n");
+      builder.append("};\n");
+    } else if matches!(
+      export.export_type,
+      wasm_dep_analyzer::ExportType::Function(..)
+    ) {
+      builder.append(" = snapshotStub(\"");
+      builder.append(&escaped_name);
+      builder.append("\");\n");
+    } else {
+      builder.append(";\n");
+    }
+    builder.append("export { export");
+    builder.append(idx);
+    builder.append(" as \"");
+    builder.append(&escaped_name);
+    builder.append("\" };\n");
+  }
+  builder.append("import.meta.snapshot.onDeserialize(async () => {\n");
+  builder.append("  const importsObject = {\n");
+  for (i, (_, import_info)) in aggregated_imports.iter().enumerate() {
+    builder.append("    \"");
+    builder.append(&import_info.key_escaped);
+    builder.append("\": {\n");
+    for (name_index, named_import) in
+      import_info.named_imports.iter().enumerate()
+    {
+      builder.append("      \"");
+      builder.append(&named_import.escaped_name);
+      builder.append("\": import_");
+      builder.append(i);
+      builder.append('_');
+      builder.append(name_index);
+      builder.append(",\n");
+    }
+    builder.append("    },\n");
+  }
+  builder.append("  };\n");
+  builder.append("  ({ instance: modInstance } = await WebAssembly.instantiate(wasmBytes, importsObject));\n");
+  builder.append("  wasmBytes = undefined;\n");
+  for (idx, export) in wasm_deps.exports.iter().enumerate() {
+    let escaped_name = export.name.escape_default().to_string();
+    builder.append("  export");
+    builder.append(idx);
+    builder.append(" = ");
+    if is_wasm_global_export(&export.export_type) {
+      builder.append("unwrapWasmGlobal(modInstance.exports[\"");
+      builder.append(&escaped_name);
+      builder.append("\"])");
+    } else {
+      builder.append("modInstance.exports[\"");
+      builder.append(&escaped_name);
+      builder.append("\"]");
+    }
+    builder.append(";\n");
+  }
+  if wasm_deps
+    .exports
+    .iter()
+    .any(|e| e.name == WASM_BINDGEN_START)
+  {
+    builder.append("  for (; pendingStarts > 0; pendingStarts--) {\n");
+    builder.append("    modInstance.exports[\"");
+    builder.append(WASM_BINDGEN_START);
+    builder.append("\"]();\n");
+    builder.append("  }\n");
+  }
+  builder.append("});\n");
+  builder.build()
+}
 
+fn render_js_wasm_module(specifier: &str, wasm_deps: WasmDeps) -> String {
   let aggregated_imports = aggregate_wasm_module_imports(&wasm_deps.imports);
   let exports = wasm_deps
     .exports
@@ -695,6 +839,87 @@ const importsObject = {
 const modInstance = new import.meta.WasmInstance(wasmMod, importsObject);
 const export0 = modInstance.exports["read"];
 export { export0 as "read" };
+"#,
+  );
+}
+
+#[test]
+fn test_render_js_wasm_snapshot_module() {
+  let deps = WasmDeps {
+    imports: vec![wasm_dep_analyzer::Import {
+      name: "log",
+      module: "./glue.js",
+      import_type: wasm_dep_analyzer::ImportType::Function(0),
+    }],
+    exports: vec![
+      wasm_dep_analyzer::Export {
+        name: "add",
+        index: 0,
+        export_type: wasm_dep_analyzer::ExportType::Function(Ok(
+          wasm_dep_analyzer::FunctionSignature {
+            params: vec![],
+            returns: vec![],
+          },
+        )),
+      },
+      wasm_dep_analyzer::Export {
+        name: "memory",
+        index: 1,
+        export_type: wasm_dep_analyzer::ExportType::Memory,
+      },
+      wasm_dep_analyzer::Export {
+        name: "__wbindgen_start",
+        index: 2,
+        export_type: wasm_dep_analyzer::ExportType::Function(Ok(
+          wasm_dep_analyzer::FunctionSignature {
+            params: vec![],
+            returns: vec![],
+          },
+        )),
+      },
+    ],
+  };
+  let rendered = render_js_wasm_snapshot_module("./foo.wasm", deps);
+  pretty_assertions::assert_eq!(
+    rendered,
+    r#"import { "log" as import_0_0 } from "./glue.js";
+const wasmSpecifier = "./foo.wasm";
+let wasmBytes = import.meta.wasmBytes;
+let modInstance;
+let pendingStarts = 0;
+const snapshotStub = (name) => (...args) => {
+  if (modInstance === undefined) {
+    throw new Error(name + " of " + wasmSpecifier + " was called while building the startup snapshot; call it from main() or an import.meta.snapshot.onDeserialize() callback");
+  }
+  return modInstance.exports[name](...args);
+};
+export let export0 = snapshotStub("add");
+export { export0 as "add" };
+export let export1;
+export { export1 as "memory" };
+export let export2 = (...args) => {
+  if (modInstance === undefined) {
+    pendingStarts++;
+    return;
+  }
+  return modInstance.exports["__wbindgen_start"](...args);
+};
+export { export2 as "__wbindgen_start" };
+import.meta.snapshot.onDeserialize(async () => {
+  const importsObject = {
+    "./glue.js": {
+      "log": import_0_0,
+    },
+  };
+  ({ instance: modInstance } = await WebAssembly.instantiate(wasmBytes, importsObject));
+  wasmBytes = undefined;
+  export0 = modInstance.exports["add"];
+  export1 = modInstance.exports["memory"];
+  export2 = modInstance.exports["__wbindgen_start"];
+  for (; pendingStarts > 0; pendingStarts--) {
+    modInstance.exports["__wbindgen_start"]();
+  }
+});
 "#,
   );
 }

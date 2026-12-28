@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use deno_media_type::MediaType;
+use deno_resolver::file_fetcher::NpmSources;
 use deno_resolver::workspace::PackageJsonDepResolution;
 use deno_runtime::deno_permissions::PermissionsOptions;
 use deno_runtime::deno_telemetry::OtelConfig;
@@ -17,6 +18,30 @@ use super::virtual_fs::FileSystemCaseSensitivity;
 use crate::args::UnstableConfig;
 
 pub const MAGIC_BYTES: &[u8; 8] = b"d3n0l4nd";
+
+pub const STARTUP_SNAPSHOT_OUT_ENV_VAR: &str =
+  "DENO_INTERNAL_COMPILE_SNAPSHOT_OUT";
+
+pub const DESKTOP_SNAPSHOT_RUNTIME_ENV_VAR: &str =
+  "DENO_INTERNAL_DESKTOP_SNAPSHOT_RUNTIME";
+
+pub const DESKTOP_SNAPSHOT_ENTRY_SYMBOL: &[u8] =
+  b"deno_desktop_build_snapshot\0";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct StrippedSource {
+  pub slot: u32,
+  pub specifier: String,
+  pub len: u32,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct StrippedSourcesTable {
+  pub slots: u32,
+  pub entries: Vec<StrippedSource>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub skipped: Vec<String>,
+}
 
 pub trait DenoRtDeserializable<'a>: Sized {
   fn deserialize(input: &'a [u8]) -> std::io::Result<(&'a [u8], Self)>;
@@ -116,6 +141,12 @@ pub struct Metadata {
   /// Auto-update release base URL from deno.json `desktop.release.baseUrl`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub release_base_url: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub vfs_root: Option<String>,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub strip_sources: bool,
+  #[serde(default, skip_serializing_if = "NpmSources::is_none")]
+  pub strict_npm: NpmSources,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]

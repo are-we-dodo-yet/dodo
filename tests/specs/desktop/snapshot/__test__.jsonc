@@ -1,0 +1,36 @@
+{
+  "tempDir": true,
+  "tests": {
+    "cross_target": {
+      "if": "unix",
+      "args": "desktop -A --snapshot --target x86_64-pc-windows-msvc --output app main.ts",
+      "output": "cross_target.out",
+      "exitCode": 1
+    },
+    "hmr": {
+      "args": "desktop -A --snapshot --hmr --output app main.ts",
+      "output": "[WILDCARD]error: --snapshot cannot be combined with --hmr\n",
+      "exitCode": 1
+    },
+    "inspect": {
+      "args": "desktop -A --snapshot --inspect --output app main.ts",
+      "output": "[WILDCARD]error: --snapshot cannot be combined with --inspect, --inspect-brk or --inspect-wait\n",
+      "exitCode": 1
+    },
+    "all_targets": {
+      "args": "desktop -A --snapshot --all-targets --output app main.ts",
+      "output": "[WILDCARD]error: --snapshot cannot be combined with --all-targets\n",
+      "exitCode": 1
+    },
+    "framework": {
+      "args": "desktop -A --snapshot",
+      "output": "[WILDCARD]error: --snapshot is not supported for framework apps, pass an explicit entrypoint\n",
+      "exitCode": 1
+    },
+    "strip_requires_snapshot": {
+      "args": "desktop -A --strip-sources --output app main.ts",
+      "output": "[WILDCARD]--snapshot[WILDCARD]",
+      "exitCode": 1
+    }
+  }
+}

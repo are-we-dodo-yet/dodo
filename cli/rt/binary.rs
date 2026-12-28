@@ -26,6 +26,7 @@ use deno_lib::standalone::binary::Metadata;
 use deno_lib::standalone::binary::RemoteModuleEntry;
 use deno_lib::standalone::binary::SpecifierDataStore;
 use deno_lib::standalone::binary::SpecifierId;
+use deno_lib::standalone::binary::StrippedSourcesTable;
 use deno_lib::standalone::virtual_fs::VfsEntry;
 use deno_lib::standalone::virtual_fs::VirtualDirectory;
 use deno_lib::standalone::virtual_fs::VirtualDirectoryEntries;
@@ -50,6 +51,8 @@ pub struct StandaloneData {
   pub npm_snapshot: Option<ValidSerializedNpmResolutionSnapshot>,
   pub root_path: PathBuf,
   pub vfs: Arc<FileBackedVfs>,
+  pub startup_snapshot: Option<&'static [u8]>,
+  pub stripped_sources: Option<StrippedSourcesTable>,
 }
 
 /// This function will try to run this binary as a standalone binary
@@ -82,6 +85,8 @@ pub fn extract_standalone_with_finder(
     sys_traits::impls::RealSys
       .fs_canonicalize(&dir)
       .unwrap_or(dir)
+  } else if let Some(vfs_root) = &metadata.vfs_root {
+    PathBuf::from(vfs_root)
   } else {
     let maybe_current_exe = std::env::current_exe().ok();
     let current_exe_name = maybe_current_exe
@@ -99,6 +104,8 @@ pub fn extract_standalone_with_finder(
     modules_store: remote_modules,
     vfs_root_entries,
     vfs_files_data,
+    startup_snapshot,
+    stripped_sources,
   } = deserialize_binary_data_section(&root_url, remaining)?;
 
   let cli_args = cli_args.into_owned();
@@ -153,6 +160,8 @@ pub fn extract_standalone_with_finder(
     npm_snapshot,
     root_path,
     vfs,
+    startup_snapshot,
+    stripped_sources,
   })
 }
 
@@ -466,6 +475,8 @@ pub struct DeserializedDataSection {
   pub modules_store: RemoteModulesStore,
   pub vfs_root_entries: VirtualDirectoryEntries,
   pub vfs_files_data: &'static [u8],
+  pub startup_snapshot: Option<&'static [u8]>,
+  pub stripped_sources: Option<StrippedSourcesTable>,
 }
 
 fn read_magic_bytes(input: &[u8]) -> Result<(&[u8], bool), AnyError> {
@@ -528,6 +539,24 @@ fn deserialize_binary_data_section(
     serde_json::from_slice(data).context("deserializing vfs data")?;
   let (input, vfs_files_data) =
     read_bytes_with_u64_len(input).context("reading vfs files data")?;
+  let (input, startup_snapshot, stripped_sources) =
+    if input.starts_with(MAGIC_BYTES) {
+      (input, None, None)
+    } else {
+      let (input, segment) =
+        read_bytes_with_u64_len(input).context("reading startup snapshot")?;
+      let (snapshot, table) = read_bytes_with_u64_len(segment)
+        .context("reading stripped sources table")?;
+      let stripped_sources = if table.is_empty() {
+        None
+      } else {
+        Some(
+          serde_json::from_slice::<StrippedSourcesTable>(table)
+            .context("deserializing stripped sources table")?,
+        )
+      };
+      (input, Some(snapshot), stripped_sources)
+    };
 
   // finally ensure we read the magic bytes at the end
   let (_input, found) = read_magic_bytes(input)?;
@@ -546,6 +575,8 @@ fn deserialize_binary_data_section(
     modules_store,
     vfs_root_entries,
     vfs_files_data,
+    startup_snapshot,
+    stripped_sources,
   })
 }
 
@@ -610,6 +641,21 @@ impl StandaloneModules {
     } else {
       self.modules.resolve_specifier(specifier)
     }
+  }
+
+  pub fn embedded_module_count(&self) -> usize {
+    fn count_files(dir: &VirtualDirectory) -> usize {
+      dir
+        .entries
+        .iter()
+        .map(|entry| match entry {
+          VfsEntry::Dir(dir) => count_files(dir),
+          VfsEntry::File(_) => 1,
+          VfsEntry::Symlink(_) => 0,
+        })
+        .sum()
+    }
+    count_files(self.vfs.root_dir()) + self.modules.remote_modules.len()
   }
 
   pub fn path_in_root(&self, path: &Path) -> bool {
@@ -945,6 +991,14 @@ pub enum DenoCompileModuleSource {
 }
 
 impl DenoCompileModuleSource {
+  pub fn static_bytes(&self) -> Option<&'static [u8]> {
+    match self {
+      Self::String(s) => Some(s.as_bytes()),
+      Self::Bytes(Cow::Borrowed(b)) => Some(b),
+      Self::Bytes(Cow::Owned(_)) => None,
+    }
+  }
+
   pub fn into_for_v8(self) -> ModuleSourceCode {
     match self {
       // todo(https://github.com/denoland/deno_core/pull/943): store whether

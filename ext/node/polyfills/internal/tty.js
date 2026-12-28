@@ -19,6 +19,7 @@ const {
   SafeSet,
   SafeSetIterator,
   SetPrototypeAdd,
+  SetPrototypeClear,
   SetPrototypeDelete,
   SetPrototypeGetSize,
   StringPrototypeSplit,
@@ -276,9 +277,13 @@ function onSigwinch() {
   }
 }
 
+core.addSnapshotHooks(() => {
+  SetPrototypeClear(sigwinchStreams);
+});
+
 function addSigwinchListener(stream) {
   SetPrototypeAdd(sigwinchStreams, stream);
-  if (!sigwinchRegistered) {
+  if (!sigwinchRegistered && !core.snapshotMeta.snapshotting) {
     sigwinchRegistered = true;
     Deno.addSignalListener("SIGWINCH", onSigwinch);
   }
