@@ -33,8 +33,6 @@ export async function checkCopyright() {
     ":!:cli/tools/doc/prism.css",
     ":!:cli/tools/doc/prism.js",
     ":!:cli/tools/init/templates/**",
-    ":!:cli/tsc/*typescript.js",
-    ":!:cli/tsc/compiler.d.ts",
     ":!:cli/tsc/dts/**",
     ":!:tests/bench/testdata/**",
     ":!:tests/node_compat/test/**",

@@ -25,14 +25,12 @@ mod refactor;
 mod registries;
 mod resolver;
 mod search;
-mod semantic_tokens;
 mod server;
 mod test_code_actions;
 mod testing;
 mod text;
 mod trace;
-mod ts_server;
-mod tsc;
+pub mod tsrs;
 mod urls;
 
 pub async fn start() -> Result<(), AnyError> {

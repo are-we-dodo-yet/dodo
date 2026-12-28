@@ -150,6 +150,19 @@ deno_graph = { version = "0.111.0", path = "./auxiliary/graph", default-features
 deno_lint = { version = "0.84.1", path = "./auxiliary/lint" }
 deno_media_type = { version = "0.4.0", path = "./auxiliary/media_type", features = ["module_specifier"] }
 
+tsrs_ast = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_compiler = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_core = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_diagnostics = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_incremental = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_ls = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_lsproto = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_module = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_project = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_scanner = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_tsoptions = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+tsrs_vfs = { git = "https://github.com/are-we-dodo-yet/tsrs", rev = "573ddd60adb2242e5448ff8f351e7375df18ddaa" }
+
 # workspace libraries
 deno_bench_util = { version = "0.253.0", path = "./tests/bench_util" }
 deno_cache_dir = { version = "0.51.0", path = "./libs/cache_dir" }
@@ -307,7 +320,6 @@ semver = "1.0.25"
 serde = { version = "1.0.149", features = ["derive"] }
 serde_bytes = "0.11"
 serde_json = { version = "1.0.85", features = ["raw_value"] }
-serde_repr = "0.1.21"
 shlex = "2.0.1"
 signal-hook = "0.4.6"
 slab = "0.4"

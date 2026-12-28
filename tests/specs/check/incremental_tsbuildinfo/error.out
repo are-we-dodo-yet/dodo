@@ -1,0 +1,7 @@
+Check main.ts
+TS2345 [ERROR]: Argument of type 'number' is not assignable to parameter of type 'string'.
+console.log(add(1, 2));
+                ^
+    at file:///[WILDCARD]/main.ts:3:17
+
+error: Type checking failed.

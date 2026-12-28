@@ -26,7 +26,6 @@
   "excludes": [
     ".cargo_home",
     ".git",
-    "cli/tsc/*typescript.js",
     "cli/tsc/dts/lib.d.ts",
     "cli/tsc/dts/lib.decorators*.d.ts",
     "cli/tsc/dts/lib.dom*.d.ts",
@@ -34,7 +33,6 @@
     "cli/tsc/dts/lib.scripthost.d.ts",
     "cli/tsc/dts/lib.webworker*.d.ts",
     "cli/tsc/dts/node",
-    "cli/tsc/dts/typescript.d.ts",
     "cli/tools/doc/prism.css",
     "cli/tools/doc/prism.js",
     "ext/node/polyfills/deps",

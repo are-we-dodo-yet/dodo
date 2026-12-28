@@ -1,0 +1,31 @@
+{
+  "tempDir": true,
+  "steps": [
+    {
+      "args": "check main.ts",
+      "output": "Check main.ts\n"
+    },
+    {
+      "args": "run --allow-write break.ts",
+      "output": ""
+    },
+    {
+      "args": "check main.ts",
+      "output": "error.out",
+      "exitCode": 1
+    },
+    {
+      "args": "check main.ts",
+      "output": "error.out",
+      "exitCode": 1
+    },
+    {
+      "args": "run --allow-write fix.ts",
+      "output": ""
+    },
+    {
+      "args": "check main.ts",
+      "output": "Check main.ts\n"
+    }
+  ]
+}

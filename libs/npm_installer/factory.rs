@@ -48,9 +48,10 @@ pub trait NpmInstallerFactorySys:
 
 type ResolveNpmResolutionSnapshotFn = Box<
   dyn Fn() -> Result<
-    Option<ValidSerializedNpmResolutionSnapshot>,
-    PackageIdNotFoundError,
-  >,
+      Option<ValidSerializedNpmResolutionSnapshot>,
+      PackageIdNotFoundError,
+    > + Send
+    + Sync,
 >;
 
 pub struct NpmInstallerFactoryOptions {

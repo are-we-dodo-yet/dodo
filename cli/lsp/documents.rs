@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::future::Future;
@@ -41,7 +40,6 @@ use indexmap::IndexMap;
 use indexmap::IndexSet;
 use node_resolver::NodeResolutionKind;
 use node_resolver::ResolutionMode;
-use node_resolver::cache::NodeResolutionThreadLocalCache;
 use once_cell::sync::Lazy;
 use tower_lsp_server::ls_types as lsp;
 use tower_lsp_server::ls_types::Uri;
@@ -53,11 +51,11 @@ use super::logging::lsp_warn;
 use super::resolver::LspResolver;
 use super::resolver::ScopeDepInfo;
 use super::resolver::SingleReferrerGraphResolver;
+use super::resolver::clear_resolution_caches;
 use super::testing::TestCollector;
 use super::testing::TestModule;
 use super::text::LineIndex;
-use super::tsc::ChangeKind;
-use super::tsc::NavigationTree;
+use super::tsrs::ChangeKind;
 use super::urls::normalize_uri;
 use super::urls::uri_is_file_like;
 use super::urls::uri_is_in_memory;
@@ -158,7 +156,7 @@ impl OpenDocument {
   }
 }
 
-fn remote_or_asset_url_to_uri(url: &Url) -> Option<Uri> {
+pub fn remote_or_asset_url_to_uri(url: &Url) -> Option<Uri> {
   if !matches!(url.scheme(), "http" | "https" | "asset") {
     return None;
   }
@@ -180,6 +178,16 @@ fn remote_or_asset_url_to_uri(url: &Url) -> Option<Uri> {
     .expect("component constraints should be met by the above")
     .into();
   Some(uri)
+}
+
+pub fn remote_or_asset_uri_to_url(uri: &str) -> Option<Url> {
+  match uri.strip_prefix("deno:/")?.split_once('/')? {
+    ("asset", rest) => Url::parse(&format!("asset:///{rest}")).ok(),
+    (scheme @ ("http" | "https"), rest) => {
+      Url::parse(&format!("{scheme}://{rest}")).ok()
+    }
+    _ => None,
+  }
 }
 
 fn data_url_to_uri(url: &Url) -> Option<Uri> {
@@ -517,7 +525,9 @@ pub static ASSET_DOCUMENTS: Lazy<AssetDocuments> =
     inner: crate::tsc::LAZILY_LOADED_STATIC_ASSETS
       .iter()
       .map(|(k, v)| {
-        let doc = Arc::new(ServerDocument::asset(k, v.source.as_str()));
+        let text = crate::tsc::vfs::bundled_lib_text(k)
+          .unwrap_or_else(|| v.source.as_str());
+        let doc = Arc::new(ServerDocument::asset(k, text));
         let uri = doc.uri.clone();
         (uri, doc)
       })
@@ -938,7 +948,6 @@ impl Documents {
 
 #[derive(Debug)]
 pub struct DocumentModuleOpenData {
-  pub version: i32,
   pub parsed_source: Option<ParsedSourceResult>,
 }
 
@@ -947,7 +956,6 @@ pub struct DocumentModule {
   pub uri: Arc<Uri>,
   pub open_data: Option<DocumentModuleOpenData>,
   pub notebook_uri: Option<Arc<Uri>>,
-  pub script_version: String,
   pub specifier: Arc<Url>,
   pub scope: Option<Arc<Url>>,
   pub compiler_options_key: CompilerOptionsKey,
@@ -958,8 +966,7 @@ pub struct DocumentModule {
   pub resolution_mode: ResolutionMode,
   pub dependencies: Arc<IndexMap<String, deno_graph::Dependency>>,
   pub types_dependency: Option<Arc<TypesDependency>>,
-  pub navigation_tree: tokio::sync::OnceCell<Arc<NavigationTree>>,
-  pub semantic_tokens_full: tokio::sync::OnceCell<lsp::SemanticTokens>,
+  pub semantic_tokens_full: once_cell::sync::OnceCell<lsp::SemanticTokens>,
   /// Cached lint diagnostics. These only depend on this module's own contents
   /// (not on other files), so they can be computed once per module instance
   /// and reused until the document changes. A new `DocumentModule` is created
@@ -1027,12 +1034,9 @@ impl DocumentModule {
       get_maybe_test_module_fut(parsed_source.as_ref(), config);
     DocumentModule {
       uri: document.uri().clone(),
-      open_data: open_document.map(|d| DocumentModuleOpenData {
-        version: d.version,
-        parsed_source,
-      }),
+      open_data: open_document
+        .map(|_| DocumentModuleOpenData { parsed_source }),
       notebook_uri: open_document.and_then(|d| d.notebook_uri.clone()),
-      script_version: document.script_version(),
       specifier,
       scope,
       compiler_options_key,
@@ -1043,7 +1047,6 @@ impl DocumentModule {
       resolution_mode,
       dependencies,
       types_dependency,
-      navigation_tree: Default::default(),
       semantic_tokens_full: Default::default(),
       lint_diagnostics: Default::default(),
       doc_diagnostics: Default::default(),
@@ -1287,8 +1290,7 @@ impl DocumentModules {
     self.dep_info_by_scope = Default::default();
     self.assigned_scopes = Default::default();
 
-    node_resolver::PackageJsonThreadLocalCache::clear();
-    NodeResolutionThreadLocalCache::clear();
+    clear_resolution_caches();
 
     // Clean up non-existent documents.
     self.documents.server.retain(|_, d| {
@@ -1376,20 +1378,6 @@ impl DocumentModules {
   ) -> Vec<Arc<OpenDocument>> {
     self.dep_info_by_scope = Default::default();
     self.documents.close_notebook(uri)
-  }
-
-  pub fn release(
-    &self,
-    specifier: &Url,
-    scope: Option<&Url>,
-    compiler_options_key: Option<&CompilerOptionsKey>,
-  ) {
-    let Some(module) =
-      self.module_for_specifier(specifier, scope, compiler_options_key)
-    else {
-      return;
-    };
-    self.documents.remove_server_doc(&module.uri);
   }
 
   fn infer_specifier(&self, document: &Document) -> Option<Arc<Url>> {
@@ -1550,7 +1538,19 @@ impl DocumentModules {
         return Some(module);
       }
     }
-    self.modules_unscoped.get(document)
+    if let Some(module) = self.modules_unscoped.get(document) {
+      return Some(module);
+    }
+    if document.uri().as_str().starts_with("deno:") {
+      let specifier = self.infer_specifier(document)?;
+      let key = self
+        .compiler_options_resolver
+        .entry_for_specifier(&specifier)
+        .0
+        .clone();
+      return self.module_inner(document, Some(&specifier), None, Some(&key));
+    }
+    None
   }
 
   pub fn workspace_file_modules_by_scope(
@@ -1635,41 +1635,6 @@ impl DocumentModules {
     self.modules_unscoped.get(document)
   }
 
-  /// This will not store any module entries, only retrieve existing entries or
-  /// create temporary entries for other keys.
-  // TODO(nayeemrmn): Support notebook scopes here.
-  pub fn get_or_temp_modules_by_compiler_options_key(
-    &self,
-    document: &Document,
-  ) -> BTreeMap<CompilerOptionsKey, Arc<DocumentModule>> {
-    let Some(primary_module) = self.primary_module(document) else {
-      return Default::default();
-    };
-    let mut result = BTreeMap::new();
-    for (compiler_options_key, compiler_options_data) in
-      self.compiler_options_resolver.entries()
-    {
-      if compiler_options_key == &primary_module.compiler_options_key {
-        continue;
-      }
-      result.insert(
-        compiler_options_key.clone(),
-        Arc::new(DocumentModule::new(
-          document,
-          primary_module.specifier.clone(),
-          compiler_options_key.clone(),
-          compiler_options_data,
-          primary_module.scope.clone(),
-          &self.resolver,
-          &self.config,
-          &self.cache,
-        )),
-      );
-    }
-    result.insert(primary_module.compiler_options_key.clone(), primary_module);
-    result
-  }
-
   fn modules_for_scope(
     &self,
     scope: Option<&Url>,
@@ -1698,20 +1663,6 @@ impl DocumentModules {
       return Some(scope);
     }
     None
-  }
-
-  pub fn primary_specifier(
-    &self,
-    document: &Document,
-  ) -> Option<(Arc<Url>, MediaType)> {
-    self
-      .primary_module(document)
-      .map(|m| (m.specifier.clone(), m.media_type))
-      .or_else(|| {
-        let specifier = self.infer_specifier(document)?;
-        let media_type = MediaType::from_specifier(&specifier);
-        Some((specifier, media_type))
-      })
   }
 
   pub fn remove_expired_modules(&self) {
@@ -1752,11 +1703,6 @@ impl DocumentModules {
         for dependency in module.dependencies.values() {
           let code_specifier = dependency.get_code();
           let type_specifier = dependency.get_type();
-          if let Some(dep) = code_specifier
-            && dep.scheme() == "node"
-          {
-            dep_info.has_node_specifier = true;
-          }
           if dependency.maybe_deno_types_specifier.is_some()
             && let (Some(code_specifier), Some(type_specifier)) =
               (code_specifier, type_specifier)
@@ -1822,7 +1768,7 @@ impl DocumentModules {
     self
       .dep_info_by_scope
       .get_or_init(|| {
-        NodeResolutionThreadLocalCache::clear();
+        clear_resolution_caches();
         // Ensure at least module entries for workspace files are initialized.
         self.workspace_file_modules_by_scope();
         Arc::new(
@@ -1836,15 +1782,6 @@ impl DocumentModules {
         )
       })
       .clone()
-  }
-
-  pub fn scopes_with_node_specifier(&self) -> HashSet<Option<Arc<Url>>> {
-    self
-      .dep_info_by_scope()
-      .iter()
-      .filter(|(_, i)| i.has_node_specifier)
-      .map(|(s, _)| s.clone())
-      .collect::<HashSet<_>>()
   }
 
   #[cfg_attr(feature = "lsp-tracing", tracing::instrument(skip_all))]

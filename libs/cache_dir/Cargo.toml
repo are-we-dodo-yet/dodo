@@ -14,7 +14,6 @@ path = "./lib.rs"
 [features]
 default = ["file_fetcher"]
 file_fetcher = ["async-trait", "base64", "chrono", "data-url", "http"]
-sync = []
 
 [dependencies]
 async-trait = { workspace = true, optional = true }

@@ -2,7 +2,6 @@
 
 #![allow(clippy::disallowed_methods, reason = "test code")]
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
@@ -10,6 +9,7 @@ use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::panic::UnwindSafe;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use deno_lockfile::Lockfile;
 use deno_lockfile::Lockfile5NpmInfo;
@@ -245,18 +245,18 @@ async fn config_changes_test(test: &CollectedTest) {
 }
 
 struct TestNpmPackageInfoProvider {
-  cache: RefCell<HashMap<PackageNv, Lockfile5NpmInfo>>,
+  cache: Mutex<HashMap<PackageNv, Lockfile5NpmInfo>>,
 }
 
 impl Default for TestNpmPackageInfoProvider {
   fn default() -> Self {
     Self {
-      cache: RefCell::new(HashMap::new()),
+      cache: Mutex::new(HashMap::new()),
     }
   }
 }
 
-#[async_trait::async_trait(?Send)]
+#[async_trait::async_trait]
 impl NpmPackageInfoProvider for TestNpmPackageInfoProvider {
   async fn get_npm_package_info(
     &self,
@@ -265,7 +265,7 @@ impl NpmPackageInfoProvider for TestNpmPackageInfoProvider {
   {
     let mut infos = Vec::with_capacity(packages.len());
     for package in packages {
-      let info = { self.cache.borrow().get(package).cloned() };
+      let info = { self.cache.lock().unwrap().get(package).cloned() };
       if let Some(info) = info {
         infos.push(info);
       } else {
@@ -275,7 +275,8 @@ impl NpmPackageInfoProvider for TestNpmPackageInfoProvider {
           let info: Lockfile5NpmInfo = serde_json::from_str(&text).unwrap();
           self
             .cache
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .insert(package.clone(), info.clone());
           infos.push(info);
         } else {

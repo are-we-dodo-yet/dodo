@@ -286,12 +286,7 @@ impl<TSys: DenoCjsCodeAnalyzerSys> DenoCjsCodeAnalyzer<TSys> {
         }
       };
 
-      #[cfg(feature = "sync")]
-      {
-        crate::rt::spawn_blocking(analyze).await.unwrap()?
-      }
-      #[cfg(not(feature = "sync"))]
-      analyze()?
+      crate::rt::spawn_blocking(analyze).await.unwrap()?
     } else {
       DenoCjsAnalysis::Esm
     };
@@ -376,10 +371,7 @@ impl<TSys: DenoCjsCodeAnalyzerSys> CjsCodeAnalyzer
       )?;
       Ok(parsed.analyze_member_export_props())
     };
-    #[cfg(feature = "sync")]
     let map = crate::rt::spawn_blocking(analyze).await.unwrap()?;
-    #[cfg(not(feature = "sync"))]
-    let map = analyze()?;
 
     #[allow(clippy::disallowed_types, reason = "definition")]
     let map = deno_maybe_sync::MaybeArc::new(map);
