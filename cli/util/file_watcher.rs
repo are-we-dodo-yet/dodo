@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::future::Future;
 use std::io::IsTerminal;
+use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use deno_lib::util::result::js_error_downcast_ref;
 use deno_runtime::fmt_errors::format_js_error;
 use deno_signals;
 use log::info;
+use notify::Config;
 use notify::Error as NotifyError;
 use notify::RecommendedWatcher;
 use notify::RecursiveMode;
@@ -513,11 +515,45 @@ where
   }
 }
 
+#[derive(Default)]
+struct WatchedPaths {
+  files: HashSet<PathBuf>,
+  dirs: Vec<PathBuf>,
+}
+
+impl WatchedPaths {
+  fn contains(&self, path: &Path) -> bool {
+    self.files.contains(path) || self.covers_dir(path)
+  }
+
+  fn covers_dir(&self, path: &Path) -> bool {
+    self.dirs.iter().any(|dir| path.starts_with(dir))
+  }
+}
+
+fn canonicalize_entry_path(path: &Path) -> Option<PathBuf> {
+  let name = path.file_name()?;
+  let parent = path.parent()?;
+  let parent = if parent.as_os_str().is_empty() {
+    Path::new(".")
+  } else {
+    parent
+  };
+  Some(canonicalize_path(parent).ok()?.join(name))
+}
+
+struct PathWatcher {
+  watcher: RecommendedWatcher,
+  watched: Arc<Mutex<WatchedPaths>>,
+}
+
 fn new_watcher(
   sender: Arc<mpsc::UnboundedSender<Vec<PathBuf>>>,
   exclude_set: Arc<PathOrPatternSet>,
-) -> Result<RecommendedWatcher, AnyError> {
-  Ok(Watcher::new(
+) -> Result<PathWatcher, AnyError> {
+  let watched: Arc<Mutex<WatchedPaths>> = Default::default();
+  let watched_ = watched.clone();
+  let watcher = Watcher::new(
     move |res: Result<NotifyEvent, NotifyError>| {
       let Ok(event) = res else {
         return;
@@ -530,10 +566,25 @@ fn new_watcher(
         return;
       }
 
-      let canonicalized: Vec<PathBuf> = event
-        .paths
-        .iter()
-        .filter_map(|path| canonicalize_path(path).ok())
+      let event_paths: Vec<(&PathBuf, Option<PathBuf>)> = {
+        let watched = watched_.lock();
+        event
+          .paths
+          .iter()
+          .map(|path| (path, canonicalize_path(path).ok()))
+          .filter(|(path, canonicalized)| {
+            watched.contains(path)
+              || canonicalized.as_ref().is_some_and(|p| watched.contains(p))
+          })
+          .collect()
+      };
+      if event_paths.is_empty() {
+        return;
+      }
+
+      let canonicalized: Vec<PathBuf> = event_paths
+        .into_iter()
+        .filter_map(|(_, canonicalized)| canonicalized)
         .collect();
       let paths: Vec<PathBuf> = canonicalized
         .iter()
@@ -550,8 +601,9 @@ fn new_watcher(
 
       sender.send(paths).unwrap();
     },
-    Default::default(),
-  )?)
+    Config::default().with_follow_symlinks(false),
+  )?;
+  Ok(PathWatcher { watcher, watched })
 }
 
 /// Computes the set of paths a watcher should observe for a given set of file
@@ -574,7 +626,7 @@ pub fn watch_paths_for_file_patterns(patterns: &FilePatterns) -> Vec<PathBuf> {
 }
 
 fn add_paths_to_watcher(
-  watcher: &mut RecommendedWatcher,
+  watcher: &mut PathWatcher,
   paths: &[PathBuf],
   paths_to_exclude: &PathOrPatternSet,
 ) {
@@ -587,13 +639,36 @@ fn add_paths_to_watcher(
     }
 
     watched_paths.push(path.clone());
-    let _ = watcher.watch(path, RecursiveMode::Recursive);
+    let canonicalized = canonicalize_path(path).ok();
+    if path.is_dir() {
+      let dir = canonicalized.unwrap_or_else(|| path.clone());
+      watcher.watched.lock().dirs.push(dir.clone());
+      let _ = watcher.watcher.watch(&dir, RecursiveMode::Recursive);
+      continue;
+    }
+    // https://github.com/denoland/deno/issues/31053
+    for file in canonicalize_entry_path(path)
+      .into_iter()
+      .chain(canonicalized)
+    {
+      let Some(parent) = file.parent().map(Path::to_path_buf) else {
+        continue;
+      };
+      let covered = {
+        let mut watched = watcher.watched.lock();
+        watched.files.insert(file);
+        watched.covers_dir(&parent)
+      };
+      if !covered {
+        let _ = watcher.watcher.watch(&parent, RecursiveMode::NonRecursive);
+      }
+    }
   }
   log::debug!("Watching paths: {:?}", watched_paths);
 }
 
 fn consume_paths_to_watch(
-  watcher: &mut RecommendedWatcher,
+  watcher: &mut PathWatcher,
   receiver: &mut UnboundedReceiver<Vec<PathBuf>>,
   exclude_set: &PathOrPatternSet,
 ) {

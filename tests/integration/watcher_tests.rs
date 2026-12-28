@@ -1258,6 +1258,40 @@ async fn run_watch_npm_specifier() {
 // if that's because of a bug in code or the runner itself. We should reenable
 // it once we upgrade to XL runners for macOS.
 #[cfg(not(target_os = "macos"))]
+#[cfg(unix)]
+#[test(flaky)]
+async fn run_watch_symlinked_file_target() {
+  let t = TempDir::new();
+  let target_dir = t.path().join("target");
+  target_dir.create_dir_all();
+  let target = target_dir.join("real.js");
+  target.write("console.log('Hello world');");
+  let link = t.path().join("link.js");
+  std::os::unix::fs::symlink(&target, &link).unwrap();
+
+  let mut child = util::deno_cmd()
+    .current_dir(t.path())
+    .arg("run")
+    .arg("--watch")
+    .arg("-L")
+    .arg("debug")
+    .arg(&link)
+    .env("NO_COLOR", "1")
+    .piped_output()
+    .spawn()
+    .unwrap();
+  let (mut stdout_lines, mut stderr_lines) = child_lines(&mut child);
+
+  wait_contains("Hello world", &mut stdout_lines).await;
+  wait_contains("Process finished", &mut stderr_lines).await;
+
+  target.write("console.log('Hello target');");
+
+  wait_contains("Restarting", &mut stderr_lines).await;
+  wait_contains("Hello target", &mut stdout_lines).await;
+  check_alive_then_kill(child);
+}
+
 #[test(flaky)]
 async fn run_watch_external_watch_files() {
   let t = TempDir::new();
