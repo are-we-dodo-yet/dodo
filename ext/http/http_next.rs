@@ -801,62 +801,6 @@ fn raw_request_compression(headers: &RawRequestHeaders) -> Compression {
   preferred_supported_compression(accepted)
 }
 
-#[cfg(test)]
-mod compression_tests {
-  use super::*;
-
-  fn compression_for(accept_encoding: &str) -> Compression {
-    let accepted =
-      fly_accept_encoding::encodings_iter_str(std::iter::once(accept_encoding));
-    preferred_supported_compression(accepted)
-  }
-
-  #[test]
-  fn compression_prefers_brotli_over_gzip_when_equal() {
-    assert!(matches!(
-      compression_for("gzip, deflate, br, zstd"),
-      Compression::Brotli
-    ));
-    assert!(matches!(
-      compression_for("zstd, gzip, deflate, br"),
-      Compression::Brotli
-    ));
-    assert!(matches!(
-      compression_for("gzip;q=1.0, br;q=1.0"),
-      Compression::Brotli
-    ));
-  }
-
-  #[test]
-  fn compression_respects_higher_qval() {
-    assert!(matches!(
-      compression_for("gzip;q=1.0, br;q=0.9, zstd;q=1.0"),
-      Compression::GZip
-    ));
-    assert!(matches!(
-      compression_for("gzip;q=0.5, br;q=0.9"),
-      Compression::Brotli
-    ));
-    assert!(matches!(
-      compression_for("identity;q=1.0, gzip;q=0.9, br;q=0.9"),
-      Compression::None
-    ));
-  }
-
-  #[test]
-  fn compression_ignores_unsupported_or_invalid_tokens() {
-    assert!(matches!(
-      compression_for("br, compress"),
-      Compression::Brotli
-    ));
-    assert!(matches!(compression_for("gzip, br;q=2"), Compression::GZip));
-    assert!(matches!(
-      compression_for("compress, x-gzip"),
-      Compression::None
-    ));
-  }
-}
-
 fn raw_response_header<'a>(
   headers: &'a [RawHeader],
   name: &[u8],
@@ -5802,4 +5746,60 @@ pub fn op_http_copy_span_to_otel_info(
   };
 
   http.copy_span_to_otel_info(span);
+}
+
+#[cfg(test)]
+mod compression_tests {
+  use super::*;
+
+  fn compression_for(accept_encoding: &str) -> Compression {
+    let accepted =
+      fly_accept_encoding::encodings_iter_str(std::iter::once(accept_encoding));
+    preferred_supported_compression(accepted)
+  }
+
+  #[test]
+  fn compression_prefers_brotli_over_gzip_when_equal() {
+    assert!(matches!(
+      compression_for("gzip, deflate, br, zstd"),
+      Compression::Brotli
+    ));
+    assert!(matches!(
+      compression_for("zstd, gzip, deflate, br"),
+      Compression::Brotli
+    ));
+    assert!(matches!(
+      compression_for("gzip;q=1.0, br;q=1.0"),
+      Compression::Brotli
+    ));
+  }
+
+  #[test]
+  fn compression_respects_higher_qval() {
+    assert!(matches!(
+      compression_for("gzip;q=1.0, br;q=0.9, zstd;q=1.0"),
+      Compression::GZip
+    ));
+    assert!(matches!(
+      compression_for("gzip;q=0.5, br;q=0.9"),
+      Compression::Brotli
+    ));
+    assert!(matches!(
+      compression_for("identity;q=1.0, gzip;q=0.9, br;q=0.9"),
+      Compression::None
+    ));
+  }
+
+  #[test]
+  fn compression_ignores_unsupported_or_invalid_tokens() {
+    assert!(matches!(
+      compression_for("br, compress"),
+      Compression::Brotli
+    ));
+    assert!(matches!(compression_for("gzip, br;q=2"), Compression::GZip));
+    assert!(matches!(
+      compression_for("compress, x-gzip"),
+      Compression::None
+    ));
+  }
 }

@@ -526,46 +526,6 @@ impl Http2Stream {
   }
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn http2_header_parse_preserves_no_index_flag() {
-    let headers = Http2Headers::parse(b"name\0value\0\x01".to_vec(), 1);
-
-    assert_eq!(headers.nva.len(), 1);
-    assert_eq!(headers.nva[0].flags, ffi::NGHTTP2_NV_FLAG_NO_INDEX as u8);
-  }
-
-  #[test]
-  fn http2_header_parse_strips_no_copy_flags() {
-    let injected_flags = (ffi::NGHTTP2_NV_FLAG_NO_INDEX
-      | ffi::NGHTTP2_NV_FLAG_NO_COPY_NAME
-      | ffi::NGHTTP2_NV_FLAG_NO_COPY_VALUE) as u8;
-    let headers = Http2Headers::parse(
-      vec![
-        b'n',
-        b'a',
-        b'm',
-        b'e',
-        0,
-        b'v',
-        b'a',
-        b'l',
-        b'u',
-        b'e',
-        0,
-        injected_flags,
-      ],
-      1,
-    );
-
-    assert_eq!(headers.nva.len(), 1);
-    assert_eq!(headers.nva[0].flags, ffi::NGHTTP2_NV_FLAG_NO_INDEX as u8);
-  }
-}
-
 #[op2]
 impl Http2Stream {
   #[fast]
@@ -943,5 +903,45 @@ impl Http2Stream {
         ) as f64,
       }
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn http2_header_parse_preserves_no_index_flag() {
+    let headers = Http2Headers::parse(b"name\0value\0\x01".to_vec(), 1);
+
+    assert_eq!(headers.nva.len(), 1);
+    assert_eq!(headers.nva[0].flags, ffi::NGHTTP2_NV_FLAG_NO_INDEX as u8);
+  }
+
+  #[test]
+  fn http2_header_parse_strips_no_copy_flags() {
+    let injected_flags = (ffi::NGHTTP2_NV_FLAG_NO_INDEX
+      | ffi::NGHTTP2_NV_FLAG_NO_COPY_NAME
+      | ffi::NGHTTP2_NV_FLAG_NO_COPY_VALUE) as u8;
+    let headers = Http2Headers::parse(
+      vec![
+        b'n',
+        b'a',
+        b'm',
+        b'e',
+        0,
+        b'v',
+        b'a',
+        b'l',
+        b'u',
+        b'e',
+        0,
+        injected_flags,
+      ],
+      1,
+    );
+
+    assert_eq!(headers.nva.len(), 1);
+    assert_eq!(headers.nva[0].flags, ffi::NGHTTP2_NV_FLAG_NO_INDEX as u8);
   }
 }

@@ -136,49 +136,6 @@ impl From<i32> for OpenOptions {
   }
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn read_only_create_flags_require_read_and_write_access() {
-    let options = OpenOptions::from(libc::O_RDONLY | libc::O_CREAT);
-
-    assert!(options.read);
-    assert!(options.create);
-    assert_eq!(options.access_kind(), OpenAccessKind::ReadWrite);
-  }
-
-  #[test]
-  fn every_mutating_option_requires_write_access() {
-    for options in [
-      OpenOptions {
-        create: true,
-        ..Default::default()
-      },
-      OpenOptions {
-        create_new: true,
-        ..OpenOptions::read()
-      },
-      OpenOptions {
-        truncate: true,
-        ..OpenOptions::read()
-      },
-    ] {
-      assert_eq!(options.access_kind(), OpenAccessKind::ReadWrite);
-    }
-  }
-
-  #[test]
-  fn ordinary_read_and_write_access_are_unchanged() {
-    assert_eq!(OpenOptions::read().access_kind(), OpenAccessKind::Read);
-    assert_eq!(
-      OpenOptions::write(false, false, false, None).access_kind(),
-      OpenAccessKind::Write
-    );
-  }
-}
-
 #[derive(Deserialize)]
 pub enum FsFileType {
   #[serde(rename = "file")]
@@ -501,5 +458,48 @@ fn string_from_utf8_lossy(buf: Vec<u8>) -> String {
     // SAFETY: if Borrowed then the buf only contains utf8 chars,
     // we do this instead of .into_owned() to avoid copying the input buf
     Cow::Borrowed(_) => unsafe { String::from_utf8_unchecked(buf) },
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn read_only_create_flags_require_read_and_write_access() {
+    let options = OpenOptions::from(libc::O_RDONLY | libc::O_CREAT);
+
+    assert!(options.read);
+    assert!(options.create);
+    assert_eq!(options.access_kind(), OpenAccessKind::ReadWrite);
+  }
+
+  #[test]
+  fn every_mutating_option_requires_write_access() {
+    for options in [
+      OpenOptions {
+        create: true,
+        ..Default::default()
+      },
+      OpenOptions {
+        create_new: true,
+        ..OpenOptions::read()
+      },
+      OpenOptions {
+        truncate: true,
+        ..OpenOptions::read()
+      },
+    ] {
+      assert_eq!(options.access_kind(), OpenAccessKind::ReadWrite);
+    }
+  }
+
+  #[test]
+  fn ordinary_read_and_write_access_are_unchanged() {
+    assert_eq!(OpenOptions::read().access_kind(), OpenAccessKind::Read);
+    assert_eq!(
+      OpenOptions::write(false, false, false, None).access_kind(),
+      OpenAccessKind::Write
+    );
   }
 }

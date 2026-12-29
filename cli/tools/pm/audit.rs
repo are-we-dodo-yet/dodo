@@ -592,48 +592,6 @@ mod npm {
     );
   }
 
-  #[cfg(test)]
-  mod tests {
-    use super::*;
-
-    #[test]
-    fn print_report_escapes_advisory_controls() {
-      let vulns = AuditVulnerabilities {
-        low: 0,
-        moderate: 0,
-        high: 1,
-        critical: 0,
-      };
-      let advisories = [AuditAdvisory {
-        title: "title\x1b[2J".to_string(),
-        severity: "high".to_string(),
-        url: "https://example.com/\u{202e}info".to_string(),
-        module_name: "pkg\nname".to_string(),
-        vulnerable_versions: "<1\u{009b}31m".to_string(),
-        patched_versions: ">=2\x07".to_string(),
-        cves: vec![],
-      }];
-      let mut output = Vec::new();
-
-      print_report_to(
-        &mut output,
-        &vulns,
-        &advisories,
-        AdvisorySeverity::Low,
-        false,
-      );
-
-      let output = String::from_utf8(output).unwrap();
-      assert!(output.contains(r"title\u{1b}[2J"));
-      assert!(output.contains(r"pkg\nname"));
-      assert!(output.contains(r"<1\u{9b}31m"));
-      assert!(output.contains(r">=2\u{7}"));
-      assert!(output.contains(r"https://example.com/\u{202e}info"));
-      assert!(!output.contains("title\x1b[2J"));
-      assert!(!output.contains('\u{202e}'));
-    }
-  }
-
   /// Advisory item from the bulk API response.
   #[derive(Debug, Deserialize)]
   pub struct BulkAdvisoryItem {
@@ -683,6 +641,48 @@ mod npm {
         AdvisorySeverity::High => self.high + self.critical,
         AdvisorySeverity::Critical => self.critical,
       }
+    }
+  }
+
+  #[cfg(test)]
+  mod tests {
+    use super::*;
+
+    #[test]
+    fn print_report_escapes_advisory_controls() {
+      let vulns = AuditVulnerabilities {
+        low: 0,
+        moderate: 0,
+        high: 1,
+        critical: 0,
+      };
+      let advisories = [AuditAdvisory {
+        title: "title\x1b[2J".to_string(),
+        severity: "high".to_string(),
+        url: "https://example.com/\u{202e}info".to_string(),
+        module_name: "pkg\nname".to_string(),
+        vulnerable_versions: "<1\u{009b}31m".to_string(),
+        patched_versions: ">=2\x07".to_string(),
+        cves: vec![],
+      }];
+      let mut output = Vec::new();
+
+      print_report_to(
+        &mut output,
+        &vulns,
+        &advisories,
+        AdvisorySeverity::Low,
+        false,
+      );
+
+      let output = String::from_utf8(output).unwrap();
+      assert!(output.contains(r"title\u{1b}[2J"));
+      assert!(output.contains(r"pkg\nname"));
+      assert!(output.contains(r"<1\u{9b}31m"));
+      assert!(output.contains(r">=2\u{7}"));
+      assert!(output.contains(r"https://example.com/\u{202e}info"));
+      assert!(!output.contains("title\x1b[2J"));
+      assert!(!output.contains('\u{202e}'));
     }
   }
 }
