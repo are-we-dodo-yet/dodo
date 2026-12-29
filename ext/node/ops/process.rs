@@ -583,26 +583,6 @@ fn get_resource_usage() -> [f64; 16] {
   [0.0; 16]
 }
 
-#[cfg(all(test, unix, target_vendor = "apple"))]
-mod tests {
-  use super::max_rss_in_kb;
-
-  #[test]
-  fn max_rss_converts_apple_bytes_to_kilobytes() {
-    assert_eq!(max_rss_in_kb(1536), 1.0);
-  }
-}
-
-#[cfg(all(test, unix, not(target_vendor = "apple")))]
-mod tests {
-  use super::max_rss_in_kb;
-
-  #[test]
-  fn max_rss_preserves_non_apple_unix_kilobytes() {
-    assert_eq!(max_rss_in_kb(1536), 1536.0);
-  }
-}
-
 /// Returns the cgroup-constrained memory limit, or 0 if unconstrained.
 /// This matches Node.js `process.constrainedMemory()` semantics.
 #[op2(fast, stack_trace)]
@@ -751,5 +731,25 @@ pub mod cgroup {
         CgroupVersion::V1 { cgroup_relpath } if cgroup_relpath.is_empty()
       ));
     }
+  }
+}
+
+#[cfg(all(test, unix, target_vendor = "apple"))]
+mod tests {
+  use super::max_rss_in_kb;
+
+  #[test]
+  fn max_rss_converts_apple_bytes_to_kilobytes() {
+    assert_eq!(max_rss_in_kb(1536), 1.0);
+  }
+}
+
+#[cfg(all(test, unix, not(target_vendor = "apple")))]
+mod tests {
+  use super::max_rss_in_kb;
+
+  #[test]
+  fn max_rss_preserves_non_apple_unix_kilobytes() {
+    assert_eq!(max_rss_in_kb(1536), 1536.0);
   }
 }

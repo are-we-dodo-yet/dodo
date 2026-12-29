@@ -29,7 +29,6 @@ use notify::Watcher;
 use notify::event::Event as NotifyEvent;
 use notify::event::EventKind;
 use tokio::select;
-use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::error::SendError;
@@ -210,11 +209,10 @@ impl WatcherCommunicator {
     self.restart_tx.send(())
   }
 
-  pub async fn watch_for_changed_paths(
+  pub fn subscribe_changed_paths(
     &self,
-  ) -> Result<Option<Vec<PathBuf>>, RecvError> {
-    let mut rx = self.changed_paths_rx.resubscribe();
-    rx.recv().await
+  ) -> tokio::sync::broadcast::Receiver<Option<Vec<PathBuf>>> {
+    self.changed_paths_rx.resubscribe()
   }
 
   pub fn change_restart_mode(&self, restart_mode: WatcherRestartMode) {
@@ -531,7 +529,7 @@ impl WatchedPaths {
   }
 }
 
-fn canonicalize_entry_path(path: &Path) -> Option<PathBuf> {
+pub fn canonicalize_entry_path(path: &Path) -> Option<PathBuf> {
   let name = path.file_name()?;
   let parent = path.parent()?;
   let parent = if parent.as_os_str().is_empty() {
@@ -584,7 +582,7 @@ fn new_watcher(
 
       let canonicalized: Vec<PathBuf> = event_paths
         .into_iter()
-        .filter_map(|(_, canonicalized)| canonicalized)
+        .map(|(path, canonicalized)| canonicalized.unwrap_or(path.clone()))
         .collect();
       let paths: Vec<PathBuf> = canonicalized
         .iter()

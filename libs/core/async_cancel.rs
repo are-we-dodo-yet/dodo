@@ -868,7 +868,7 @@ mod tests {
   fn abort_poll_once() {
     let cancel_handle = Rc::new(CancelHandle::new());
     let f = pending::<u32>();
-    let mut f = Box::pin(f.or_abort(&cancel_handle));
+    let mut f = std::pin::pin!(f.or_abort(&cancel_handle));
     let res = f.as_mut().poll(&mut Context::from_waker(Waker::noop()));
     assert!(res.is_pending());
     cancel_handle.cancel();
@@ -903,7 +903,7 @@ mod tests {
 
     let cancel_handle = Rc::new(CancelHandle::new());
     let f = CountdownFuture(2, "hello world!".into());
-    let mut f = Box::pin(f.or_abort(cancel_handle.clone()));
+    let mut f = std::pin::pin!(f.or_abort(cancel_handle.clone()));
     let res = f.as_mut().poll(&mut Context::from_waker(Waker::noop()));
     assert!(res.is_pending());
     cancel_handle.clone().cancel();

@@ -434,34 +434,6 @@ fn console_size_from_fd(
   }
 }
 
-#[cfg(all(test, windows))]
-mod tests {
-  #[test]
-  fn test_winos_raw_mode_transitions() {
-    use crate::ops::tty::mode_raw_input_off;
-    use crate::ops::tty::mode_raw_input_on;
-
-    let known_off_modes =
-      [0xf7 /* Win10/CMD */, 0x1f7 /* Win10/WinTerm */];
-    let known_on_modes =
-      [0x2f0 /* Win10/CMD */, 0x3f0 /* Win10/WinTerm */];
-
-    // assert known transitions
-    assert_eq!(known_on_modes[0], mode_raw_input_on(known_off_modes[0]));
-    assert_eq!(known_on_modes[1], mode_raw_input_on(known_off_modes[1]));
-
-    // assert ON-OFF round-trip is neutral
-    assert_eq!(
-      known_off_modes[0],
-      mode_raw_input_off(mode_raw_input_on(known_off_modes[0]))
-    );
-    assert_eq!(
-      known_off_modes[1],
-      mode_raw_input_off(mode_raw_input_on(known_off_modes[1]))
-    );
-  }
-}
-
 deno_error::js_error_wrapper!(ReadlineError, JsReadlineError, |err| {
   match err {
     ReadlineError::Io(e) => e.get_class(),
@@ -528,5 +500,33 @@ pub fn op_read_line_prompt(
     }
     Err(ReadlineError::Eof) => Ok(None),
     Err(err) => Err(JsReadlineError(err)),
+  }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+  #[test]
+  fn test_winos_raw_mode_transitions() {
+    use crate::ops::tty::mode_raw_input_off;
+    use crate::ops::tty::mode_raw_input_on;
+
+    let known_off_modes =
+      [0xf7 /* Win10/CMD */, 0x1f7 /* Win10/WinTerm */];
+    let known_on_modes =
+      [0x2f0 /* Win10/CMD */, 0x3f0 /* Win10/WinTerm */];
+
+    // assert known transitions
+    assert_eq!(known_on_modes[0], mode_raw_input_on(known_off_modes[0]));
+    assert_eq!(known_on_modes[1], mode_raw_input_on(known_off_modes[1]));
+
+    // assert ON-OFF round-trip is neutral
+    assert_eq!(
+      known_off_modes[0],
+      mode_raw_input_off(mode_raw_input_on(known_off_modes[0]))
+    );
+    assert_eq!(
+      known_off_modes[1],
+      mode_raw_input_off(mode_raw_input_on(known_off_modes[1]))
+    );
   }
 }

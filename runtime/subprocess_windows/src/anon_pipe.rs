@@ -260,26 +260,6 @@ fn pipe_name(process_id: u32) -> String {
   )
 }
 
-#[cfg(test)]
-mod tests {
-  use super::pipe_name;
-
-  #[test]
-  fn pipe_name_uses_fresh_random_suffix() {
-    let first = pipe_name(1234);
-    let second = pipe_name(1234);
-
-    assert_ne!(first, second);
-
-    let prefix = r"\\.\pipe\__rust_anonymous_pipe1__.1234.";
-    let suffix = first
-      .strip_prefix(prefix)
-      .expect("pipe name should include the process id prefix");
-    assert_eq!(suffix.len(), 32);
-    assert!(suffix.chars().all(|c| c.is_ascii_hexdigit()));
-  }
-}
-
 impl AnonPipe {
   // pub fn handle(&self) -> &Handle {
   //     &self.inner
@@ -542,5 +522,25 @@ pub fn new_event(manual: bool, init: bool) -> io::Result<Handle> {
     } else {
       Ok(Handle::from_raw_handle(event))
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::pipe_name;
+
+  #[test]
+  fn pipe_name_uses_fresh_random_suffix() {
+    let first = pipe_name(1234);
+    let second = pipe_name(1234);
+
+    assert_ne!(first, second);
+
+    let prefix = r"\\.\pipe\__rust_anonymous_pipe1__.1234.";
+    let suffix = first
+      .strip_prefix(prefix)
+      .expect("pipe name should include the process id prefix");
+    assert_eq!(suffix.len(), 32);
+    assert!(suffix.chars().all(|c| c.is_ascii_hexdigit()));
   }
 }

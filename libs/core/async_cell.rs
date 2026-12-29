@@ -1104,7 +1104,7 @@ mod tests {
     let waker = std::task::Waker::from(probe.clone());
     let mut cx = std::task::Context::from_waker(&waker);
 
-    let mut fut = Box::pin(cell.borrow_mut());
+    let mut fut = std::pin::pin!(cell.borrow_mut());
     match fut.as_mut().poll(&mut cx) {
       std::task::Poll::Ready(mut b) => assert_eq!(b.touch(), 1),
       std::task::Poll::Pending => {
@@ -1154,7 +1154,7 @@ mod tests {
     let cell = AsyncRefCell::<Thing>::default_rc();
     let waker = std::task::Waker::noop();
     let mut cx = std::task::Context::from_waker(waker);
-    let mut fut = Box::pin(cell.borrow_mut());
+    let mut fut = std::pin::pin!(cell.borrow_mut());
     assert!(fut.as_mut().poll(&mut cx).is_ready());
     let _ = fut.as_mut().poll(&mut cx);
   }

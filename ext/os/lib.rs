@@ -511,47 +511,6 @@ fn op_exit(state: &mut OpState) {
   }
 }
 
-#[cfg(test)]
-mod tests {
-  use std::sync::mpsc;
-
-  use super::PROCESS_ENV_LOCK;
-  use super::ProcessEnvGuard;
-
-  #[test]
-  fn process_env_lock_is_held_through_timezone_notification() {
-    let original_tz = ProcessEnvGuard::lock().var_os("TZ");
-    let (callback_started_tx, callback_started_rx) = mpsc::channel();
-    let (finish_callback_tx, finish_callback_rx) = mpsc::channel();
-
-    let setter = std::thread::spawn(move || {
-      let process_env = ProcessEnvGuard::lock();
-      process_env.set_var_and_notify_timezone("TZ", "UTC", || {
-        callback_started_tx.send(()).unwrap();
-        finish_callback_rx.recv().unwrap();
-      });
-    });
-
-    callback_started_rx.recv().unwrap();
-    let (reader_started_tx, reader_started_rx) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-      reader_started_tx.send(()).unwrap();
-      ProcessEnvGuard::lock().var("TZ").unwrap()
-    });
-    reader_started_rx.recv().unwrap();
-    assert!(PROCESS_ENV_LOCK.try_lock().is_err());
-    finish_callback_tx.send(()).unwrap();
-    setter.join().unwrap();
-    assert_eq!(reader.join().unwrap(), "UTC");
-
-    let process_env = ProcessEnvGuard::lock();
-    match original_tz {
-      Some(value) => process_env.set_var("TZ", value),
-      None => process_env.remove_var("TZ"),
-    }
-  }
-}
-
 #[op2(stack_trace)]
 fn op_loadavg(
   state: &mut OpState,
@@ -987,6 +946,47 @@ fn os_uptime(state: &mut OpState) -> Result<u64, PermissionCheckError> {
 #[number]
 fn op_os_uptime(state: &mut OpState) -> Result<u64, PermissionCheckError> {
   os_uptime(state)
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::mpsc;
+
+  use super::PROCESS_ENV_LOCK;
+  use super::ProcessEnvGuard;
+
+  #[test]
+  fn process_env_lock_is_held_through_timezone_notification() {
+    let original_tz = ProcessEnvGuard::lock().var_os("TZ");
+    let (callback_started_tx, callback_started_rx) = mpsc::channel();
+    let (finish_callback_tx, finish_callback_rx) = mpsc::channel();
+
+    let setter = std::thread::spawn(move || {
+      let process_env = ProcessEnvGuard::lock();
+      process_env.set_var_and_notify_timezone("TZ", "UTC", || {
+        callback_started_tx.send(()).unwrap();
+        finish_callback_rx.recv().unwrap();
+      });
+    });
+
+    callback_started_rx.recv().unwrap();
+    let (reader_started_tx, reader_started_rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+      reader_started_tx.send(()).unwrap();
+      ProcessEnvGuard::lock().var("TZ").unwrap()
+    });
+    reader_started_rx.recv().unwrap();
+    assert!(PROCESS_ENV_LOCK.try_lock().is_err());
+    finish_callback_tx.send(()).unwrap();
+    setter.join().unwrap();
+    assert_eq!(reader.join().unwrap(), "UTC");
+
+    let process_env = ProcessEnvGuard::lock();
+    match original_tz {
+      Some(value) => process_env.set_var("TZ", value),
+      None => process_env.remove_var("TZ"),
+    }
+  }
 }
 
 #[cfg(test)]
