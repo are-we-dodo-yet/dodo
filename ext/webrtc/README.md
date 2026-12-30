@@ -11,9 +11,9 @@ program feeds.
 
 The protocol stack (ICE, DTLS, SCTP, the data channel protocol, SRTP, RTP / RTCP
 and its interceptors) is the sans-I/O `rtci` crates from crates.io
-([Brainwires/rtci](https://github.com/Brainwires/rtci), our fork of webrtc-rs's
+([rtci-dev/rtci](https://github.com/rtci-dev/rtci), our fork of webrtc-rs's
 `rtc`, synced with upstream). The host around it is the `rtci-host` crate
-([Brainwires/rtci-host](https://github.com/Brainwires/rtci-host)): the UDP
+([rtci-dev/rtci-host](https://github.com/rtci-dev/rtci-host)): the UDP
 sockets, the ICE-TCP connections (RFC 6544, on a
 `Deno.webrtc.createNetwork({ tcpPort })` network), the mDNS socket that resolves
 (and, with `mdns: true`, publishes) `.local` host candidates, the timers, the
