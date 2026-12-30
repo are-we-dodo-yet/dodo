@@ -147,6 +147,11 @@ fn compress_decls(out_dir: &Path) {
     let file = format!("./tsc/dts/{decl}");
     compress_source(out_dir, &file);
   }
+  compress_bytes(
+    out_dir,
+    "./tsc/dts/lib.deno_webrtc.d.ts",
+    rtci_webidl::WEBRTC_DTS.as_bytes(),
+  );
 }
 
 fn process_node_types(out_dir: &Path) {
@@ -224,8 +229,11 @@ fn compress_source(out_dir: &Path, file: &str) {
   let contents = std::fs::read(&path).unwrap();
 
   println!("cargo:rerun-if-changed={}", path.display());
+  compress_bytes(out_dir, file, &contents);
+}
 
-  let compressed = zstd::bulk::compress(&contents, 19).unwrap();
+fn compress_bytes(out_dir: &Path, file: &str, contents: &[u8]) {
+  let compressed = zstd::bulk::compress(contents, 19).unwrap();
   let mut out = out_dir.join(file.trim_start_matches("../"));
   let mut ext = out
     .extension()

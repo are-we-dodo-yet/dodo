@@ -610,9 +610,12 @@ pub fn op_net_listen_tls(
   let listener = match keys.take() {
     TlsKeys::Null => return Err(NetError::ListenTlsRequiresKey),
     TlsKeys::Static(TlsKey(cert, key)) => {
-      let mut tls_config = ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(cert, key)?;
+      let mut tls_config = ServerConfig::builder_with_provider(
+        deno_tls::default_crypto_provider(),
+      )
+      .with_safe_default_protocol_versions()?
+      .with_no_client_auth()
+      .with_single_cert(cert, key)?;
       tls_config.key_log = get_ssl_key_log();
       tls_config.alpn_protocols = alpn;
       TlsListener {

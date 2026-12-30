@@ -354,12 +354,12 @@ pub(crate) fn op_quic_endpoint_listen(
     return Err(QuicError::MissingTlsKey);
   };
 
-  let mut crypto =
-    quinn::rustls::ServerConfig::builder_with_protocol_versions(&[
-      &quinn::rustls::version::TLS13,
-    ])
-    .with_no_client_auth()
-    .with_single_cert(cert.clone(), key.clone_key())?;
+  let mut crypto = quinn::rustls::ServerConfig::builder_with_provider(
+    deno_tls::default_crypto_provider(),
+  )
+  .with_protocol_versions(&[&quinn::rustls::version::TLS13])?
+  .with_no_client_auth()
+  .with_single_cert(cert.clone(), key.clone_key())?;
 
   // required by QUIC spec.
   crypto.max_early_data_size = u32::MAX;
@@ -647,12 +647,15 @@ pub(crate) fn op_quic_endpoint_connect(
       _ => {
         let mut tls_config =
           if let Some(hashes) = server_certificate_hashes.clone() {
-            deno_tls::rustls::ClientConfig::builder()
-              .dangerous()
-              .with_custom_certificate_verifier(Arc::new(
-                webtransport::ServerFingerprints::new(hashes),
-              ))
-              .with_no_client_auth()
+            deno_tls::rustls::ClientConfig::builder_with_provider(
+              deno_tls::default_crypto_provider(),
+            )
+            .with_safe_default_protocol_versions()?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(
+              webtransport::ServerFingerprints::new(hashes),
+            ))
+            .with_no_client_auth()
           } else {
             create_client_config(TlsClientConfigOptions {
               root_cert_store,

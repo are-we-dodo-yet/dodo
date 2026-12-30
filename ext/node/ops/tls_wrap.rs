@@ -5036,9 +5036,12 @@ fn build_client_config(
   // NodeServerCertVerifier never aborts the handshake — it stores errors
   // for verifyError().  The JS layer decides whether to destroy the
   // connection based on rejectUnauthorized.
-  let config_builder =
-    rustls::ClientConfig::builder_with_protocol_versions(protocol_versions)
-      .with_root_certificates(root_cert_store.clone());
+  let config_builder = rustls::ClientConfig::builder_with_provider(
+    deno_tls::default_crypto_provider(),
+  )
+  .with_protocol_versions(protocol_versions)
+  .ok()?
+  .with_root_certificates(root_cert_store.clone());
 
   let mut config = match maybe_cert_chain_and_key {
     TlsKeys::Static(deno_tls::TlsKey(cert_chain, private_key)) => {
@@ -5121,10 +5124,12 @@ fn build_client_config(
     if let Some((v, e)) = cached_verifier.clone() {
       (e, Some(v))
     } else {
-      let verifier_result = rustls::client::WebPkiServerVerifier::builder(
-        Arc::new(root_cert_store),
-      )
-      .build();
+      let verifier_result =
+        rustls::client::WebPkiServerVerifier::builder_with_provider(
+          Arc::new(root_cert_store),
+          deno_tls::default_crypto_provider(),
+        )
+        .build();
       match verifier_result {
         Ok(inner) => {
           let store: VerifyErrorStore = Default::default();
@@ -5149,10 +5154,12 @@ fn build_client_config(
     } else {
       root_cert_store.clone()
     };
-    let verifier_result = rustls::client::WebPkiServerVerifier::builder(
-      Arc::new(verifier_root_store),
-    )
-    .build();
+    let verifier_result =
+      rustls::client::WebPkiServerVerifier::builder_with_provider(
+        Arc::new(verifier_root_store),
+        deno_tls::default_crypto_provider(),
+      )
+      .build();
     let v: Option<Arc<dyn rustls::client::danger::ServerCertVerifier>> =
       verifier_result.ok().map(|inner| {
         Arc::new(NodeServerCertVerifier {
@@ -5471,8 +5478,11 @@ fn build_server_config(
   let reject_unauthorized =
     get_js_bool(scope, context, "rejectUnauthorized", true);
 
-  let builder =
-    rustls::ServerConfig::builder_with_protocol_versions(protocol_versions);
+  let builder = rustls::ServerConfig::builder_with_provider(
+    deno_tls::default_crypto_provider(),
+  )
+  .with_protocol_versions(protocol_versions)
+  .ok()?;
 
   // When `requestCert` is true, the server sends a CertificateRequest during
   // the TLS handshake so the client presents its certificate. Without this
@@ -5540,9 +5550,11 @@ fn build_server_config(
         client_verify_error,
       )
     } else {
-      let mut verifier_builder = rustls::server::WebPkiClientVerifier::builder(
-        Arc::new(root_cert_store),
-      );
+      let mut verifier_builder =
+        rustls::server::WebPkiClientVerifier::builder_with_provider(
+          Arc::new(root_cert_store),
+          deno_tls::default_crypto_provider(),
+        );
       if !reject_unauthorized {
         verifier_builder = verifier_builder.allow_unauthenticated();
       }
@@ -5789,10 +5801,11 @@ mod tests {
     // In workspace-wide builds feature unification enables both of rustls'
     // crypto backends, so the process-level provider must be set explicitly.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let config = rustls::ClientConfig::builder_with_protocol_versions(&[
-      &rustls::version::TLS13,
-      &rustls::version::TLS12,
-    ])
+    let config = rustls::ClientConfig::builder_with_provider(
+      deno_tls::default_crypto_provider(),
+    )
+    .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+    .unwrap()
     .with_root_certificates(rustls::RootCertStore::empty())
     .with_no_client_auth();
     let conn = rustls::ClientConnection::new(
