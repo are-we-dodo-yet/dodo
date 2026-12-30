@@ -152,6 +152,8 @@
                 "sha256-8fLlMUzXXBEeE9eQl/6CyAHkzAFUivwtqDKvjelwRQk=";
               "git+https://github.com/are-we-dodo-yet/lax?branch=push-xyvrpnyxxwsn#a1753cafa02a34f679eebbd9b1e2b28f728a794d" =
                 "sha256-Ts3Wsl7gPSQebM9gKScU9gqrkntO1QThTLNiWAgCzT4=";
+              "git+https://github.com/are-we-dodo-yet/rustls-tokio-stream?rev=75f9108dcbda33f6ed2966607843fd34679c6115#75f9108dcbda33f6ed2966607843fd34679c6115" =
+                "sha256-vqHeXHBXsiIS4Q4jbGOBmshB+x7eHQN8LeMdeyEzjpw=";
             };
 
             preBuild = ''

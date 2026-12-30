@@ -2028,6 +2028,37 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name: "[node/fs] watch recursive through a symlink returns relative paths",
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const tmp = Deno.makeTempDirSync();
+    const target = join(tmp, "target");
+    const link = join(tmp, "link");
+    mkdirSync(join(target, "sub"), { recursive: true });
+    Deno.symlinkSync(target, link);
+
+    try {
+      const { promise, resolve } = Promise.withResolvers<string>();
+      const watcher = watch(
+        link,
+        { recursive: true },
+        (_event: string, filename: string | null) => {
+          if (filename) resolve(filename);
+        },
+      );
+      await new Promise((r) => setTimeout(r, 100));
+      writeFileSync(join(target, "sub", "test.txt"), "hello");
+
+      const filename = await promise;
+      watcher.close();
+      assert(filename.startsWith("sub"), `got: ${filename}`);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+});
+
 // Regression test for #34396: fs.watch on a non-existent path used to
 // throw a raw `Deno.errors.NotFound` synchronously, which left chokidar/
 // vite (and any other EventEmitter-style consumer) unable to recover from

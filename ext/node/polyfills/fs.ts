@@ -3544,11 +3544,8 @@ function watch(
     // that vanish between this check and the watch (or mid-watch), see
     // denoland/deno#35855.
     Deno.lstatSync(watchPath);
+    resolvedWatchPath = resolve(watchPath);
     iterator = Deno.watchFs(watchPath, { recursive });
-    // Resolve the watched path once so we can compute relative paths.
-    // Use realPathSync to resolve symlinks (e.g. macOS /var -> /private/var)
-    // since Deno.watchFs returns real (symlink-resolved) paths.
-    resolvedWatchPath = realpathSync(watchPath) as string;
   } catch (e) {
     if (iterator) {
       try {
@@ -3645,10 +3642,10 @@ function watchPromise(
   validateAbortSignal(signal, "options.signal");
   validateIgnoreOption(options?.ignore, "options.ignore");
   const ignoreMatcher = createIgnoreMatcher(options?.ignore);
+  const resolvedWatchPath = resolve(watchPath);
   const watcher = Deno.watchFs(watchPath, {
     recursive,
   });
-  const resolvedWatchPath = realpathSync(watchPath) as string;
 
   let onAbort: (() => void) | null = null;
   function cleanupAbort() {

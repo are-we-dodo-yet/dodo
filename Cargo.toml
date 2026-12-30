@@ -270,7 +270,7 @@ mime = "0.3.16"
 monch = "0.6.0"
 msi = "0.11.1"
 netif = "0.1.6"
-notify = "8.2.0"
+notify = "9.0.1"
 num-bigint = "0.5.1"
 num-integer = "0.1.45"
 num-traits = "0.2.19"
@@ -300,7 +300,7 @@ rusqlite = { version = "0.41.1", features = ["unlock_notify", "bundled", "sessio
 rustls = { version = "0.23.46", default-features = false, features = ["logging", "std", "tls12", "aws_lc_rs"] }
 rustls-native-certs = "0.8.5"
 rustls-pemfile = "2"
-rustls-tokio-stream = "0.8.1"
+rustls-tokio-stream = { git = "https://github.com/are-we-dodo-yet/rustls-tokio-stream", rev = "75f9108dcbda33f6ed2966607843fd34679c6115", version = "=0.8.1" }
 rustls-webpki = "0.103"
 rustyline = { version = "19.0.0", features = ["custom-bindings"] }
 rustyline-derive = "0.13.0"

@@ -330,8 +330,8 @@ impl DesktopHmrRunner {
   ) -> Result<Self, JsErrorBox> {
     let (changed_tx, changed_rx) = mpsc::unbounded_channel();
 
-    let mut watcher =
-      notify::recommended_watcher(move |res: Result<notify::Event, _>| {
+    let mut watcher = notify::RecommendedWatcher::new(
+      move |res: Result<notify::Event, _>| {
         let Ok(event) = res else {
           return;
         };
@@ -353,12 +353,10 @@ impl DesktopHmrRunner {
             let _ = changed_tx.send((path, change));
           }
         }
-      })
-      .map_err(|e| JsErrorBox::generic(e.to_string()))?;
-
-    watcher
-      .watch(&watch_dir, RecursiveMode::Recursive)
-      .map_err(|e| JsErrorBox::generic(e.to_string()))?;
+      },
+      notify::Config::default().with_follow_symlinks(false),
+    )
+    .map_err(|e| JsErrorBox::generic(e.to_string()))?;
 
     #[allow(
       clippy::disallowed_methods,
@@ -367,6 +365,10 @@ impl DesktopHmrRunner {
     let watch_dir_canonical = watch_dir
       .canonicalize()
       .unwrap_or_else(|_| watch_dir.clone());
+
+    watcher
+      .watch(&watch_dir_canonical, RecursiveMode::Recursive)
+      .map_err(|e| JsErrorBox::generic(e.to_string()))?;
 
     Ok(Self {
       session,
