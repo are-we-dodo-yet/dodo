@@ -563,6 +563,15 @@ pub trait DesktopApi: Send + Sync + 'static {
   fn unbind(&self, window_id: u32, name: &str);
 
   fn navigate(&self, window_id: u32, url: &str);
+  /// Only pages from `origins` may call the window's bindings. Fails, changing
+  /// nothing, on an entry with no origin (e.g. a `data:` URL).
+  fn set_trusted_origins(
+    &self,
+    window_id: u32,
+    origins: &[String],
+  ) -> Result<(), String>;
+  /// Any page with a non-opaque origin may call the window's bindings.
+  fn trust_any_origin(&self, window_id: u32);
   fn quit(&self);
   fn set_quit_on_last_window_closed(&self, quit: bool);
   fn set_application_menu(&self, window_id: u32, menu: Vec<MenuItem>);
@@ -971,6 +980,21 @@ impl BrowserWindow {
   #[fast]
   fn navigate(&self, #[string] url: &str) {
     self.api.navigate(self.window_id, url);
+  }
+
+  fn set_trusted_origins(
+    &self,
+    #[serde] origins: Vec<String>,
+  ) -> Result<(), deno_error::JsErrorBox> {
+    self
+      .api
+      .set_trusted_origins(self.window_id, &origins)
+      .map_err(deno_error::JsErrorBox::type_error)
+  }
+
+  #[fast]
+  fn trust_any_origin(&self) {
+    self.api.trust_any_origin(self.window_id);
   }
 
   fn open_devtools(
