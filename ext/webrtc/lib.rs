@@ -11,8 +11,9 @@
 //! `rtci-host` crate. This extension is `rtci-host`'s
 //! front end A: the ops, their resources, the certificate store, the
 //! permission gate (`gate.rs`) and the kernel sandbox's routed sockets
-//! (`io.rs`). The JavaScript side is `00_frontend.js` over `01_webrtc.js` to
-//! `06_identity.js`.
+//! (`io.rs`). `00_frontend.js` binds the W3C WebIDL JavaScript surface
+//! (`01_webrtc.js`–`06_identity.js`), provided by the `rtci-webidl` crate,
+//! over these built-in ops.
 //!
 //! Permissions (least-privilege guardrails, like every other net API): the
 //! constructor checks each ICE server's host and port (`--allow-net`, or
@@ -147,17 +148,18 @@ deno_core::extension!(
     op_webrtc_receiver_muted,
   ],
   lazy_loaded_js = [
-    // Front end A: builds the transport and env 01-06 are factories over.
+    // Front end A: binds the `rtci-webidl` W3C WebIDL factories over these ops.
     "00_frontend.js",
-    "01_webrtc.js",
-    "02_media_devices.js",
-    "03_encoded_transform.js",
-    "04_sframe.js",
-    // wpt100:S2 transferable RTCDataChannel
-    "05_transfer.js",
-    // wpt100:identity
-    "06_identity.js",
   ],
+  customizer = |ext: &mut deno_core::Extension| {
+    let files = ext.lazy_loaded_js_files.to_mut();
+    for &(specifier, source) in rtci_webidl::LAZY_JS_FILES {
+      files.push(deno_core::ExtensionFileSource::new_computed(
+        specifier,
+        Arc::from(source),
+      ));
+    }
+  },
 );
 
 /// The getter of a lazy data property (`op_webrtc_data_globals`): calls the
