@@ -250,18 +250,20 @@ Deno.test("webrtcEncodedMediaTrackAndFakeMediaDevices", async () => {
         // Peer closing.
       }
     }, 25);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const next = await Promise.race([
         reader.next(),
-        new Promise<never>((_, reject) =>
-          setTimeout(
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
             () => reject(new Error("timed out waiting for RTP")),
             15_000,
-          )
-        ),
+          );
+        }),
       ]);
       assert(!next.done && next.value.byteLength > 12);
     } finally {
+      clearTimeout(timer);
       clearInterval(sendLoop);
       await reader.return?.();
     }
