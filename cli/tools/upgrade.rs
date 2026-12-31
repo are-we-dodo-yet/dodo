@@ -1,6 +1,6 @@
 // Copyright 2018-2026 the Deno authors. MIT license.
 
-//! This module provides feature to upgrade deno executable
+//! This module provides feature to upgrade dodo executable
 
 use std::borrow::Cow;
 use std::env;
@@ -40,14 +40,19 @@ use crate::util::progress_bar::ProgressBar;
 use crate::util::progress_bar::ProgressBarStyle;
 
 static RELEASE_URL: &str = "https://github.com/denoland/deno/releases";
+// dl.deno.land is owned by Deno Land — we have no access to it.
+// Everything that fetches from there uses the original "dodo" binary name.
+// When we ship our own release infrastructure we will rename accordingly.
+
 static CANARY_URL: &str = "https://dl.deno.land/canary";
 static DL_RELEASE_URL: &str = "https://dl.deno.land/release";
 
+// Archive name uses the original "dodo" prefix — matches dl.deno.land releases.
 pub static ARCHIVE_NAME: Lazy<String> =
-  Lazy::new(|| format!("deno-{}.zip", env!("TARGET")));
+  Lazy::new(|| format!("dodo-{}.zip", env!("TARGET")));
 
 static DELTA_TARGET_NAME: Lazy<String> =
-  Lazy::new(|| format!("deno-{}", env!("TARGET")));
+  Lazy::new(|| format!("dodo-{}", env!("TARGET")));
 
 // How often query server for new version. In hours.
 const UPGRADE_CHECK_INTERVAL: i64 = 24;
@@ -371,21 +376,21 @@ pub fn check_for_upgrades(
           colors::green("A new release of Deno is available:"),
           colors::cyan(version::DENO_VERSION_INFO.deno),
           colors::cyan(&upgrade_version),
-          colors::italic_gray("Run `deno upgrade` to install it.")
+          colors::italic_gray("Run `dodo upgrade` to install it.")
         );
       }
       ReleaseChannel::Canary => {
         log::info!(
           "{} {}",
           colors::green("A new canary release of Deno is available."),
-          colors::italic_gray("Run `deno upgrade canary` to install it.")
+          colors::italic_gray("Run `dodo upgrade canary` to install it.")
         );
       }
       ReleaseChannel::Rc => {
         log::info!(
           "{} {}",
           colors::green("A new release candidate of Deno is available."),
-          colors::italic_gray("Run `deno upgrade rc` to install it.")
+          colors::italic_gray("Run `dodo upgrade rc` to install it.")
         );
       }
       ReleaseChannel::Lts => {
@@ -394,7 +399,7 @@ pub fn check_for_upgrades(
           colors::green("A new LTS release of Deno is available:"),
           colors::cyan(version::DENO_VERSION_INFO.deno),
           colors::cyan(&upgrade_version),
-          colors::italic_gray("Run `deno upgrade lts` to install it.")
+          colors::italic_gray("Run `dodo upgrade lts` to install it.")
         );
       }
       ReleaseChannel::Alpha => {
@@ -403,7 +408,7 @@ pub fn check_for_upgrades(
           colors::green("A new alpha release of Deno is available:"),
           colors::cyan(version::DENO_VERSION_INFO.deno),
           colors::cyan(&upgrade_version),
-          colors::italic_gray("Run `deno upgrade alpha` to install it.")
+          colors::italic_gray("Run `dodo upgrade alpha` to install it.")
         );
       }
       ReleaseChannel::Beta => {
@@ -412,7 +417,7 @@ pub fn check_for_upgrades(
           colors::green("A new beta release of Deno is available:"),
           colors::cyan(version::DENO_VERSION_INFO.deno),
           colors::cyan(&upgrade_version),
-          colors::italic_gray("Run `deno upgrade beta` to install it.")
+          colors::italic_gray("Run `dodo upgrade beta` to install it.")
         );
       }
     }
@@ -766,7 +771,7 @@ fn upgrade_from_pr(
   }
 
   // Find the downloaded binary
-  let exe_name = if cfg!(windows) { "deno.exe" } else { "deno" };
+  let exe_name = if cfg!(windows) { "dodo.exe" } else { "dodo" };
   let new_exe_path = download_dir.join(exe_name);
 
   if !new_exe_path.exists() {
@@ -933,7 +938,7 @@ fn upgrade_from_branch(
     );
   }
 
-  let exe_name = if cfg!(windows) { "deno.exe" } else { "deno" };
+  let exe_name = if cfg!(windows) { "dodo.exe" } else { "dodo" };
   let new_exe_path = download_dir.join(exe_name);
 
   if !new_exe_path.exists() {
@@ -1083,7 +1088,7 @@ pub async fn upgrade(
       ))
     );
 
-    let exe_name = if cfg!(windows) { "deno.exe" } else { "deno" };
+    let exe_name = if cfg!(windows) { "dodo.exe" } else { "dodo" };
     let new_exe_path = temp_dir.path().join(exe_name);
     std::fs::write(&new_exe_path, &delta_binary).with_context(|| {
       format!(
@@ -1137,7 +1142,7 @@ pub async fn upgrade(
     );
 
     archive::unpack_into_dir(archive::UnpackArgs {
-      exe_name: if cfg!(windows) { "deno.exe" } else { "deno" },
+      exe_name: if cfg!(windows) { "dodo.exe" } else { "dodo" }, // dl.deno.land releases contain the original binary name
       archive_name: &ARCHIVE_NAME,
       archive_data: &archive_data,
       dest_path: temp_dir.path(),
@@ -1971,7 +1976,7 @@ fn check_windows_access_denied_error(
 
 #[cfg(windows)]
 fn kill_running_deno_lsp_processes() {
-  // limit this to `deno lsp` invocations to avoid killing important programs someone might be running
+  // limit this to `dodo lsp` invocations to avoid killing important programs someone might be running
   let is_debug = log::log_enabled!(log::Level::Debug);
   let get_pipe = || {
     if is_debug {
@@ -1984,7 +1989,7 @@ fn kill_running_deno_lsp_processes() {
     .args([
       "-Command",
       r#"Get-WmiObject Win32_Process | Where-Object {
-    $_.Name -eq 'deno.exe' -and
+    $_.Name -eq 'dodo.exe' -and
     $_.CommandLine -match '^(?:\"[^\"]+\"|\S+)\s+lsp\b'
 } | ForEach-Object {
   if ($_.Terminate()) {
@@ -2026,7 +2031,7 @@ fn set_exe_permissions(
       concat!(
         "You don't have write permission to {} because it's owned by root.\n",
         "Consider updating deno through your package manager if its installed from it.\n",
-        "Otherwise run `deno upgrade` as root.",
+        "Otherwise run `dodo upgrade` as root.",
       ),
       output_exe_path.display()
     );

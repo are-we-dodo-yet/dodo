@@ -333,7 +333,7 @@ async fn compile_desktop(
             // (e.g. Vite's); type-checking it would demand the project ship
             // `@types/node` and checks nothing user-authored, so skip it.
             flags.type_check_mode = TypeCheckMode::None;
-            // The dev server used to run as an unsandboxed `deno task dev`
+            // The dev server used to run as an unsandboxed `dodo task dev`
             // subprocess; now that it runs inside the desktop runtime, keep
             // that behavior — a sandboxed Vite immediately dies on env reads
             // (e.g. NAPI_RS_WASI_FLAVOR from its napi loader).
@@ -347,10 +347,10 @@ async fn compile_desktop(
       };
       log::info!("Detected {} framework", detection.name);
       if !use_framework_hmr {
-        // Run the framework's build step (e.g. `deno task build`) before its
+        // Run the framework's build step (e.g. `dodo task build`) before its
         // build output (`dist`, `.next`, etc.) is added to the compile includes
         // below; otherwise the include points at a directory that doesn't exist
-        // yet and the compile fails (#35535). Mirrors `deno compile .`.
+        // yet and the compile fails (#35535). Mirrors `dodo compile .`.
         super::framework::run_build_command(detection, cwd)?;
       }
       // Enable CJS detection for Node-based frameworks.
@@ -381,7 +381,7 @@ async fn compile_desktop(
         }
       }
       // Write a temporary entrypoint file. tempfile gives us a unique
-      // name (no collision between concurrent `deno desktop` runs in
+      // name (no collision between concurrent `dodo desktop` runs in
       // the same project) and 0600 mode (no symlink-pre-creation
       // attack); cleanup-on-drop replaces the explicit guard.
       let entrypoint_temp = tempfile::Builder::new()
@@ -970,7 +970,7 @@ fn make_self_extracting_macos(
   let bundle_id =
     read_plist_string(&contents.join("Info.plist"), "CFBundleIdentifier")
       .unwrap_or_else(|| {
-        format!("com.deno.desktop.{}", app_name.to_lowercase())
+        format!("com.dodo.desktop.{}", app_name.to_lowercase())
       });
   validate_bundle_identifier(&bundle_id)?;
 
@@ -1069,7 +1069,7 @@ fn make_self_extracting_dir(
     .map(|s| s.to_string_lossy().into_owned())
     .unwrap_or_else(|| "App".to_string());
   validate_launcher_name(&app_name, "app name")?;
-  let id = format!("com.deno.desktop.{}", app_name.to_lowercase());
+  let id = format!("com.dodo.desktop.{}", app_name.to_lowercase());
 
   let parent = bundle_path.parent().unwrap_or_else(|| Path::new("."));
   let staging = tempfile::Builder::new()
@@ -1337,7 +1337,7 @@ async fn run_desktop_hmr(
     cmd.env("LAUFEY_APP_NAME", name);
   }
   // Only enable the file watcher + setScriptSource pipeline when the user
-  // actually asked for HMR. `deno desktop --inspect` alone used to spin up
+  // actually asked for HMR. `dodo desktop --inspect` alone used to spin up
   // both, surprising users (and burning the inspector channel on hot
   // reloads they didn't request).
   if desktop_flags.hmr {
@@ -1503,7 +1503,7 @@ async fn run_desktop_hmr(
 /// touching unrelated user data that happens to share the inferred app name.
 const APP_DIR_MARKER: &str = ".deno-desktop-app";
 
-/// Used for `deno desktop --hmr` when a framework runs its own HMR server.
+/// Used for `dodo desktop --hmr` when a framework runs its own HMR server.
 /// The compiled app has nothing to serve in this case.
 const NOOP_ENTRYPOINT: &str =
   "// @ts-nocheck\nawait new Promise<void>(() => {});\n";
@@ -1547,7 +1547,7 @@ fn reserve_app_dir(app_dir: &Path) -> Result<(), AnyError> {
   if !is_ours && !is_empty {
     bail!(
       "Refusing to delete existing directory '{}': it was not created by \
-       `deno desktop`. The app name was inferred from the entrypoint or the \
+       `dodo desktop`. The app name was inferred from the entrypoint or the \
        project directory and collided with this directory. Pass --output to \
        choose a different name, or remove the directory yourself if it is a \
        leftover from an older build.",
@@ -1864,7 +1864,7 @@ async fn package_linux_app_dir(
   let desktop_id = desktop_flags
     .identifier
     .clone()
-    .unwrap_or_else(|| format!("com.deno.desktop.{}", app_name.to_lowercase()));
+    .unwrap_or_else(|| format!("com.dodo.desktop.{}", app_name.to_lowercase()));
   if let Err(e) = validate_bundle_identifier(&desktop_id) {
     log::warn!(
       "skipping .desktop file: {e} (desktop file IDs follow the same reverse-DNS rules as macOS bundle IDs)"
@@ -2019,7 +2019,7 @@ impl LaufeyBackendResolver {
     })?;
     std::fs::create_dir_all(parent)?;
 
-    // Stage extraction in a sibling tempdir so concurrent `deno desktop`
+    // Stage extraction in a sibling tempdir so concurrent `dodo desktop`
     // builds don't see (or stomp on) a half-populated `dir` while one
     // is mid-extract. tempfile's cleanup-on-drop covers panic /
     // early-return paths; on the happy path we consume the TempDir via
@@ -2458,7 +2458,7 @@ pub(crate) fn windows_app_id(
   let app_id = match identifier {
     Some(identifier) => identifier.to_string(),
     None => format!(
-      "com.deno.desktop.{}",
+      "com.dodo.desktop.{}",
       app_name.to_lowercase().replace(' ', "-")
     ),
   };
@@ -2600,7 +2600,7 @@ fn codesign_macos_bundle(
   if !cfg!(target_os = "macos") {
     bail!(
       "codesigning requires a macOS build host (uses `codesign(1)`). \
-       Run `deno desktop` on macOS, or drop `macos.codesignIdentity` \
+       Run `dodo desktop` on macOS, or drop `macos.codesignIdentity` \
        from your deno.json when cross-building."
     );
   }
@@ -3059,7 +3059,7 @@ async fn package_macos_app_bundle(
 
   // Resolve the bundle identifier. The user-configured `identifier` is
   // preferred; otherwise we synthesize one from the app name. The
-  // synthetic form is fine for `deno run`-like local use, but real
+  // synthetic form is fine for `dodo run`-like local use, but real
   // distribution wants a stable reverse-DNS identifier — notification
   // permission (and other tcc-keyed permissions) are decided per
   // (bundle id, code signature), so a synthetic id changes the user's
@@ -3071,7 +3071,7 @@ async fn package_macos_app_bundle(
     }
     None => {
       let slug = app_name.to_lowercase().replace(' ', "-");
-      format!("com.deno.desktop.{slug}")
+      format!("com.dodo.desktop.{slug}")
     }
   };
 
@@ -3586,7 +3586,7 @@ const LINUX_PACKAGE_VERSION: &str = "1.0.0";
 /// Metadata shared by the `.deb` and `.rpm` builders, derived from the staged
 /// app dir name and the desktop flags. Avoids new config fields — the package
 /// name comes from the app dir, the identifier from `--identifier` (or the same
-/// synthetic `com.deno.desktop.<slug>` default the `.desktop` writer uses).
+/// synthetic `com.dodo.desktop.<slug>` default the `.desktop` writer uses).
 struct LinuxPackageMeta {
   /// Sanitized lowercase package name (Debian rules: `[a-z0-9][a-z0-9+.-]+`).
   /// Used as the package name, the `/usr/bin` symlink, and the icon/`.desktop`
@@ -3661,7 +3661,7 @@ fn linux_package_meta(
   let identifier = desktop_flags
     .identifier
     .clone()
-    .unwrap_or_else(|| format!("com.deno.desktop.{package}"));
+    .unwrap_or_else(|| format!("com.dodo.desktop.{package}"));
   Ok(LinuxPackageMeta {
     summary: format!("{app_name} desktop application"),
     maintainer: format!("{app_name} <noreply@deno.com>"),
@@ -4425,7 +4425,7 @@ fn create_windows_msi(
   let identifier = desktop_flags
     .identifier
     .clone()
-    .unwrap_or_else(|| format!("com.deno.desktop.{}", app_name.to_lowercase()));
+    .unwrap_or_else(|| format!("com.dodo.desktop.{}", app_name.to_lowercase()));
   let manufacturer = "Deno";
   let arch = msi_arch_for_target(target)?;
 
@@ -4659,8 +4659,8 @@ fn create_windows_msi(
     summary.set_author(manufacturer.to_string());
     summary.set_comments(format!("{app_name} desktop application"));
     summary.set_arch(arch);
-    summary.set_languages(&[msi::LanguageId::from(1033)]);
-    summary.set_creating_application("deno desktop");
+    summary.set_languages(&[msi::LanguageId::from_id(1033)]);
+    summary.set_creating_application("dodo desktop");
     // Package code: a fresh GUID identifying this exact package build.
     summary.set_uuid(uuid::Uuid::new_v5(
       &MSI_GUID_NAMESPACE,
@@ -5690,7 +5690,7 @@ mod tests {
   fn macos_info_plist_includes_principal_class_and_tcc_usage_strings() {
     let plist = render_macos_info_plist(
       "Deno Demo",
-      "com.deno.demo",
+      "com.dodo.demo",
       "laufey_webview",
       true,
       None,
@@ -5877,11 +5877,11 @@ def456  other.zip
   #[test]
   fn bundle_id_accepts_canonical() {
     for ok in &[
-      "com.deno.app",
-      "com.deno.my-app",
-      "com.deno.app.v2",
+      "com.dodo.app",
+      "com.dodo.my-app",
+      "com.dodo.app.v2",
       "A.B",
-      "com.deno.app.helper",
+      "com.dodo.app.helper",
     ] {
       assert!(
         validate_bundle_identifier(ok).is_ok(),
@@ -5895,14 +5895,14 @@ def456  other.zip
     let cases = &[
       ("", "empty"),
       ("noseparator", "no dot"),
-      ("com.deno.", "trailing empty segment"),
-      (".com.deno", "leading empty segment"),
+      ("com.dodo.", "trailing empty segment"),
+      (".com.dodo", "leading empty segment"),
       ("com..deno", "doubled dot"),
-      ("com.deno.app/foo", "slash"),
-      ("com.deno.app foo", "space"),
-      ("com.deno.app$bar", "shell metachar"),
-      ("com.deno.app;rm", "semicolon"),
-      ("com.deno.app\nx", "newline"),
+      ("com.dodo.app/foo", "slash"),
+      ("com.dodo.app foo", "space"),
+      ("com.dodo.app$bar", "shell metachar"),
+      ("com.dodo.app;rm", "semicolon"),
+      ("com.dodo.app\nx", "newline"),
     ];
     for (bad, why) in cases {
       assert!(
@@ -5914,10 +5914,10 @@ def456  other.zip
 
   #[test]
   fn bundle_id_rejects_too_long() {
-    let long = format!("com.deno.{}", "x".repeat(200));
+    let long = format!("com.dodo.{}", "x".repeat(200));
     assert!(validate_bundle_identifier(&long).is_err());
     // Right at the boundary.
-    let just_too_long = format!("com.deno.{}", "x".repeat(155));
+    let just_too_long = format!("com.dodo.{}", "x".repeat(155));
     assert!(
       validate_bundle_identifier(&just_too_long).is_err(),
       "ids longer than 155 chars must be rejected (Apple receipt limit)"
@@ -6067,7 +6067,7 @@ def456  other.zip
 
   #[test]
   fn resolve_app_dir_targets_rejects_clobbering_a_backend_library() {
-    // `deno desktop --output libcef` on Linux, `--output libcef` on Windows:
+    // `dodo desktop --output libcef` on Linux, `--output libcef` on Windows:
     // the runtime library copy would replace a file CEF ships.
     let tmp = tempfile::tempdir().unwrap();
 
@@ -6206,7 +6206,7 @@ def456  other.zip
 
   #[test]
   fn reject_backend_file_collision_rejects_a_backend_file() {
-    // `deno desktop --output libcef` on Linux, or `--output d3dcompiler_47` on
+    // `dodo desktop --output libcef` on Linux, or `--output d3dcompiler_47` on
     // Windows: the copy would replace a file CEF ships and the app would no
     // longer start, with nothing in the build output to say why.
     let tmp = tempfile::tempdir().unwrap();
@@ -7855,7 +7855,7 @@ def456  other.zip
     );
     assert_eq!(
       rows[0]["PropVariantValue"].as_str(),
-      Some("com.deno.desktop.myapp")
+      Some("com.dodo.desktop.myapp")
     );
 
     let mut flags = empty_desktop_flags();
@@ -7878,7 +7878,7 @@ def456  other.zip
   fn windows_app_ids_follow_the_bundle_identifier() {
     assert_eq!(
       windows_app_id(None, "My App").as_deref(),
-      Some("com.deno.desktop.my-app")
+      Some("com.dodo.desktop.my-app")
     );
     assert_eq!(
       windows_app_id(Some("com.acme.notes"), "My App").as_deref(),
@@ -8138,7 +8138,7 @@ def456  other.zip
 
   #[test]
   fn reserve_app_dir_clears_previous_build() {
-    // A directory carrying our marker is a prior `deno desktop` output and
+    // A directory carrying our marker is a prior `dodo desktop` output and
     // may be replaced.
     let tmp = tempfile::tempdir().unwrap();
     let app_dir = tmp.path().join("app");
