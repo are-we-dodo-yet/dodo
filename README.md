@@ -1,6 +1,7 @@
 # Dodo
 
-**[Project Board + Roadmap](https://github.com/orgs/are-we-dodo-yet/projects/2?pane=info)** | [![Discord badge][]][Discord link]
+**[Project Board + Roadmap](https://github.com/orgs/are-we-dodo-yet/projects/2?pane=info)**
+| [![Discord badge][]][Discord link]
 
 A community fork of [Deno](https://github.com/denoland/deno):
 
