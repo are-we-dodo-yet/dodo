@@ -970,7 +970,7 @@ fn make_self_extracting_macos(
   let bundle_id =
     read_plist_string(&contents.join("Info.plist"), "CFBundleIdentifier")
       .unwrap_or_else(|| {
-        format!("com.deno.desktop.{}", app_name.to_lowercase())
+        format!("com.dodo.desktop.{}", app_name.to_lowercase())
       });
   validate_bundle_identifier(&bundle_id)?;
 
@@ -1069,7 +1069,7 @@ fn make_self_extracting_dir(
     .map(|s| s.to_string_lossy().into_owned())
     .unwrap_or_else(|| "App".to_string());
   validate_launcher_name(&app_name, "app name")?;
-  let id = format!("com.deno.desktop.{}", app_name.to_lowercase());
+  let id = format!("com.dodo.desktop.{}", app_name.to_lowercase());
 
   let parent = bundle_path.parent().unwrap_or_else(|| Path::new("."));
   let staging = tempfile::Builder::new()
@@ -1864,7 +1864,7 @@ async fn package_linux_app_dir(
   let desktop_id = desktop_flags
     .identifier
     .clone()
-    .unwrap_or_else(|| format!("com.deno.desktop.{}", app_name.to_lowercase()));
+    .unwrap_or_else(|| format!("com.dodo.desktop.{}", app_name.to_lowercase()));
   if let Err(e) = validate_bundle_identifier(&desktop_id) {
     log::warn!(
       "skipping .desktop file: {e} (desktop file IDs follow the same reverse-DNS rules as macOS bundle IDs)"
@@ -2458,7 +2458,7 @@ pub(crate) fn windows_app_id(
   let app_id = match identifier {
     Some(identifier) => identifier.to_string(),
     None => format!(
-      "com.deno.desktop.{}",
+      "com.dodo.desktop.{}",
       app_name.to_lowercase().replace(' ', "-")
     ),
   };
@@ -3071,7 +3071,7 @@ async fn package_macos_app_bundle(
     }
     None => {
       let slug = app_name.to_lowercase().replace(' ', "-");
-      format!("com.deno.desktop.{slug}")
+      format!("com.dodo.desktop.{slug}")
     }
   };
 
@@ -3586,7 +3586,7 @@ const LINUX_PACKAGE_VERSION: &str = "1.0.0";
 /// Metadata shared by the `.deb` and `.rpm` builders, derived from the staged
 /// app dir name and the desktop flags. Avoids new config fields — the package
 /// name comes from the app dir, the identifier from `--identifier` (or the same
-/// synthetic `com.deno.desktop.<slug>` default the `.desktop` writer uses).
+/// synthetic `com.dodo.desktop.<slug>` default the `.desktop` writer uses).
 struct LinuxPackageMeta {
   /// Sanitized lowercase package name (Debian rules: `[a-z0-9][a-z0-9+.-]+`).
   /// Used as the package name, the `/usr/bin` symlink, and the icon/`.desktop`
@@ -3661,7 +3661,7 @@ fn linux_package_meta(
   let identifier = desktop_flags
     .identifier
     .clone()
-    .unwrap_or_else(|| format!("com.deno.desktop.{package}"));
+    .unwrap_or_else(|| format!("com.dodo.desktop.{package}"));
   Ok(LinuxPackageMeta {
     summary: format!("{app_name} desktop application"),
     maintainer: format!("{app_name} <noreply@deno.com>"),
@@ -4425,7 +4425,7 @@ fn create_windows_msi(
   let identifier = desktop_flags
     .identifier
     .clone()
-    .unwrap_or_else(|| format!("com.deno.desktop.{}", app_name.to_lowercase()));
+    .unwrap_or_else(|| format!("com.dodo.desktop.{}", app_name.to_lowercase()));
   let manufacturer = "Deno";
   let arch = msi_arch_for_target(target)?;
 
@@ -5690,7 +5690,7 @@ mod tests {
   fn macos_info_plist_includes_principal_class_and_tcc_usage_strings() {
     let plist = render_macos_info_plist(
       "Deno Demo",
-      "com.deno.demo",
+      "com.dodo.demo",
       "laufey_webview",
       true,
       None,
@@ -5877,11 +5877,11 @@ def456  other.zip
   #[test]
   fn bundle_id_accepts_canonical() {
     for ok in &[
-      "com.deno.app",
-      "com.deno.my-app",
-      "com.deno.app.v2",
+      "com.dodo.app",
+      "com.dodo.my-app",
+      "com.dodo.app.v2",
       "A.B",
-      "com.deno.app.helper",
+      "com.dodo.app.helper",
     ] {
       assert!(
         validate_bundle_identifier(ok).is_ok(),
@@ -5895,14 +5895,14 @@ def456  other.zip
     let cases = &[
       ("", "empty"),
       ("noseparator", "no dot"),
-      ("com.deno.", "trailing empty segment"),
-      (".com.deno", "leading empty segment"),
+      ("com.dodo.", "trailing empty segment"),
+      (".com.dodo", "leading empty segment"),
       ("com..deno", "doubled dot"),
-      ("com.deno.app/foo", "slash"),
-      ("com.deno.app foo", "space"),
-      ("com.deno.app$bar", "shell metachar"),
-      ("com.deno.app;rm", "semicolon"),
-      ("com.deno.app\nx", "newline"),
+      ("com.dodo.app/foo", "slash"),
+      ("com.dodo.app foo", "space"),
+      ("com.dodo.app$bar", "shell metachar"),
+      ("com.dodo.app;rm", "semicolon"),
+      ("com.dodo.app\nx", "newline"),
     ];
     for (bad, why) in cases {
       assert!(
@@ -5914,10 +5914,10 @@ def456  other.zip
 
   #[test]
   fn bundle_id_rejects_too_long() {
-    let long = format!("com.deno.{}", "x".repeat(200));
+    let long = format!("com.dodo.{}", "x".repeat(200));
     assert!(validate_bundle_identifier(&long).is_err());
     // Right at the boundary.
-    let just_too_long = format!("com.deno.{}", "x".repeat(155));
+    let just_too_long = format!("com.dodo.{}", "x".repeat(155));
     assert!(
       validate_bundle_identifier(&just_too_long).is_err(),
       "ids longer than 155 chars must be rejected (Apple receipt limit)"
@@ -7855,7 +7855,7 @@ def456  other.zip
     );
     assert_eq!(
       rows[0]["PropVariantValue"].as_str(),
-      Some("com.deno.desktop.myapp")
+      Some("com.dodo.desktop.myapp")
     );
 
     let mut flags = empty_desktop_flags();
@@ -7878,7 +7878,7 @@ def456  other.zip
   fn windows_app_ids_follow_the_bundle_identifier() {
     assert_eq!(
       windows_app_id(None, "My App").as_deref(),
-      Some("com.deno.desktop.my-app")
+      Some("com.dodo.desktop.my-app")
     );
     assert_eq!(
       windows_app_id(Some("com.acme.notes"), "My App").as_deref(),

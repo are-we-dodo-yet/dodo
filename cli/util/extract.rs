@@ -569,7 +569,7 @@ fn parse_shebang(shebang: &str) -> Shebang {
   }) else {
     return invalid("binary basename needs to be 'dodo'");
   };
-  let mut args = vec![OsString::from("deno")];
+  let mut args = vec![OsString::from("dodo")];
   args.extend(tokens[deno_index + 1..].iter().cloned().map(OsString::from));
   args.push(OsString::from("./__doctest_shebang__.ts"));
   match flags_from_vec(args) {

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S dodo run --check --allow-write=. --allow-read=. --lock=./tools/deno.lock.json
+#!/usr/bin/env -S deno run --check --allow-write=. --allow-read=. --lock=./tools/deno.lock.json
 // Copyright 2018-2026 the Deno authors. MIT license.
 import { parse as parseToml } from "jsr:@std/toml@1";
 import {
@@ -1003,12 +1003,13 @@ const buildJobs = buildItems.map((rawBuildItem) => {
             ],
           }),
         );
-        const buildTargets: Array<{ name: string; releaseFeatures?: string, bin: string }> =
-          [
-            { name: "deno", releaseFeatures: panicTraceFeatures, bin: "dodo" },
-            { name: "denort", bin: "denort" },
-            { name: "test_server", bin: "test_server" },
-          ];
+        const buildTargets: Array<
+          { name: string; releaseFeatures?: string; bin: string }
+        > = [
+          { name: "deno", releaseFeatures: panicTraceFeatures, bin: "dodo" },
+          { name: "denort", bin: "denort" },
+          { name: "test_server", bin: "test_server" },
+        ];
         const packagesToBuild = buildTargets
           .map(({ name }) => `-p ${name}`).join(" ");
         const binsToBuild = buildTargets
