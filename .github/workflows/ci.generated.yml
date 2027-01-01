@@ -63,7 +63,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 240
     defaults:
       run:
@@ -285,7 +285,7 @@ jobs:
     needs:
       - bench
     if: github.repository == 'are-we-dodo-yet/dodo' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     concurrency:
       group: '${{ github.workflow }}-bench-publish'
       cancel-in-progress: false
@@ -797,7 +797,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''macos-15-intel'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''macos-15-intel'' }}'
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -1112,7 +1112,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}release macos-x86_64'
     needs:
       - build-release-macos-x86_64
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''macos-15-intel'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''macos-15-intel'' }}'
     timeout-minutes: 30
     defaults:
       run:
@@ -1327,7 +1327,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -1491,7 +1491,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}debug macos-aarch64'
     needs:
       - build-debug-macos-aarch64
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 30
     defaults:
       run:
@@ -1743,7 +1743,7 @@ jobs:
     name: test libs debug macos-aarch64
     needs:
       - build-debug-macos-aarch64
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 30
     steps:
       - name: Configure git
@@ -1886,7 +1886,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''macos-15'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''blacksmith-6vcpu-macos-15'' }}'
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -2245,7 +2245,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}release macos-aarch64'
     needs:
       - build-release-macos-aarch64
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''macos-15'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''blacksmith-6vcpu-macos-15'' }}'
     timeout-minutes: 30
     defaults:
       run:
@@ -2474,7 +2474,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: windows-2022
+    runs-on: blacksmith-4vcpu-windows-2025
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -2617,7 +2617,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}debug windows-x86_64'
     needs:
       - build-debug-windows-x86_64
-    runs-on: windows-2022
+    runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 30
     defaults:
       run:
@@ -2846,7 +2846,7 @@ jobs:
     name: test libs debug windows-x86_64
     needs:
       - build-debug-windows-x86_64
-    runs-on: windows-2022
+    runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 30
     steps:
       - name: Configure git
@@ -2966,7 +2966,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || github.repository == ''denoland/deno'' && ''windows-2022-xl'' || ''windows-2022'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || github.repository == ''denoland/deno'' && ''blacksmith-16vcpu-windows-2025'' || ''blacksmith-4vcpu-windows-2025'' }}'
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -3290,7 +3290,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}release windows-x86_64'
     needs:
       - build-release-windows-x86_64
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''windows-2022'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''blacksmith-4vcpu-windows-2025'' }}'
     timeout-minutes: 30
     defaults:
       run:
@@ -3869,7 +3869,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''windows-11-arm'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''windows-11-arm'' }}'
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -4193,7 +4193,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}release windows-aarch64'
     needs:
       - build-release-windows-aarch64
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''windows-11-arm'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''windows-11-arm'' }}'
     timeout-minutes: 30
     defaults:
       run:
@@ -4399,7 +4399,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -4877,7 +4877,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}release linux-x86_64'
     needs:
       - build-release-linux-x86_64
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     defaults:
       run:
@@ -5217,7 +5217,7 @@ jobs:
     name: wpt release linux-x86_64
     needs:
       - build-release-linux-x86_64
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     defaults:
       run:
@@ -5325,7 +5325,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -5576,7 +5576,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}debug linux-x86_64'
     needs:
       - build-debug-linux-x86_64
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     defaults:
       run:
@@ -5918,7 +5918,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
       - name: Configure git
@@ -6034,7 +6034,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: ubuntu-24.04-arm
+    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -6177,7 +6177,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}debug linux-aarch64'
     needs:
       - build-debug-linux-aarch64
-    runs-on: ubuntu-24.04-arm
+    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
     timeout-minutes: 30
     defaults:
       run:
@@ -6418,7 +6418,7 @@ jobs:
     name: test libs debug linux-aarch64
     needs:
       - build-debug-linux-aarch64
-    runs-on: ubuntu-24.04-arm
+    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
     timeout-minutes: 30
     steps:
       - name: Configure git
@@ -6544,7 +6544,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || github.repository == ''denoland/deno'' && (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'') || contains(github.event.pull_request.labels.*.name, ''ci-full'')) && ''ubuntu-24.04-arm64-xl'' || ''ubuntu-24.04-arm'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || github.repository == ''denoland/deno'' && (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'') || contains(github.event.pull_request.labels.*.name, ''ci-full'')) && ''blacksmith-16vcpu-ubuntu-2404-arm'' || ''blacksmith-4vcpu-ubuntu-2404-arm'' }}'
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -7012,7 +7012,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}release linux-aarch64'
     needs:
       - build-release-linux-aarch64
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''ubuntu-24.04'' || ''ubuntu-24.04-arm'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''blacksmith-4vcpu-ubuntu-2404-arm'' }}'
     timeout-minutes: 30
     defaults:
       run:
@@ -7343,17 +7343,17 @@ jobs:
         include:
           - os: linux
             arch: x86_64
-            runner: ubuntu-24.04
+            runner: blacksmith-4vcpu-ubuntu-2404
             profile: debug
             job: lint
           - os: macos
             arch: aarch64
-            runner: macos-15
+            runner: blacksmith-6vcpu-macos-15
             profile: debug
             job: lint
           - os: windows
             arch: x86_64
-            runner: windows-2022
+            runner: blacksmith-4vcpu-windows-2025
             profile: debug
             job: lint
     steps:
@@ -7472,7 +7472,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.skip_deno_core_test != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     defaults:
       run:
@@ -7712,7 +7712,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     defaults:
       run:
@@ -7807,7 +7807,7 @@ jobs:
       - build-debug-linux-aarch64
       - build-release-linux-aarch64
     if: github.repository == 'denoland/deno' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - name: Upload canary version file to dl.deno.land
         env:
