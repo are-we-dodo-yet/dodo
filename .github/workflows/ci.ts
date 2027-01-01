@@ -31,7 +31,7 @@ const windowsX86Runner = "windows-2022";
 const windowsX86XlRunner = "windows-2022-xl";
 const windowsArmRunner = "windows-11-arm";
 const macosX86Runner = "macos-15-intel";
-const macosArmRunner = "macos-15";
+const macosArmRunner = "macos-26";
 
 // shared conditions
 const isDenoland = conditions.isRepository("denoland/deno");
@@ -261,15 +261,12 @@ function handleBuildItems(items: {
         save_cache: true,
       };
     } else {
-      // on PRs without the ci-full label, use a free runner and skip the job
+      // on PRs without the ci-full label, skip the job at job-level `if:` so
+      // GitHub Actions never provisions a VM for skipped targets
       const shouldSkip = hasCiFullLabel.not().and(isPr).and(skip_pr);
       return {
         ...defaultValues,
         ...rest,
-        testRunner: shouldSkip.then(ubuntuX86Runner).else(
-          rest.testRunner ?? rest.runner,
-        ),
-        runner: shouldSkip.then(ubuntuX86Runner).else(rest.runner),
         skip: shouldSkip,
         // do not save the cache on main if it won't be used by prs most of the time
         save_cache: skip_pr !== true,
@@ -569,6 +566,9 @@ const notDocsOnly = preBuildJob.outputs.docs_only.notEquals("true");
 const buildItems = handleBuildItems([{
   ...Runners.macosX86,
   profile: "debug",
+  // GitHub's hosted macos-15-intel pool is heavily contested; gate PRs on
+  // Apple Silicon (macos-26) and run Intel macOS on main, tags, and ci-full PRs.
+  skip_pr: true,
 }, {
   ...Runners.macosX86,
   profile: "release",
@@ -715,12 +715,130 @@ const buildJobs = buildItems.map((rawBuildItem) => {
     if: buildItem.use_sysroot,
     ...sysRootConfig,
   });
+  const libsCondition = isDebug.and(
+    // aarc64 runner seems faster than x86
+    isLinux.and(buildItem.arch.equals("aarch64"))
+      .or(isMacos.and(buildItem.arch.equals("aarch64")))
+      .or(isWindows.and(buildItem.arch.equals("x86_64"))),
+  );
+  // Fold debug tests (+ lint.js and test libs for aarch64) directly into the
+  // macOS debug build job so each PR acquires at most 1 hosted macOS runner
+  // total (eliminating the second queue wait against GitHub's 15-minute
+  // acquisition timeout and reusing the hot ./target directory straight from
+  // the build).
+  const foldTestsIntoBuild = rawBuildItem.os === "macos" &&
+    rawBuildItem.profile === "debug";
+  const macosTestBodySteps = () =>
+    step(
+      cloneSubmodule("./tests/node_compat/runner/suite"),
+      ...(libsCondition.isPossiblyTrue()
+        ? [{
+          name: "lint.js",
+          env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+          run:
+            "deno run --allow-write --allow-read --allow-run --allow-net --allow-env ./tools/lint.js",
+        }]
+        : []),
+      {
+        name: "Set up playwright cache",
+        uses: "actions/cache@v5",
+        with: {
+          path: "./.ms-playwright",
+          key: "playwright-${{ runner.os }}-${{ runner.arch }}",
+        },
+      },
+      {
+        name: "Set up native tsc cache",
+        uses: "actions/cache@v5",
+        with: {
+          // Keyed on native.rs so a pinned-version bump re-downloads.
+          path: "./target/.native_tsc",
+          key:
+            "tsc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cli/tsc/native.rs') }}",
+        },
+      },
+      {
+        name: "Pre-download native tsc",
+        run: [
+          'DENO_BIN=""',
+          "for c in ./target/release/deno ./target/release/deno.exe ./target/debug/deno ./target/debug/deno.exe; do",
+          '  [ -f "$c" ] && DENO_BIN="$c" && break',
+          "done",
+          '"$DENO_BIN" run -A ./tools/download_tsc.ts',
+        ].join("\n"),
+      },
+      {
+        name: "Build ffi (debug)",
+        if: isDebug,
+        run: "cargo build -p test_ffi",
+      },
+      {
+        name: "Build ffi (release)",
+        if: isRelease,
+        run: "cargo build --release -p test_ffi",
+      },
+      ...testCrates.flatMap((tc) => [
+        {
+          name: `Test ${tc.name} (debug)`,
+          if: isDebug,
+          run: `cargo test -p ${tc.package} --test ${tc.name}`,
+          env: {
+            CARGO_PROFILE_DEV_DEBUG: 0,
+          },
+        },
+        {
+          name: `Test ${tc.name} (release)`,
+          if: isRelease.and(
+            isDenoland.or(buildItem.use_sysroot),
+          ),
+          run: `cargo test -p ${tc.package} --test ${tc.name} --release`,
+        },
+      ]),
+      ...(libsCondition.isPossiblyTrue()
+        ? [{
+          name: "Test libs",
+          run: `cargo test --locked --lib ${
+            [...binCrates, ...libCrates].map((p) => `-p ${p}`).join(" ")
+          }`,
+          env: { CARGO_PROFILE_DEV_DEBUG: 0 },
+        }]
+        : []),
+      {
+        name: "Ensure no git changes",
+        if: isPr,
+        run: [
+          'if [[ -n "$(git status --porcelain)" ]]; then',
+          'echo "❌ Git working directory is dirty. Ensure `cargo test` is not modifying git tracked files."',
+          'echo ""',
+          'echo "📋 Status:"',
+          "git status",
+          'echo ""',
+          "exit 1",
+          "fi",
+        ],
+      },
+      {
+        name: "Upload test results",
+        uses: "actions/upload-artifact@v6",
+        if: conditions.status.always().and(isNotTag),
+        with: {
+          name:
+            `test-results-${buildItem.os}-${buildItem.arch}-${buildItem.profile}`,
+          path: "target/test_results_*.json",
+          "if-no-files-found": "ignore",
+        },
+      },
+    );
   const buildJob = job(
     jobIdForJob("build"),
     {
-      name: jobNameForJob("build"),
+      name: foldTestsIntoBuild
+        ? jobNameForJob("build & test")
+        : jobNameForJob("build"),
       needs: [preBuildJob],
-      if: preBuildJob.outputs.skip_build.notEquals("true").and(notDocsOnly),
+      if: preBuildJob.outputs.skip_build.notEquals("true")
+        .and(notDocsOnly)
+        .and(buildItem.skip.not()),
       runsOn: buildItem.runner,
       // This is required to successfully authenticate with Azure using OIDC for
       // code signing.
@@ -1324,7 +1442,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
           },
         );
 
-        return step.if(buildItem.skip.not())(
+        return step(
           cloneRepoStep,
           cloneStdSubmoduleStep,
           // ensure this happens right after cloning
@@ -1364,6 +1482,15 @@ const buildJobs = buildItems.map((rawBuildItem) => {
           ),
           cargoBuildStep,
           publishStep,
+          ...(foldTestsIntoBuild
+            ? [
+              installNodeStep.if(isNotTag),
+              installDenoStep.if(isNotTag),
+              setupPrebuiltMacStep.if(isNotTag),
+              installLldStep.if(isNotTag),
+              macosTestBodySteps().if(isNotTag),
+            ]
+            : []),
           saveCacheStep.if(buildItem.save_cache),
         );
       })(),
@@ -1372,7 +1499,49 @@ const buildJobs = buildItems.map((rawBuildItem) => {
 
   const additionalJobs = [];
 
-  {
+  if (foldTestsIntoBuild) {
+    // Debug macOS tests (plus lint.js and libs for aarch64) run inside buildJob.
+  } else if (rawBuildItem.os === "macos") {
+    // Consolidate release macOS tests into a single warm VM job.
+    const {
+      restoreCacheStep,
+      saveCacheStep,
+    } = createCacheSteps({
+      ...buildItem,
+      cachePrefix: "test-all",
+    });
+    const shouldRunMacosTests = isNotTag
+      .and(buildItem.skip.not())
+      .and(isDebug.or(isDenoland).or(buildItem.use_sysroot));
+    additionalJobs.push(job(
+      jobIdForJob("test"),
+      {
+        name: jobNameForJob("test"),
+        needs: [buildJob],
+        if: shouldRunMacosTests,
+        runsOn: buildItem.testRunner ?? buildItem.runner,
+        timeoutMinutes: 150,
+        defaults,
+        env,
+        steps: step(
+          cloneRepoStep,
+          cloneStdSubmoduleStep,
+          restoreCacheStep,
+          installNodeStep,
+          installRustStep,
+          installDenoStep,
+          setupPrebuiltMacStep,
+          installLldStep,
+          sysRootStep,
+          denoArtifact.download(),
+          denortArtifact.download(),
+          testServerArtifact.download(),
+          macosTestBodySteps(),
+          saveCacheStep.if(buildItem.save_cache),
+        ),
+      },
+    ));
+  } else {
     const shardedCrates = new Map([
       ["specs", 2],
       ["integration", 2],
@@ -1405,10 +1574,8 @@ const buildJobs = buildItems.map((rawBuildItem) => {
     // Some test shards can finish close to the default 30m job timeout
     // and get cancelled during harness shutdown.
     const timeoutMinutes = ((rawBuildItem.profile === "debug" &&
-        ((rawBuildItem.os === "windows" &&
-          rawBuildItem.arch === "aarch64") ||
-          (rawBuildItem.os === "macos" &&
-            rawBuildItem.arch === "x86_64"))) ||
+        rawBuildItem.os === "windows" &&
+        rawBuildItem.arch === "aarch64") ||
         (rawBuildItem.os === "linux" &&
           rawBuildItem.arch === "x86_64"))
       ? 60
@@ -1419,6 +1586,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
         name:
           `test ${testMatrix.test_crate} ${testMatrix.shard_label}${buildItem.profile} ${buildItem.os}-${buildItem.arch}`,
         needs: [buildJob],
+        if: isNotTag.and(buildItem.skip.not()),
         runsOn: buildItem.testRunner ?? buildItem.runner,
         timeoutMinutes,
         defaults,
@@ -1427,7 +1595,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
           matrix: testMatrix,
           failFast: false,
         },
-        steps: step.if(isNotTag.and(buildItem.skip.not()).and(shouldRunShard))(
+        steps: step.if(shouldRunShard)(
           cloneRepoStep,
           cloneSubmodule("./tests/node_compat/runner/suite")
             .if(testCrateNameExpr.equals("node_compat")),
@@ -1562,13 +1730,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
     ));
   }
 
-  const libsCondition = isDebug.and(
-    // aarc64 runner seems faster than x86
-    isLinux.and(buildItem.arch.equals("aarch64"))
-      .or(isMacos.and(buildItem.arch.equals("aarch64")))
-      .or(isWindows.and(buildItem.arch.equals("x86_64"))),
-  );
-  if (libsCondition.isPossiblyTrue()) {
+  if (libsCondition.isPossiblyTrue() && rawBuildItem.os !== "macos") {
     const {
       restoreCacheStep,
       saveCacheStep,
@@ -1579,9 +1741,10 @@ const buildJobs = buildItems.map((rawBuildItem) => {
     additionalJobs.push(job(jobIdForJob("test-libs"), {
       name: jobNameForJob("test libs"),
       needs: [buildJob],
+      if: isNotTag.and(buildItem.skip.not()),
       runsOn: buildItem.testRunner ?? buildItem.runner,
       timeoutMinutes: 30,
-      steps: step.if(isNotTag.and(buildItem.skip.not()))(
+      steps: step(
         cloneRepoStep,
         restoreCacheStep,
         installNodeStep,
@@ -1614,10 +1777,13 @@ const buildJobs = buildItems.map((rawBuildItem) => {
     additionalJobs.push(job(jobIdForJob("build-libs"), {
       name: jobNameForJob("build libs"),
       needs: [preBuildJob],
-      if: preBuildJob.outputs.skip_build.notEquals("true").and(notDocsOnly),
+      if: preBuildJob.outputs.skip_build.notEquals("true")
+        .and(notDocsOnly)
+        .and(isNotTag)
+        .and(buildItem.skip.not()),
       runsOn: buildItem.runner,
       timeoutMinutes: 30,
-      steps: step.if(isNotTag.and(buildItem.skip.not()))(
+      steps: step(
         cloneRepoStep,
         installRustStep,
         restoreCacheStep,
@@ -1664,11 +1830,12 @@ const buildJobs = buildItems.map((rawBuildItem) => {
       {
         name: jobNameForJob("wpt"),
         needs: [buildJob],
+        if: isNotTag.and(buildItem.skip.not()),
         runsOn: buildItem.testRunner ?? buildItem.runner,
         timeoutMinutes: 30,
         defaults,
         env,
-        steps: step.if(isNotTag.and(buildItem.skip.not()))(
+        steps: step(
           cloneRepoStep,
           cloneStdSubmoduleStep,
           cloneSubmodule("./tests/wpt/suite"),
@@ -1878,12 +2045,10 @@ const benchPublishJob = job("bench-publish", {
 // === lint job ===
 
 const lintMatrix = defineMatrix({
+  // macOS arm64 lint (`tools/lint.js`) runs inside `test-debug-macos-aarch64`
+  // so `lint` and `build` never compete concurrently for a hosted macOS slot.
   include: [{
     ...Runners.linuxX86,
-    profile: "debug",
-    job: "lint",
-  }, {
-    ...Runners.macosArm,
     profile: "debug",
     job: "lint",
   }, {
