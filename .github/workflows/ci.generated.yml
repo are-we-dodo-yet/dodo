@@ -2474,7 +2474,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2022
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -2617,7 +2617,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}debug windows-x86_64'
     needs:
       - build-debug-windows-x86_64
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2022
     timeout-minutes: 30
     defaults:
       run:
@@ -2846,7 +2846,7 @@ jobs:
     name: test libs debug windows-x86_64
     needs:
       - build-debug-windows-x86_64
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2022
     timeout-minutes: 30
     steps:
       - name: Configure git
@@ -2966,7 +2966,7 @@ jobs:
     needs:
       - pre_build
     if: needs.pre_build.outputs.skip_build != 'true' && needs.pre_build.outputs.docs_only != 'true'
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || github.repository == ''denoland/deno'' && ''blacksmith-16vcpu-windows-2025'' || ''blacksmith-4vcpu-windows-2025'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || github.repository == ''denoland/deno'' && ''windows-2022-xl'' || ''windows-2022'' }}'
     environment:
       name: '${{ (github.ref == ''refs/heads/main'' || startsWith(github.ref, ''refs/tags/'')) && ''build'' || '''' }}'
     timeout-minutes: 240
@@ -3290,7 +3290,7 @@ jobs:
     name: 'test ${{ matrix.test_crate }} ${{ matrix.shard_label }}release windows-x86_64'
     needs:
       - build-release-windows-x86_64
-    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''blacksmith-4vcpu-windows-2025'' }}'
+    runs-on: '${{ !contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'' && ''blacksmith-4vcpu-ubuntu-2404'' || ''windows-2022'' }}'
     timeout-minutes: 30
     defaults:
       run:
@@ -6363,7 +6363,7 @@ jobs:
           "$DENO_BIN" run -A ./tools/download_tsc.ts
       - name: Load 'vsock_loopback; kernel module
         if: '!startsWith(github.ref, ''refs/tags/'') && (matrix.shard_index == 0 || github.event_name == ''pull_request'')'
-        run: sudo modprobe vsock_loopback
+        run: sudo modprobe vsock_loopback || true
       - name: Build ffi (debug)
         if: '!startsWith(github.ref, ''refs/tags/'') && (matrix.shard_index == 0 || github.event_name == ''pull_request'') && matrix.test_crate == ''specs'''
         run: cargo build -p test_ffi
@@ -7301,7 +7301,7 @@ jobs:
           "$DENO_BIN" run -A ./tools/download_tsc.ts
       - name: Load 'vsock_loopback; kernel module
         if: '!startsWith(github.ref, ''refs/tags/'') && !(!contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'') && (matrix.shard_index == 0 || github.event_name == ''pull_request'')'
-        run: sudo modprobe vsock_loopback
+        run: sudo modprobe vsock_loopback || true
       - name: Build ffi (release)
         if: '!startsWith(github.ref, ''refs/tags/'') && !(!contains(github.event.pull_request.labels.*.name, ''ci-full'') && github.event_name == ''pull_request'') && (matrix.shard_index == 0 || github.event_name == ''pull_request'') && matrix.test_crate == ''specs'''
         run: cargo build --release -p test_ffi
@@ -7353,7 +7353,7 @@ jobs:
             job: lint
           - os: windows
             arch: x86_64
-            runner: blacksmith-4vcpu-windows-2025
+            runner: windows-2022
             profile: debug
             job: lint
     steps:

@@ -27,8 +27,8 @@ const cacheVersion = 125;
 const ubuntuX86Runner = "blacksmith-4vcpu-ubuntu-2404";
 const ubuntuARMRunner = "blacksmith-4vcpu-ubuntu-2404-arm";
 const ubuntuARMXlRunner = "blacksmith-16vcpu-ubuntu-2404-arm";
-const windowsX86Runner = "blacksmith-4vcpu-windows-2025";
-const windowsX86XlRunner = "blacksmith-16vcpu-windows-2025";
+const windowsX86Runner = "windows-2022";
+const windowsX86XlRunner = "windows-2022-xl";
 const windowsArmRunner = "windows-11-arm";
 const macosX86Runner = "macos-15-intel";
 const macosArmRunner = "blacksmith-6vcpu-macos-15";
@@ -1493,7 +1493,7 @@ const buildJobs = buildItems.map((rawBuildItem) => {
               buildItem.arch.equals("aarch64"),
             ),
             name: "Load 'vsock_loopback; kernel module",
-            run: "sudo modprobe vsock_loopback",
+            run: "sudo modprobe vsock_loopback || true",
           },
           {
             name: "Build ffi (debug)",
