@@ -115,6 +115,11 @@ const loadWebSocketStream = core.createLazyLoader(
 const loadWebTransport = core.createLazyLoader(
   "ext:deno_web/webtransport.js",
 );
+// The Origin Private File System (ext/opfs): loaded on first access.
+// ext/opfs's 00_frontend.js makes the realm's instance of the 01_opfs.js
+// factory over the ops, once.
+const loadOpfs = () =>
+  core.loadExtScript("ext:deno_opfs/00_frontend.js").opfs();
 
 // https://developer.mozilla.org/en-US/docs/Web/API/WindowOrWorkerGlobalScope
 const windowOrWorkerGlobalScope = {
@@ -181,6 +186,26 @@ const windowOrWorkerGlobalScope = {
   FileReader: core.propNonEnumerableLazyLoaded(
     (m) => m.FileReader,
     loadFileReader,
+  ),
+  FileSystemDirectoryHandle: core.propNonEnumerableLazyLoaded(
+    (m) => m.FileSystemDirectoryHandle,
+    loadOpfs,
+  ),
+  FileSystemFileHandle: core.propNonEnumerableLazyLoaded(
+    (m) => m.FileSystemFileHandle,
+    loadOpfs,
+  ),
+  FileSystemHandle: core.propNonEnumerableLazyLoaded(
+    (m) => m.FileSystemHandle,
+    loadOpfs,
+  ),
+  FileSystemWritableFileStream: core.propNonEnumerableLazyLoaded(
+    (m) => m.FileSystemWritableFileStream,
+    loadOpfs,
+  ),
+  StorageManager: core.propNonEnumerableLazyLoaded(
+    (m) => m.StorageManager,
+    loadOpfs,
   ),
   FormData: core.propNonEnumerableLazyLoaded((m) => m.FormData, loadFormData),
   Headers: core.propNonEnumerableLazyLoaded((m) => m.Headers, loadHeaders),
@@ -580,4 +605,8 @@ unstableForWindowOrWorkerGlobalScope[unstableIds.rawImports] = {
   ),
 };
 
-export { unstableForWindowOrWorkerGlobalScope, windowOrWorkerGlobalScope };
+export {
+  loadOpfs,
+  unstableForWindowOrWorkerGlobalScope,
+  windowOrWorkerGlobalScope,
+};

@@ -155,6 +155,18 @@ fn get_cache_storage_dir_for_key(
     .join(checksum::r#gen(&[key.as_bytes()]))
 }
 
+/// Returns the origin private file system's folder for a storage key
+/// (`navigator.storage.getDirectory()`, ext/opfs): `opfs/<hash of the key>`
+/// beneath Deno's origin data directory, as the Cache API's is.
+pub fn get_opfs_dir_for_key(
+  origin_data_folder_path: &Path,
+  key: &str,
+) -> PathBuf {
+  origin_data_folder_path
+    .join("opfs")
+    .join(checksum::r#gen(&[key.as_bytes()]))
+}
+
 /// By default V8 uses 1.4Gb heap limit which is meant for browser tabs.
 /// Instead probe for the total memory on the system and use it instead
 /// as a default. In case the platform is Linux and `DENO_USE_CGROUPS` is set,
@@ -358,9 +370,13 @@ impl<TSys: DenoLibSys> LibWorkerFactorySharedState<TSys> {
     }
   }
 
+  /// `opfs_dir` is the origin private file system's folder of the program
+  /// (its main module's storage key): a worker shares its creator's origin,
+  /// so every worker of the program, nested ones too, gets the same one.
   fn create_web_worker_callback(
     self: &Arc<Self>,
     stdio: deno_runtime::deno_io::Stdio,
+    opfs_dir: Option<PathBuf>,
   ) -> Arc<CreateWebWorkerCb> {
     let shared = self.clone();
     Arc::new(move |args| {
@@ -377,7 +393,7 @@ impl<TSys: DenoLibSys> LibWorkerFactorySharedState<TSys> {
           .map(|blob| (args.main_module.clone(), blob)),
       );
       let create_web_worker_cb =
-        shared.create_web_worker_callback(stdio.clone());
+        shared.create_web_worker_callback(stdio.clone(), opfs_dir.clone());
 
       let maybe_storage_key = shared
         .storage_key_resolver
@@ -523,6 +539,7 @@ impl<TSys: DenoLibSys> LibWorkerFactorySharedState<TSys> {
         worker_type: args.worker_type,
         stdio: stdio.clone(),
         cache_storage_dir,
+        opfs_dir: opfs_dir.clone(),
         trace_ops: shared.options.trace_ops.clone(),
         close_on_idle: args.close_on_idle,
         maybe_worker_metadata: args.maybe_worker_metadata,
@@ -695,6 +712,12 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
         key,
       )
     });
+    let opfs_dir = maybe_storage_key.as_ref().map(|key| {
+      get_opfs_dir_for_key(
+        shared.options.origin_data_folder_path.as_ref().unwrap(), // must be set if storage key resolver returns a value
+        key,
+      )
+    });
 
     let services = WorkerServiceOptions {
       deno_rt_native_addon_loader: shared.deno_rt_native_addon_loader.clone(),
@@ -769,12 +792,14 @@ impl<TSys: DenoLibSys> LibMainWorkerFactory<TSys> {
       format_js_error_fn: Some(Arc::new(move |e| {
         format_js_error(e, maybe_initial_cwd.as_ref())
       })),
-      create_web_worker_cb: shared.create_web_worker_callback(stdio.clone()),
+      create_web_worker_cb: shared
+        .create_web_worker_callback(stdio.clone(), opfs_dir.clone()),
       should_break_on_first_statement: shared.options.inspect_brk,
       should_wait_for_inspector_session: shared.options.inspect_wait,
       trace_ops: shared.options.trace_ops.clone(),
       cache_storage_dir,
       origin_storage_dir,
+      opfs_dir,
       stdio,
       skip_op_registration: shared.options.skip_op_registration,
       enable_raw_imports: shared.options.enable_raw_imports,
@@ -1091,6 +1116,28 @@ mod test {
     // test empty
     let resolver = StorageKeyResolver::empty();
     assert_eq!(resolver.resolve_storage_key(&specifier), None);
+  }
+
+  #[test]
+  fn opfs_dir_is_under_origin_data() {
+    let origin_data_dir = PathBuf::from("deno_dir").join("location_data");
+    let key = "http://127.0.0.1:4545";
+
+    assert_eq!(
+      get_opfs_dir_for_key(&origin_data_dir, key),
+      origin_data_dir
+        .join("opfs")
+        .join(checksum::r#gen(&[key.as_bytes()]))
+    );
+    // never the folder of localStorage's or the Cache API's for the key
+    assert_ne!(
+      get_opfs_dir_for_key(&origin_data_dir, key),
+      origin_data_dir.join(checksum::r#gen(&[key.as_bytes()]))
+    );
+    assert_ne!(
+      get_opfs_dir_for_key(&origin_data_dir, key),
+      get_cache_storage_dir_for_key(&origin_data_dir, key)
+    );
   }
 
   #[test]

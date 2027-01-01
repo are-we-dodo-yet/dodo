@@ -21,6 +21,7 @@ extension!(runtime,
     deno_http,
     deno_io,
     deno_fs,
+    deno_opfs,
     deno_bundle_runtime
   ],
   esm_entry_point = "ext:runtime/90_deno_ns.js",

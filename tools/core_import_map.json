@@ -699,6 +699,8 @@
     "ext:deno_webidl/00_webidl.js": "../ext/webidl/00_webidl.js",
     "ext:deno_websocket/01_websocket.js": "../ext/websocket/01_websocket.js",
     "ext:deno_websocket/02_websocketstream.js": "../ext/websocket/02_websocketstream.js",
+    "ext:deno_opfs/00_frontend.js": "../ext/opfs/00_frontend.js",
+    "ext:deno_opfs/01_opfs.js": "../ext/opfs/01_opfs.js",
     "ext:deno_webstorage/01_webstorage.js": "../ext/webstorage/01_webstorage.js",
     "ext:runtime/01_errors.js": "../runtime/js/01_errors.js",
     "ext:runtime/01_version.ts": "../runtime/js/01_version.ts",
